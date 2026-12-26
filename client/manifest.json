@@ -1,0 +1,10 @@
+{
+    "name": "${modName}",
+    "entry": "${modFile}",
+    "version": "${modVersion}",
+    "type": "native",
+    "platform": "${modPlatform}",
+    "author": "fABsonSwitch",
+    "modmenu": { "name": "fABs’ Physics Pro" },
+    "description": "Wind-driven weather, snow track data, sprint debris, boat wakes, splash impacts and boat integration."
+}

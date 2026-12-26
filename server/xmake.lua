@@ -1,0 +1,6 @@
+set_project("fABsPhysicsPro-server")
+option("target_type")
+    set_default("server")
+    set_values("server")
+option_end()
+includes("../common.lua")

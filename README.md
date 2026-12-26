@@ -1,0 +1,126 @@
+# fABs’ Physics Pro
+
+A physics mod for Minecraft Bedrock on Windows. The client adds water splashes, weather particles and debris while sprinting. The dedicated server exposes boat registration, wave sampling and wind data to other mods.
+
+**Development build 0.1.0-dev.11** · LeviLamina 26.60.14 · Windows x64
+
+[Integration guide](reference/INTEGRATION.md) · [Feature coverage](reference/COVERAGE.md) · [Java reference run](reference/FABRIC-RUN.md) · [Build instructions](#native-builds)
+
+## Trying the development build
+
+Use an isolated instance. Build the target you need, close Minecraft and extract the matching archive under `mods`. The installed folder should be `mods/fABsPhysicsPro`. Client and server DLLs have different targets. Use only one per installation.
+
+## Client effects and mod integrations
+
+[Wind API v1](include/WindApi.h) lets both client and server sample the Overworld wind field for a supplied tick, position, rain and thunder. The client also exposes live camera wind, roof exposure, gain and pitch. No custom wind sound plays yet.
+
+[Surface API v1](include/SurfaceApi.h) lets a client renderer sample simulated rain, snow, dust and ripple impulses. `surface.json` controls their opacity, water-impact probability and ripple generation. Leave `nativePrecipitation` enabled for the built-in extra particles. A renderer that draws the simulation can turn off this extra emitter. Vanilla weather stays active. Simulated trajectories and ripple impulses require a renderer for full visual output.
+
+The client computes snow deformation beneath nearby living actors every two ticks. [Snow API v1](include/SnowApi.h) exposes changed density records to renderers. Visible footprints still need a renderer. The simulation leaves blocks, collisions and saves untouched. In `snow.json`, `snowPhysics` and `snowTracks` default on. `snowTrackDistance` defaults to 48 and `snowTrackEntities` to 6. `snowQuality` selects two samples per axis with 0 and four with 1.
+
+Rain, snow and desert dust respond to local weather, exposure and wind on the client. Bedrock's regular precipitation remains active. In `weather.json`, `weatherParticles` switches the extra effects on or off, `windPhysics` controls their drift and `extraParticlesPerTick` caps additions at 12 by default. Full rain can use five sevenths of the default budget and a full thunderstorm can use all of it. These effects follow the dimension's rain and lightning levels. They do not start storms.
+
+Sprinting actors can kick up debris on loaded solid ground. The client creates a separate `debris.json` with `sprintingPhysicsParticles` enabled and `blockPhysicsRange` set to 96 blocks. Set the range to zero or disable the switch to suppress these effects. The range uses the camera actor's eye position.
+
+The client adds visual splashes around moving boats and radial bursts when actors enter water. The faster an actor hits the surface, the stronger the burst. Loading into water or continuing to swim does not trigger another entry burst.
+
+Wakes now respond to simulated waves. The client reads nearby still water, overhead clearance, rain and lightning. A simulated hull rises and falls with the waves. When the hull loses contact, its wake pauses. A hard return can cause a larger burst. These effects leave the physical boat and its passengers in Bedrock's control.
+
+The client recognizes Bedrock boats and chest boats by their built-in actor types and accepts named custom boat types through [Boat API v1](include/BoatApi.h). Both DLLs also expose [Wave API v1](include/WaveApi.h) for ocean sampling. The dedicated server has no particle or movement logic. Neither target changes passenger movement, collision, buoyancy or network state.
+
+The client creates `config.json` in its LeviLamina config directory. Version 1 has two switches, `oceanPhysics` and `oceanParticles`, both on by default. Turn off `oceanParticles` to keep custom boat poses without extra splashes. Turn off `oceanPhysics` to disable the client ocean simulation. Snow, weather, wind and sprint debris have separate settings. Re-enable the mod after edits. Registration and standalone sampling stay available. An unreadable file or unknown version blocks enablement to preserve the existing file.
+
+## Current limits
+
+The shoreline approximation covers exposed, loaded, stationary water blocks. Visible water displacement, vanilla boat rotation, rendered ripple propagation, Java audio, falling structures, ragdolls, cloth and a settings UI remain open. The client uses native particle effects. There are no material, shader or resource pack replacements. Shader compatibility and in-game behavior still need Bedrock testing.
+
+[Feature coverage](reference/COVERAGE.md), [Java defaults](reference/DEFAULTS.md) and [verification](reference/NOTES.md) describe the private Java inputs, implementation differences and outstanding checks. No Java binaries or assets are required to build or use the DLLs.
+
+## Native builds
+
+The starting point was the [official template](https://github.com/LiteLDev/levilamina-mod-template/tree/82f3e2a1eab40c519eba0ed3427e8e779e6d99c3). [CC0](Template-CC0.txt) covers the template. Client and server share `common.lua` and compile into separate target directories. Each has its own platform setting and manifest.
+
+Use PowerShell 7 from a Visual Studio x64 developer shell with xmake, clang-cl and llvm-readobj on PATH. From the project root run the following.
+
+```powershell
+./tools/Test.ps1
+foreach ($side in "client", "server") {
+    Push-Location $side
+    try {
+        xmake f -P . -y -p windows -a x64 -m release --target_type=$side
+        if ($LASTEXITCODE) { throw "Configure failed" }
+        xmake -P . -y -j 2
+        if ($LASTEXITCODE) { throw "Build failed" }
+    } finally { Pop-Location }
+}
+./tools/Package.ps1
+```
+
+For the verified offline build, dot-source `./tools/LocalSdk.ps1 <tool-root> $side` inside the loop before Push-Location in a fresh VS shell. The tool root contains xmake, llvm and xg/.xmake/packages. This reads installed package metadata, headers, libraries and tools, and stages xmake rules and local paths in this project's ignored build folder. Leave FPP_LOCAL_SDK unset for normal xmake dependency resolution.
+
+The packager validates the architecture, expected DLL exports, imports, manifest and ZIP entries. It writes separate client and server ZIPs to `dist/` along with SHA256SUMS.txt. Each contains only `fABsPhysicsPro/manifest.json` and `fABsPhysicsPro/fABsPhysicsPro.dll`.
+
+## Integrating a future boat mod
+
+Include `include/BoatApi.h` from a Windows x64 native mod. Resolve the API only while the provider is loaded and enabled. Use an optional dependency for load order, and keep the boat mod functional if the provider is absent. Resolve the DLL and API again after a reload.
+
+```cpp
+#include <windows.h>
+#include "BoatApi.h"
+
+FppBoatApiV1 const* findBoatApi() {
+    auto module = GetModuleHandleW(L"fABsPhysicsPro.dll");
+    if (!module) return nullptr;
+    auto get = reinterpret_cast<FppGetBoatApiFn>(
+        GetProcAddress(module, "fABsPhysicsPro_GetBoatApi"));
+    auto api = get ? get(FPP_BOAT_ABI_V1) : nullptr;
+    return api && api->size >= sizeof(FppBoatApiV1) &&
+           api->version == FPP_BOAT_ABI_V1 ? api : nullptr;
+}
+```
+
+Register each full lowercase entity ID with `api->register_type("example:skiff")` on enable. Keep the returned nonzero handle and call `api->unregister_type(handle)` before the provider or consumer is disabled. Zero means the ID was invalid, reserved, already registered or unavailable. Never retain pointers or handles across a provider unload. Use `classify` to distinguish vanilla, registered and unknown IDs. Vanilla IDs cannot be overridden. A different consumer can register a released ID.
+
+The registry is process-local and synchronized. Register independently on each client that needs to render custom splashes. A server registration does not propagate. The API never passes game pointers, callbacks, C++ containers or allocations between DLLs. This v1 table is frozen. Changes to the contract require a new API version.
+
+## Reading a live boat pose on the client
+
+For a custom boat renderer, use the [Boat Pose API v1](include/BoatPoseApi.h) to share the client's water sampling, wave clock and motion. This works for eligible vanilla boats and registered custom types. It does not change vanilla models. Resolve the getter again after a provider reload.
+
+```cpp
+#include <windows.h>
+#include "BoatPoseApi.h"
+
+bool readBoatPose(uint64_t runtimeId, float partialTick, FppBoatPoseV1& out) {
+    auto module = GetModuleHandleW(L"fABsPhysicsPro.dll");
+    if (!module) return false;
+    auto get = reinterpret_cast<FppGetBoatPoseApiFn>(
+        GetProcAddress(module, "fABsPhysicsPro_GetBoatPoseApi"));
+    auto api = get ? get(FPP_BOAT_POSE_ABI_V1) : nullptr;
+    return api && api->version == 1 && api->size >= sizeof(*api) &&
+           api->read(runtimeId, partialTick, &out);
+}
+```
+
+Use the current client runtime ID. A partial tick from 0 to 1 blends the previous and current vertical offset in blocks and tilt angles in radians. Vertical velocity and airborne state come from the latest completed tick. Apply the result once in the custom model's rendering transform. Leave the model unchanged if the read fails. Never write the visual result into networked position or motion. The server DLL does not export this client-only API.
+
+## Sampling an ocean for a custom boat
+
+Resolve `fABsPhysicsPro_GetWaveApi` as `FppGetWaveApiFn` with version `FPP_WAVE_ABI_V1`. Follow the same size, lifetime and version checks as for the boat registrar. Each world needs one caller-owned state. Initialize it once, then advance once per simulation step with elapsed seconds and normalized rain and thunder levels. Sampling is read-only and can run concurrently on immutable snapshots. Do not advance separately for each boat.
+
+```cpp
+// 'waves' points to a verified FppWaveApiV1 table.
+FppWaveStateV1 state{};
+if (!waves->initialize(&state)) return;
+// On each simulation step
+if (!waves->advance(&state, elapsedSeconds, rainLevel, thunderLevel)) return;
+// At each hull sample point in a known water column
+FppWavePointV1 point{x, y, z, anchorX, anchorZ, topWaterBlockY, localWeight};
+FppWaveSampleV1 water{};
+if (!waves->sample(&state, &point, &water)) return;
+if (water.contact == FPP_WAVE_INSIDE) {
+    // Read water.offset and water.normal_x/y/z for the boat's presentation.
+}
+```
+
+Use the same integer anchor and weather state for all boats sharing an ocean. Coordinates are in blocks. Supply a nonnegative local wave weight from the water mask. A weight of one requests full amplitude. The raw height is relative to the still water surface. The offset includes vertical attenuation. A force vector reports Java contact direction only. The consumer remains responsible for converting it to motion. There is no built-in network synchronization or automatic connection to rendered water.

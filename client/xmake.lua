@@ -1,0 +1,6 @@
+set_project("fABsPhysicsPro-client")
+option("target_type")
+    set_default("client")
+    set_values("client")
+option_end()
+includes("../common.lua")

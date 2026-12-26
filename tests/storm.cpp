@@ -1,0 +1,76 @@
+#include "WeatherScene.h"
+#include "WindDomain.h"
+#include <cassert>
+#include <iostream>
+
+using namespace physics_pro;
+
+int main() {
+    WeatherScene scene;
+    WindDomain wind;
+    WeatherBudget budget;
+    WeatherConfig config;
+    SurfaceConfig surface;
+    static FppSurfaceFrameV1 frame{};
+    Vector const camera{-10.5,68.,-11.5};
+    uint64_t time=0;
+    int contacts=0, rainRipples=0;
+    auto random=[](){return 0.25f;};
+    auto water=[&](Vector,Vector to) {
+        if(to.y>63.) return WeatherHit::None;
+        ++contacts;
+        return WeatherHit::Water;
+    };
+    auto noSplash=[](Vector){assert(false);};
+    auto phase=[&](int ticks,float rain,float thunder,Precipitation type) {
+        int emitted=0;
+        for(int i=0;i<ticks;++i) {
+            ++time;
+            if(scene.begin(1)) budget={};
+            wind.begin(1,time);
+            float const strength=windStrength(config,rain,thunder);
+            auto const cameraWind=wind.camera(-11,68,-12,1.f,strength);
+            assert(cameraWind.tick==time && cameraWind.volume>=0 && cameraWind.volume<=1);
+            scene.advance(camera,surface,true,water,random,noSplash);
+            int const density=precipitationDensity(config,rain,thunder);
+            int const volume=exposedVolume(-11,68,-12,[](int,int){return 63;});
+            int const limit=WeatherBudget::liveTarget(volume,density,FPP_MAX_WEATHER_V1);
+            int const slots=budget.take(volume,density,config.extraParticlesPerTick);
+            for(int j=0;j<slots && scene.liveCount()<limit;++j) {
+                Vector const p{camera.x+j%4-2,70.,camera.z+j/4-1};
+                auto const direction=wind.direction(int(std::floor(p.x)),70,int(std::floor(p.z)));
+                auto const velocity=launchWeather(type,direction,strength,random);
+                assert(scene.launch(type,p,velocity,surface,random));
+                ++emitted;
+            }
+            scene.collect(frame);
+            assert(frame.particle_count<=FPP_MAX_WEATHER_V1);
+            for(uint32_t j=0;j<frame.particle_count;++j) {
+                auto const& p=frame.particles[j];
+                assert(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z));
+                assert(p.y<=p.previous_y);
+            }
+            for(uint32_t j=0;j<frame.ripple_count;++j) {
+                auto const& r=frame.ripples[j];
+                assert(r.kind==FPP_RAIN_RIPPLE && r.y<=63.);
+                ++rainRipples;
+            }
+        }
+        return emitted;
+    };
+    assert(phase(20,0,0,Precipitation::None)==0 && scene.liveCount()==0);
+    int const rain=phase(140,1,0,Precipitation::Rain);
+    int const storm=phase(140,1,1,Precipitation::Rain);
+    assert(rain==1200 && storm==1680);
+    assert(scene.liveCount()>0 && contacts>0);
+    assert(phase(1,0,0,Precipitation::None)==0 && scene.liveCount()>0);
+    assert(phase(100,0,0,Precipitation::None)==0 && !scene.liveCount());
+    assert(contacts==rainRipples);
+    assert(phase(110,1,1,Precipitation::Snow)>0);
+    assert(phase(500,0,0,Precipitation::None)==0 && !scene.liveCount());
+    assert(phase(110,1,1,Precipitation::Dust)>0);
+    assert(phase(500,0,0,Precipitation::None)==0 && !scene.liveCount());
+    assert(contacts==rainRipples);
+    std::cout<<time<<" synthetic weather ticks, "<<rain<<" rain launches, "<<storm
+             <<" storm launches, "<<rainRipples<<" water contacts and clean decay passed\n";
+}

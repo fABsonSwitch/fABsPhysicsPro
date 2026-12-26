@@ -1,0 +1,84 @@
+#include "BoatRegistry.h"
+#include "ll/api/mod/RegisterHelper.h"
+#ifdef LL_PLAT_C
+#include "client/Effects.h"
+#include "ll/api/Config.h"
+#endif
+
+namespace physics_pro {
+#ifdef LL_PLAT_C
+extern "C" __declspec(dllexport) char const fABsPhysicsPro_ClientBuild[] = "26.60.14";
+#elif defined(LL_PLAT_S)
+extern "C" __declspec(dllexport) char const fABsPhysicsPro_ServerBuild[] = "26.60.14";
+#else
+#error Unknown target
+#endif
+
+class Mod {
+public:
+    static Mod& instance() {
+        static Mod mod;
+        return mod;
+    }
+    bool load() {
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.11");
+        return true;
+    }
+    bool enable() {
+#ifdef LL_PLAT_C
+        struct Settings {
+            int version = 1;
+            bool oceanPhysics = true;
+            bool oceanParticles = true;
+        } config;
+        DebrisConfig debris;
+        WeatherConfig weather;
+        SnowConfig snow;
+        SurfaceConfig surface;
+        auto& mod = *ll::mod::NativeMod::current();
+        try {
+            auto const path = mod.getConfigDir() / "config.json";
+            std::filesystem::create_directories(path.parent_path());
+            if (!ll::config::loadConfig(config, path)) {
+                mod.getLogger().error("Cannot read version 1 boat settings. File left unchanged.");
+                return false;
+            }
+            if (!ll::config::loadConfig(debris, mod.getConfigDir() / "debris.json") ||
+                !std::isfinite(debris.blockPhysicsRange) || debris.blockPhysicsRange < 0) {
+                mod.getLogger().error("Cannot read version 1 debris settings. File left unchanged.");
+                return false;
+            }
+            if (!ll::config::loadConfig(weather, mod.getConfigDir() / "weather.json") || !validWeather(weather)) {
+                mod.getLogger().error("Invalid version 1 weather settings. File left unchanged.");
+                return false;
+            }
+            if (!ll::config::loadConfig(snow, mod.getConfigDir() / "snow.json") || !validSnow(snow)) {
+                mod.getLogger().error("Invalid version 1 snow settings. File left unchanged.");
+                return false;
+            }
+            if (!ll::config::loadConfig(surface, mod.getConfigDir() / "surface.json") || !validSurface(surface)) {
+                mod.getLogger().error("Invalid version 1 surface settings. File left unchanged.");
+                return false;
+            }
+        } catch (std::exception const& e) {
+            mod.getLogger().error("Error reading client settings: {}", e.what());
+            return false;
+        }
+        if ((config.oceanPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics ||
+             (snow.snowPhysics && snow.snowTracks)) &&
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface})) return false;
+#endif
+        enableBoats();
+        return true;
+    }
+    bool disable() {
+#ifdef LL_PLAT_C
+        if (!stopEffects()) return false;
+#endif
+        disableBoats();
+        return true;
+    }
+    bool unload() { return disable(); }
+};
+}
+LL_REGISTER_MOD(physics_pro::Mod, physics_pro::Mod::instance());

@@ -1,0 +1,24 @@
+#pragma once
+#include "Sprint.h"
+#include "WeatherModel.h"
+#include "SnowSettings.h"
+#include "SurfaceSettings.h"
+class Level;
+class Actor;
+namespace physics_pro {
+struct ClientEffects {
+    bool oceanPhysics, oceanParticles;
+    DebrisConfig debris;
+    WeatherConfig weather;
+    SnowConfig snow;
+    SurfaceConfig surface;
+};
+bool startEffects(ClientEffects config);
+bool stopEffects();
+Actor* cameraActor(Level& level);
+void sprintDebris(Level& level, Actor& actor, Vector eye, DebrisConfig const& config, float (*unit)());
+class WeatherScene;
+class WindDomain;
+void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,
+                          WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)());
+}

@@ -1,0 +1,124 @@
+#include "client/Effects.h"
+#include "WeatherScene.h"
+#include "WindDomain.h"
+#include "mc/world/phys/HitResult.h"
+#include "mc/world/actor/Actor.h"
+#include "mc/world/level/BlockSource.h"
+#include "mc/world/level/Level.h"
+#include "mc/world/level/Tick.h"
+#include "mc/world/level/Weather.h"
+#include "mc/world/level/biome/Biome.h"
+#include "mc/world/level/block/Block.h"
+#include "mc/world/level/dimension/Dimension.h"
+
+namespace physics_pro {
+namespace {
+bool desert(Biome const& b) {
+    std::string_view const name = *b.mHash;
+    return name == "desert" || name == "minecraft:desert";
+}
+ParticleType nativeWeather(Precipitation kind) {
+    if (kind == Precipitation::Snow) return ParticleType::Snowflake;
+    if (kind == Precipitation::Dust) return ParticleType::DustPlume;
+    return ParticleType::DripWater;
+}
+}
+
+void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,
+                          WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)()) {
+    auto const& config=settings.weather;
+    auto& dimension = camera.getDimension();
+    auto const* weather = dimension.mWeather.get();
+    if (!weather || !dimension.mHasWeather ||
+        !(std::abs(eye.x)<INT32_MAX/2 && std::abs(eye.y)<INT32_MAX/2 && std::abs(eye.z)<INT32_MAX/2)) {
+        budget = {};
+        scene.clearParticles();
+        field.begin(0,0);
+        clearWind();
+        return;
+    }
+    auto& blocks = dimension.getBlockSourceFromMainChunkSource();
+    int const top = blocks.getMaxHeight(), bottom = blocks.getMinHeight();
+    int const x = int(std::floor(eye.x)), y = int(std::floor(eye.y)), z = int(std::floor(eye.z));
+    float const rain = weather->mRainLevel;
+    float const thunder = weather->mLightningLevel;
+    if(y<bottom || y>=top || !(rain>=0.f && rain<=1.f && thunder>=0.f && thunder<=1.f) ||
+        !blocks.hasChunksAt(BlockPos{x,y,z},0,false)) {
+        field.begin(0,0);
+        clearWind();
+        budget={};
+        scene.clearParticles();
+        return;
+    }
+    float const strength=windStrength(config,rain,thunder);
+    field.begin(reinterpret_cast<uintptr_t>(&dimension),level.getCurrentTick().tickID);
+    WeatherColumns columns{x,z};
+    auto height=[&](int cx,int cz) {
+        return columns.get(cx,cz,[&](int a,int b)->std::optional<int> {
+            BlockPos const pos{a,y,b};
+            if(!blocks.hasChunksAt(pos,0,false)) return {};
+            return int(blocks.getHeightmapPos(pos).y);
+        });
+    };
+    if(config.windPhysics) {
+        auto const exposure=windExposure(x,y,z,[&](int cx,int cz) {
+            return height(cx,cz).value_or(y+6);
+        });
+        publishWind(field.camera(x,y,z,exposure,strength));
+    } else clearWind();
+    if(!config.weatherParticles || config.extraParticlesPerTick==0) {scene.clearParticles();budget={};return;}
+    scene.advance(eye,settings.surface,settings.oceanPhysics,[&](Vector p, Vector q) {
+        if(p.y<bottom || q.y<bottom || p.y>=top || q.y>=top) return WeatherHit::Solid;
+        Vec3 const a{float(p.x),float(p.y),float(p.z)}, b{float(q.x),float(q.y),float(q.z)};
+        AABB const bounds{{std::min(a.x,b.x),std::min(a.y,b.y),std::min(a.z,b.z)},
+                          {std::max(a.x,b.x),std::max(a.y,b.y),std::max(a.z,b.z)}};
+        if(!blocks.hasChunksAt(bounds,false)) return WeatherHit::Solid;
+        auto const hit=blocks.clip(a,b,true,ShapeType::Collision,32,false,false,nullptr,
+            [](BlockSource const&, Block const&, bool){return true;},true);
+        if(hit.mIsHitLiquid) {
+            auto const& liquid=blocks.getLiquidBlock(hit.mLiquid);
+            auto const& name=liquid.getTypeName();
+            if((name=="minecraft:water" || name=="water") && liquid.getData()==0) return WeatherHit::Water;
+            return WeatherHit::Solid;
+        }
+        return hit ? WeatherHit::Solid : WeatherHit::None;
+    },unit,[&](Vector p) {
+        level.addParticle(ParticleType::RainSplash,{float(p.x),float(p.y),float(p.z)},Vec3{},0,nullptr,false);
+    });
+    int const density = precipitationDensity(config,rain,thunder);
+    if (!density) { budget = {}; return; }
+    int const exposed = exposedVolume(x,y,z,[&](int cx, int cz) {
+        BlockPos const pos{cx,y,cz};
+        auto const solid=height(cx,cz);
+        if (!solid || *solid>=y+6) return y+6;
+        auto const& biome = blocks.getBiome(pos);
+        if (!biome.mRain && !desert(biome) && !(biome.mSnowAccumulation > 0)) return y+6;
+        return *solid;
+    });
+    int left = budget.take(exposed,density,config.extraParticlesPerTick);
+    int const target=WeatherBudget::liveTarget(exposed,density,FPP_MAX_WEATHER_V1);
+    if (!settings.surface.nativePrecipitation) left=std::max(0,std::min(left,target-scene.liveCount()));
+    if (!left) return;
+    // Limit failed probes so a tiny opening cannot block a frame.
+    int const attempts = left*4;
+    for (int attempt=0; attempt<attempts && left; ++attempt) {
+        double const dx = 2.*unit()-1., dy = 2.*unit()-1., dz = 2.*unit()-1.;
+        if (dx*dx+dy*dy+dz*dz > 1.) continue;
+        int const px=int(std::floor(eye.x+dx*14)), py=int(std::floor(eye.y+dy*14)), pz=int(std::floor(eye.z+dz*14));
+        BlockPos const p{px,py,pz};
+        if (py < bottom || py >= top || !blocks.hasChunksAt(p,0,false) ||
+            !blocks.canSeeSky(p) || !blocks.getBlock(p).isAir()) continue;
+        bool const arid = desert(blocks.getBiome(p));
+        bool const precipitates = !arid && weather->isPrecipitatingAt(blocks,p);
+        auto const kind = climate(arid, precipitates, precipitates && weather->isRainingAt(blocks,p));
+        if (kind == Precipitation::None) continue;
+        Vector const wind = config.windPhysics ? field.direction(px,py,pz) : Vector{};
+        auto const v = launchWeather(kind,wind,strength,unit);
+        Vec3 const pos{float(px)+unit(),float(py)+unit(),float(pz)+unit()};
+        if(scene.liveCount()<target) scene.launch(kind,{pos.x,pos.y,pos.z},v,settings.surface,unit);
+        if(settings.surface.nativePrecipitation)
+            level.addParticle(nativeWeather(kind), pos, Vec3{float(v.x),float(v.y),float(v.z)}, 0, nullptr, false);
+        --left;
+    }
+}
+}

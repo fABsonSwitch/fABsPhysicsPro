@@ -1,0 +1,59 @@
+$ErrorActionPreference = 'Stop'
+Push-Location "$PSScriptRoot/.."
+try {
+    New-Item -ItemType Directory build -Force | Out-Null
+    cl.exe /nologo /std:c11 /W4 /WX /Iinclude /c tests/consumer.c /Fo:build/consumer.obj
+    if ($LASTEXITCODE) { throw "Public C ABI layout test failed" }
+    cl.exe /nologo /std:c++20 /EHsc /utf-8 /W4 /Iinclude /Isrc tests/boats.cpp src/BoatApi.cpp /Fo:build/ /Fe:build/boats.exe /link /IMPLIB:build/boats.lib
+    if ($LASTEXITCODE) { throw "Test compilation failed" }
+    & ./build/boats.exe
+    if ($LASTEXITCODE) { throw "Boat tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /Isrc tests/entry.cpp /Fo:build/ /Fe:build/entry.exe
+    if ($LASTEXITCODE) { throw "Entry test compilation failed" }
+    & ./build/entry.exe
+    if ($LASTEXITCODE) { throw "Water entry tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /Isrc tests/sprint.cpp /Fo:build/ /Fe:build/sprint.exe
+    if ($LASTEXITCODE) { throw "Sprint test compilation failed" }
+    & ./build/sprint.exe
+    if ($LASTEXITCODE) { throw "Sprint tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /WX /Isrc tests/weather.cpp /Fo:build/ /Fe:build/weather.exe
+    if ($LASTEXITCODE) { throw "Weather test compilation failed" }
+    & ./build/weather.exe
+    if ($LASTEXITCODE) { throw "Weather tests failed" }
+    foreach ($side in 'C','S') {
+        cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /WX "/DLL_PLAT_$side" /Isrc /Iinclude tests/wind.cpp src/WindApi.cpp src/BoatApi.cpp /Fo:build/ "/Fe:build/wind-$side.exe" /link "/IMPLIB:build/wind-$side.lib"
+        if ($LASTEXITCODE) { throw "Wind $side test compilation failed" }
+        & "./build/wind-$side.exe"
+        if ($LASTEXITCODE) { throw "Wind $side tests failed" }
+    }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /WX /Iinclude /Isrc tests/snow.cpp src/BoatApi.cpp src/client/SnowApi.cpp /Fo:build/ /Fe:build/snow.exe /link /IMPLIB:build/snow.lib
+    if ($LASTEXITCODE) { throw "Snow test compilation failed" }
+    & ./build/snow.exe
+    if ($LASTEXITCODE) { throw "Snow tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /Iinclude /Isrc tests/snow_surface.cpp /Fo:build/ /Fe:build/snow_surface.exe
+    if ($LASTEXITCODE) { throw "Snow surface test compilation failed" }
+    & ./build/snow_surface.exe
+    if ($LASTEXITCODE) { throw "Snow surface tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /WX /Iinclude /Isrc tests/surface.cpp src/BoatApi.cpp src/client/SurfaceApi.cpp /Fo:build/ /Fe:build/surface.exe /link /IMPLIB:build/surface.lib
+    if ($LASTEXITCODE) { throw "Surface test compilation failed" }
+    & ./build/surface.exe
+    if ($LASTEXITCODE) { throw "Surface tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /WX /Iinclude /Isrc tests/storm.cpp /Fo:build/ /Fe:build/storm.exe
+    if ($LASTEXITCODE) { throw "Weather cycle test compilation failed" }
+    & ./build/storm.exe
+    if ($LASTEXITCODE) { throw "Weather cycle tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /Iinclude /Isrc tests/waves.cpp src/WaveApi.cpp src/BoatApi.cpp /Fo:build/ /Fe:build/waves.exe /link /IMPLIB:build/waves.lib
+    if ($LASTEXITCODE) { throw "Wave test compilation failed" }
+    & ./build/waves.exe
+    if ($LASTEXITCODE) { throw "Wave tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /Iinclude /Isrc tests/shore.cpp src/WaveApi.cpp src/BoatApi.cpp src/client/BoatPoseApi.cpp /Fo:build/ /Fe:build/shore.exe /link /IMPLIB:build/shore.lib
+    if ($LASTEXITCODE) { throw "Shore test compilation failed" }
+    & ./build/shore.exe
+    if ($LASTEXITCODE) { throw "Shore and wake integration tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /MD /LD /utf-8 /W4 /DLL_PLAT_C /Iinclude /Isrc tests/provider.cpp src/WaveApi.cpp src/BoatApi.cpp src/WindApi.cpp src/client/BoatPoseApi.cpp src/client/SnowApi.cpp src/client/SurfaceApi.cpp /Fo:build/ /Fe:build/portable-provider.dll /link /IMPLIB:build/portable-provider.lib
+    if ($LASTEXITCODE) { throw "DLL fixture compilation failed" }
+    cl.exe /nologo /std:c11 /MT /W4 /WX /Iinclude tests/DynamicConsumer.c build/consumer.obj /Fo:build/ /Fe:build/consumer.exe
+    if ($LASTEXITCODE) { throw "C consumer compilation failed" }
+    & ./build/consumer.exe (Resolve-Path ./build/portable-provider.dll).Path
+    if ($LASTEXITCODE) { throw "Consumer integration failed" }
+} finally { Pop-Location }

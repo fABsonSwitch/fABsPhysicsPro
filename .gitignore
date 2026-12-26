@@ -1,0 +1,17 @@
+build/
+snapshots/
+__pycache__/
+*.pyc
+*.pdb
+*.dll
+*.lib
+*.exp
+.xmake/
+bin/
+dist/
+*.jar
+*.class
+*.log
+*.obj
+*.exe
+*.zip
