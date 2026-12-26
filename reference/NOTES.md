@@ -82,7 +82,7 @@ The supplied loaders have matching javap listings for `WaveFunction`. Renderer 0
 * A standalone C11 consumer checked x64 API layouts. Pose tests cover partial ticks, motion on both tilt axes, invalid and unknown IDs, concurrent reads while publishing, disappearing boats and explicit snapshot cleanup. Both JARs contain four offset probes and two atan2 calls in the traced transform routine.
 * A separate C11 executable dynamically loaded a test DLL compiled from the portable provider sources. All six getters resolved by name. A registered custom type generated poses after synthetic water ticks. A runtime ID above 32 bits remained distinct from its low-order value. Unregistration, disable and DLL unload passed. This exercise does not load the packaged game DLLs. The test DLL and executables are excluded from both ZIPs.
 * PE exports and imports separate the builds. The client imports Bedrock actor methods and both DLLs export the v1 API and ll_mod_load. Archive entry hashes match staged files. These tests do not load a DLL in LeviLamina.
-* The local build and automated checks involve no game startup, installation or publication. A separate Java gameplay comparison is recorded in COVERAGE.md. Bedrock runtime checks remain open.
+* The local build and automated checks involve no game startup, installation or publication. A separate Java gameplay comparison is recorded in COVERAGE.md. The [first Bedrock run](BEDROCK-RUN.md) covers client startup, weather and an ocean comparison.
 
 ## Next verification
 

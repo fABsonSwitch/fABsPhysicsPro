@@ -6,7 +6,7 @@ The Fabric 26.4 Modrinth profile contained the exact supplied Fabric JAR at firs
 
 ## Status key
 
-**Partial** means native logic or an integration exists. **Pending** means the behavior has no native implementation here. **Environment** covers Java integrations requiring a Bedrock equivalent or explicit exclusion. All in-game presentation and multiplayer verification remains open.
+**Partial** means native logic or an integration exists. **Pending** means the behavior has no native implementation here. **Environment** covers Java integrations requiring a Bedrock equivalent or explicit exclusion. See the [Bedrock test run](BEDROCK-RUN.md) for observed behavior. Multiplayer verification remains open.
 
 ## Snow, weather and wind
 

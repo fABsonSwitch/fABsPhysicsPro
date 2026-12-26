@@ -32,7 +32,7 @@ The client creates `config.json` in its LeviLamina config directory. Version 1 h
 
 ## Current limits
 
-The shoreline approximation covers exposed, loaded, stationary water blocks. Visible water displacement, vanilla boat rotation, rendered ripple propagation, Java audio, falling structures, ragdolls, cloth and a settings UI remain open. The client uses native particle effects. There are no material, shader or resource pack replacements. Shader compatibility and in-game behavior still need Bedrock testing.
+The shoreline approximation covers exposed, loaded, stationary water blocks. Visible water displacement, vanilla boat rotation, rendered ripple propagation, Java audio, falling structures, ragdolls, cloth and a settings UI remain open. The client uses native particle effects. There are no material, shader or resource pack replacements. [Bedrock dev.11 observations](reference/BEDROCK-RUN.md) cover the first weather and ocean checks. Bedrock shader compatibility is unverified.
 
 [Feature coverage](reference/COVERAGE.md), [Java defaults](reference/DEFAULTS.md) and [verification](reference/NOTES.md) describe the private Java inputs, implementation differences and outstanding checks. No Java binaries or assets are required to build or use the DLLs.
 
