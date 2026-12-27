@@ -7,7 +7,7 @@
 
 namespace physics_pro {
 #ifdef LL_PLAT_C
-bool enableOceanTerrain(std::filesystem::path const&);
+bool enableOceanTerrain(std::filesystem::path const&,ExportedOcean&);
 bool disableOceanTerrain();
 extern "C" __declspec(dllexport) char const fABsPhysicsPro_ClientBuild[] = "26.60.14";
 #elif defined(LL_PLAT_S)
@@ -23,7 +23,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.14");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.15");
         return true;
     }
     bool enable() {
@@ -66,11 +66,15 @@ public:
             mod.getLogger().error("Error reading client settings: {}", e.what());
             return false;
         }
+        ExportedOcean pack{};
+        if (config.oceanPhysics && enableOceanTerrain(mod.getModDir(),pack)) {
+            mod.getLogger().info("Classic water enabled for the selected Arke pack");
+        }
         if ((config.oceanPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics ||
              (snow.snowPhysics && snow.snowTracks)) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface})) return false;
-        if (config.oceanPhysics && enableOceanTerrain(mod.getModDir())) {
-            mod.getLogger().info("Classic water enabled for the selected Arke pack");
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack})) {
+            disableOceanTerrain();
+            return false;
         }
 #endif
         enableBoats();

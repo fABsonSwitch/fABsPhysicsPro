@@ -125,8 +125,9 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         auto const* weather = active->mWeather.get();
         float const rain = weather ? float(weather->mRainLevel) : 0.f;
         float const thunder = weather ? float(weather->mLightningLevel) : 0.f;
-        ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1), rain, thunder);
-        ocean.anchorAt(eye.x, eye.z);
+        ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1),
+                    rain, thunder, settings.pack, level.getTime());
+        if (!settings.pack.tickClock) ocean.anchorAt(eye.x, eye.z);
     }
     for (auto* actor : level.getRuntimeActorList()) {
         if (!actor || !actor->isAlive()) continue;

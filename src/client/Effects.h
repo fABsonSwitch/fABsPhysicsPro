@@ -3,6 +3,7 @@
 #include "WeatherModel.h"
 #include "SnowSettings.h"
 #include "SurfaceSettings.h"
+#include "SurfaceClock.h"
 class Level;
 class Actor;
 namespace physics_pro {
@@ -12,6 +13,7 @@ struct ClientEffects {
     WeatherConfig weather;
     SnowConfig snow;
     SurfaceConfig surface;
+    ExportedOcean pack{};
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();

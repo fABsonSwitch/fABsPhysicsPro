@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import re
+import struct
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,8 @@ vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
 #ifdef FPP_DEPTH
     weight = fppDepth;
 #endif
-    return fppSpectrum(absoluteXZ - FPP_ORIGIN, state.x * FPP_SPEED,
+    float fraction = texelFetch2D(colortex22, ivec2(1, 0), 0).z;
+    return fppSpectrum(absoluteXZ - FPP_ORIGIN, (state.x + fraction * state.y) * FPP_SPEED,
                        weight, state.z * FPP_HEIGHT, bands);
 }
 #endif
@@ -91,11 +93,19 @@ def diagnostic(source, kernel, defines):
     """Optional test pattern. Seven 24-bit values, MSB first, per row."""
     if source.count("void main()") != 1:
         raise ValueError("Unexpected final pass layout")
-    header = defines + "\nuniform sampler2D colortex22;\n" + kernel
+    header = defines + """
+uniform sampler2D colortex22;
+uniform int worldTime;
+uniform int worldDay;
+uniform int frameCounter;
+uniform float frameTime;
+uniform float rainStrength;
+uniform float thunderStrength;
+""" + kernel
     pattern = """
     // At x=480 and y=192, black and white cells survive screen capture.
     ivec2 fppPixel = ivec2(gl_FragCoord.xy) - ivec2(480,192);
-    if (fppPixel.x >= 0 && fppPixel.x < 1344 && fppPixel.y >= 0 && fppPixel.y < 24) {
+    if (fppPixel.x >= 0 && fppPixel.x < 1344 && fppPixel.y >= 0 && fppPixel.y < 48) {
         vec4 s = texelFetch2D(colortex22, ivec2(0), 0);
         vec3 p = fppSpectrum(vec2(3.0,-5.0), s.x, 0.9375, s.z, 13);
         vec3 q = fppSpectrum(vec2(3.0,-5.0), s.x, 0.9375, s.z, FPP_DETAIL);
@@ -108,6 +118,15 @@ def diagnostic(source, kernel, defines):
         if (channel == 4) word = (p.y + 32.0) * 262144.0;
         if (channel == 5) word = (q.x + 32.0) * 262144.0;
         if (channel == 6) word = (q.z + 32.0) * 262144.0;
+        if (fppPixel.y >= 24) {
+            if (channel == 0) word = float(worldTime);
+            if (channel == 1) word = float(worldDay);
+            if (channel == 2) word = float(frameCounter);
+            if (channel == 3) word = mod(frameTimeCounter,4096.0) * 4096.0;
+            if (channel == 4) word = frameTime * 1048576.0;
+            if (channel == 5) word = rainStrength * 1048576.0;
+            if (channel == 6) word = thunderStrength * 1048576.0;
+        }
         float bitValue = mod(floor(word / exp2(23.0 - mod(float(cell), 24.0))), 2.0);
         gl_FragColor = vec4(vec3(bitValue), 1.0);
         return;
@@ -122,6 +141,8 @@ def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False, dept
         raise FileExistsError("Choose an unused destination. Existing packs are preserved.")
     if not 0 <= detail <= 1:
         raise ValueError("Detail must be in [0,1]")
+    if len(origin) != 2 or any(abs(c) > 30000000 for c in origin):
+        raise ValueError("Choose an origin within the world")
     kernel = (ROOT / "shaders/classic_ocean.glsl").read_text(encoding="utf-8")
     defines = f"""
 #define {TAG}
@@ -146,7 +167,7 @@ def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False, dept
         ):
             raise ValueError("The clock pass would conflict with an existing shader resource")
         changed = {
-            properties: src.read(properties).decode("utf-8") + "\nsize.buffer.colortex22 = 1 1\n",
+            properties: src.read(properties).decode("utf-8") + "\nsize.buffer.colortex22 = 2 1\n",
             stage_path + "fsh": (ROOT / "shaders/ocean_clock.fsh").read_text(encoding="utf-8"),
             stage_path + "vsh": """#version 400 compatibility
 void main() {
@@ -165,7 +186,7 @@ void main() {
             changed[PROGRAM + stage] = adapt(src.read(PROGRAM + stage).decode("utf-8"), stage, count, kernel)
         with ZipFile(output_path, "x", compression=ZIP_DEFLATED) as dst:
             if depth:
-                dst.comment = b"fABsPhysicsPro/Bliss-depth-v1"
+                dst.comment = struct.pack("<ii", *origin) + b"fABsPhysicsPro/Bliss-depth-v2"
             for name in paths:
                 dst.writestr(name, changed[name] if name in changed else src.read(name))
             for name in changed.keys() - set(paths):

@@ -193,6 +193,18 @@ int main() {
         assert(empty.waveState().ocean_time > 9. && empty.waveState().ocean_time < 9.1);
         empty.begin(2, waves, 0, 0);
         assert(empty.waveState().ocean_time < 0.06);
+        ExportedOcean pack{true,608,-3552};
+        for(int t : {0,1,79225,79226,79227})
+            empty.begin(3,waves,0,0,pack,t);
+        assert(std::abs(empty.waveState().ocean_time-7227.*0.045)<1.e-7);
+        double const paused=empty.waveState().ocean_time;
+        for(int n=0;n<1000;++n) empty.begin(3,waves,0,0,pack,79227);
+        assert(empty.waveState().ocean_time==paused);
+        empty.begin(3,waves,0,0,pack,102000);
+        assert(std::abs(empty.waveState().ocean_time-paused-0.045)<1.e-7);
+        assert(SurfaceClock::elapsed(0,23999)==1);
+        assert(SurfaceClock::elapsed(2,23999)==3);
+        assert(SurfaceClock::elapsed(10,100)==1);
         disableBoats();
     }
     checkClearance();

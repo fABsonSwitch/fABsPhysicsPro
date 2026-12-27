@@ -2,6 +2,7 @@
 #include "WaterEntry.h"
 #include "WaveApi.h"
 #include "BoatPose.h"
+#include "SurfaceClock.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -112,6 +113,7 @@ class BoatWater {
     std::unique_ptr<WaterCache> cache;
     std::uintptr_t dimension{};
     FppWaveStateV1 state{};
+    SurfaceClock clock;
     FppWaveApiV1 const* api{};
     int anchorX{}, anchorZ{};
     bool anchored{};
@@ -131,7 +133,8 @@ public:
         }
     }
 
-    void begin(std::uintptr_t dimensionId, FppWaveApiV1 const* waves, float rain, float thunder) {
+    void begin(std::uintptr_t dimensionId, FppWaveApiV1 const* waves, float rain, float thunder,
+               ExportedOcean pack={},int gameTime=0) {
         if (!waves) { *this = {}; return; }
         if (dimension != dimensionId || !api) {
             *this = {};
@@ -139,7 +142,11 @@ public:
             api = waves;
             api->initialize(&state);
         }
-        api->advance(&state, 1./20., rain, thunder);
+        if(pack.tickClock) {
+            anchorX=pack.originX; anchorZ=pack.originZ;
+            anchored=true;
+            clock.update(state,*api,gameTime,rain,thunder);
+        } else api->advance(&state, 1./20., rain, thunder);
         if (cache) cache->beginTick();
     }
 

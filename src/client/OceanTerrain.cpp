@@ -1,4 +1,5 @@
 #include "OceanTile.h"
+#include "SurfaceClock.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/renderer/block/BlockTessellator.h"
 #include "mc/client/renderer/Tessellator.h"
@@ -16,7 +17,7 @@ namespace physics_pro {
 namespace {
 // Only a pack generated with the depth option understands this water channel.
 // Arke owns the selection. Never write its configuration or change the pack.
-bool selected(std::filesystem::path const& directory) {
+bool selected(std::filesystem::path const& directory,ExportedOcean& ocean) {
     namespace fs = std::filesystem;
     constexpr std::string_view signature="fABsPhysicsPro/Bliss-depth-v1";
     try {
@@ -31,7 +32,15 @@ bool selected(std::filesystem::path const& directory) {
         std::ifstream pack(arke/"shaderpacks"/name, std::ios::binary);
         if (!pack.seekg(-std::streamoff(signature.size()),std::ios::end)) return false;
         std::string tail(signature.size(),'\0');
-        return pack.read(tail.data(),std::streamsize(tail.size())) && tail==signature;
+        if (!pack.read(tail.data(),std::streamsize(tail.size()))) return false;
+        if (tail==signature) return true;
+        if (tail!="fABsPhysicsPro/Bliss-depth-v2") return false;
+        std::int32_t coords[2]{};
+        if (!pack.seekg(-std::streamoff(tail.size()+sizeof(coords)),std::ios::end) ||
+            !pack.read(reinterpret_cast<char*>(coords),sizeof(coords))) return false;
+        for (auto c:coords) if (c < -30000000 || c > 30000000) return false;
+        ocean={true,coords[0],coords[1]};
+        return true;
     } catch (std::exception const&) {
         return false;
     }
@@ -98,8 +107,9 @@ LL_TYPE_INSTANCE_HOOK(
 }
 }
 
-bool enableOceanTerrain(std::filesystem::path const& directory) {
-    if (!installed && selected(directory)) installed=OceanTerrain::hook()>=0;
+bool enableOceanTerrain(std::filesystem::path const& directory,ExportedOcean& ocean) {
+    if (!installed && selected(directory,ocean)) installed=OceanTerrain::hook()>=0;
+    if (!installed) ocean={};
     return installed;
 }
 bool disableOceanTerrain() {
