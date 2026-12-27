@@ -1,4 +1,5 @@
 #include "WeatherScene.h"
+#include "WeatherField.h"
 #include "WindDomain.h"
 #include <cassert>
 #include <iostream>
@@ -28,11 +29,13 @@ int main() {
             ++time;
             if(scene.begin(1)) budget={};
             wind.begin(1,time);
-            float const strength=windStrength(config,rain,thunder);
+            auto const state=weatherField(config,rain,thunder,ThunderInput::Raw);
+            assert(state);
+            float const strength=state->strength;
             auto const cameraWind=wind.camera(-11,68,-12,1.f,strength);
             assert(cameraWind.tick==time && cameraWind.volume>=0 && cameraWind.volume<=1);
             scene.advance(camera,surface,true,water,random,noSplash);
-            int const density=precipitationDensity(config,rain,thunder);
+            int const density=state->density;
             int const volume=exposedVolume(-11,68,-12,[](int,int){return 63;});
             int const limit=WeatherBudget::liveTarget(volume,density,FPP_MAX_WEATHER_V1);
             int const slots=budget.take(volume,density,config.extraParticlesPerTick);
@@ -70,6 +73,9 @@ int main() {
     assert(phase(500,0,0,Precipitation::None)==0 && !scene.liveCount());
     assert(phase(110,1,1,Precipitation::Dust)>0);
     assert(phase(500,0,0,Precipitation::None)==0 && !scene.liveCount());
+    config.windPhysics=false;
+    assert(phase(140,0.5f,1,Precipitation::Rain)==720);
+    assert(phase(100,0,1,Precipitation::None)==0 && !scene.liveCount());
     assert(contacts==rainRipples);
     std::cout<<time<<" synthetic weather ticks, "<<rain<<" rain launches, "<<storm
              <<" storm launches, "<<rainRipples<<" water contacts and clean decay passed\n";

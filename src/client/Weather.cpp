@@ -1,4 +1,5 @@
 #include "client/Effects.h"
+#include "WeatherField.h"
 #include "WeatherScene.h"
 #include "WindDomain.h"
 #include "mc/world/phys/HitResult.h"
@@ -16,6 +17,9 @@ namespace {
 bool desert(Biome const& b) {
     std::string_view const name = *b.mHash;
     return name == "desert" || name == "minecraft:desert";
+}
+bool permitsPrecipitation(Biome const& b) {
+    return b.mRain || b.mSnowAccumulation>0.f;
 }
 ParticleType nativeWeather(Precipitation kind) {
     if (kind == Precipitation::Snow) return ParticleType::Snowflake;
@@ -40,17 +44,15 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     auto& blocks = dimension.getBlockSourceFromMainChunkSource();
     int const top = blocks.getMaxHeight(), bottom = blocks.getMinHeight();
     int const x = int(std::floor(eye.x)), y = int(std::floor(eye.y)), z = int(std::floor(eye.z));
-    float const rain = weather->mRainLevel;
-    float const thunder = weather->mLightningLevel;
-    if(y<bottom || y>=top || !(rain>=0.f && rain<=1.f && thunder>=0.f && thunder<=1.f) ||
-        !blocks.hasChunksAt(BlockPos{x,y,z},0,false)) {
+    auto const state=weatherField(config,weather->mRainLevel,weather->mLightningLevel,ThunderInput::Raw);
+    if(y<bottom || y>=top || !state || !blocks.hasChunksAt(BlockPos{x,y,z},0,false)) {
         field.begin(0,0);
         clearWind();
         budget={};
         scene.clearParticles();
         return;
     }
-    float const strength=windStrength(config,rain,thunder);
+    float const strength=state->strength;
     field.begin(reinterpret_cast<uintptr_t>(&dimension),level.getCurrentTick().tickID);
     WeatherColumns columns{x,z};
     auto height=[&](int cx,int cz) {
@@ -60,12 +62,10 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
             return int(blocks.getHeightmapPos(pos).y);
         });
     };
-    if(config.windPhysics) {
-        auto const exposure=windExposure(x,y,z,[&](int cx,int cz) {
-            return height(cx,cz).value_or(y+6);
-        });
-        publishWind(field.camera(x,y,z,exposure,strength));
-    } else clearWind();
+    auto const exposure=windExposure(x,y,z,[&](int cx,int cz) {
+        return height(cx,cz).value_or(y+6);
+    });
+    publishWind(field.camera(x,y,z,exposure,strength));
     if(!config.weatherParticles || config.extraParticlesPerTick==0) {scene.clearParticles();budget={};return;}
     scene.advance(eye,settings.surface,settings.oceanPhysics,[&](Vector p, Vector q) {
         if(p.y<bottom || q.y<bottom || p.y>=top || q.y>=top) return WeatherHit::Solid;
@@ -85,14 +85,14 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     },unit,[&](Vector p) {
         level.addParticle(ParticleType::RainSplash,{float(p.x),float(p.y),float(p.z)},Vec3{},0,nullptr,false);
     });
-    int const density = precipitationDensity(config,rain,thunder);
+    int const density=state->density;
     if (!density) { budget = {}; return; }
     int const exposed = exposedVolume(x,y,z,[&](int cx, int cz) {
         BlockPos const pos{cx,y,cz};
         auto const solid=height(cx,cz);
         if (!solid || *solid>=y+6) return y+6;
         auto const& biome = blocks.getBiome(pos);
-        if (!biome.mRain && !desert(biome) && !(biome.mSnowAccumulation > 0)) return y+6;
+        if (!permitsPrecipitation(biome) && !desert(biome)) return y+6;
         return *solid;
     });
     int left = budget.take(exposed,density,config.extraParticlesPerTick);
@@ -108,11 +108,16 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         BlockPos const p{px,py,pz};
         if (py < bottom || py >= top || !blocks.hasChunksAt(p,0,false) ||
             !blocks.canSeeSky(p) || !blocks.getBlock(p).isAir()) continue;
-        bool const arid = desert(blocks.getBiome(p));
-        bool const precipitates = !arid && weather->isPrecipitatingAt(blocks,p);
-        auto const kind = climate(arid, precipitates, precipitates && weather->isRainingAt(blocks,p));
+        BlockPos const column{px,y,pz};
+        auto const& biome=blocks.getBiome(column);
+        int const motionHeight=std::max(bottom,int(blocks.getHeightmapPos(column).y));
+        auto const kind=precipitationAt(desert(biome),permitsPrecipitation(biome),py,motionHeight,
+            [&](int base) {
+                auto const temperature=biome.getTemperature(blocks,BlockPos{px,base,pz});
+                return std::isfinite(temperature) ? temperature>=0.15f : weather->isRainingAt(blocks,p);
+            });
         if (kind == Precipitation::None) continue;
-        Vector const wind = config.windPhysics ? field.direction(px,py,pz) : Vector{};
+        Vector const wind=field.direction(px,py,pz);
         auto const v = launchWeather(kind,wind,strength,unit);
         Vec3 const pos{float(px)+unit(),float(py)+unit(),float(pz)+unit()};
         if(scene.liveCount()<target) scene.launch(kind,{pos.x,pos.y,pos.z},v,settings.surface,unit);

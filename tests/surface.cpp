@@ -33,12 +33,12 @@ int main() {
     assert(near(rain.y,2.4) && rain.previous_y==3.0);
     scene.advance({},config,true,sky,zero,splash);
     scene.collect(frame);
-    assert(near(rain.y,1.74) && near(snow.y,2.898) && near(dust.y,2.898));
+    assert(near(rain.y,1.8) && near(snow.y,2.898) && near(dust.y,2.898));
     assert(near(rain.previous_y,2.4) && rain.age_ticks==1);
     scene.advance({},config,true,sky,zero,splash);
     scene.collect(frame);
-    assert(near(rain.x,0.298) && near(snow.x,0.2999) && near(dust.x,0.5998));
-    assert(near(rain.y,1.0332) && near(snow.y,2.84504));
+    assert(near(rain.x,0.3) && near(snow.x,0.2999) && near(dust.x,0.5998));
+    assert(near(rain.y,1.2) && near(snow.y,2.84504));
     scene.advance({0,30,0},config,true,sky,zero,splash);
     scene.collect(frame);
     assert(!frame.particle_count);

@@ -1,7 +1,7 @@
 #pragma once
 #include "SurfaceApi.h"
 #include "SurfaceSettings.h"
-#include "WeatherModel.h"
+#include "Precipitation.h"
 #include <vector>
 
 namespace physics_pro {
@@ -77,17 +77,11 @@ public:
         std::erase_if(live,[&](Particle& item){
             auto& d=item.data;
             if(d.age_ticks++>=item.lifetime) return true;
-            d.previous_x=d.x; d.previous_y=d.y; d.previous_z=d.z;
-            auto& v=item.velocity;
             bool const rain=d.kind==FPP_RAIN;
-            v.y-=rain?0.06f:0.002f;
-            d.x+=v.x; d.y+=v.y; d.z+=v.z;
+            advancePrecipitation(d,item.velocity);
             Vector const p{d.x,d.y,d.z};
             float const x=float(d.x-eye.x), y=float(d.y-eye.y), z=float(d.z-eye.z);
             if(!(x*x+y*y+z*z<=196.f)) return true;
-            v.x*=rain?0.98:0.999;
-            v.z*=rain?0.98:0.999;
-            v.y*=0.98;
             if (d.age_ticks>1 && sameCell(item.lastCollision,p)) return false;
             auto hit=clip(item.lastCollision,p);
             item.lastCollision=p;
