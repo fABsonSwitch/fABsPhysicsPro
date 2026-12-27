@@ -1,4 +1,5 @@
 #include "client/FireClient.h"
+#include "client/RagdollCapture.h"
 #include "Fire.h"
 #include "client/BlockDebrisClient.h"
 #include "client/WeatherParticles.h"
@@ -41,6 +42,9 @@ struct World {
     uintptr_t dimension{};
     std::vector<Cell> covered;
     std::vector<Source> emitters;
+    std::vector<Body> models;
+    std::vector<ragdoll::native::FireBox> boxes;
+    uint64_t mapped{},cubeTicks{};
     uint64_t wallFaces{},ceilingFaces{};
 };
 std::unique_ptr<World> world;
@@ -152,6 +156,9 @@ void reset() {
             w.fireTicks,w.actorTicks,w.bodyTicks,n[0],n[1],n[2],n[3],n[4],n[5],w.peak,draws.load(),quads.load(),w.missing,failures.load());
     }
     draws=0;quads=0;failures=0;
+    if(w.mapped) ll::mod::NativeMod::current()->getLogger().info(
+        "Living fire mapped {} actor ticks, {} cube ticks",w.mapped,w.cubeTicks);
+    w.mapped=w.cubeTicks=0;
     if(w.wallFaces || w.ceilingFaces)
         ll::mod::NativeMod::current()->getLogger().info("Attached fire face ticks wall {} ceiling {}",w.wallFaces,w.ceilingFaces);
     w.emitters.clear();
@@ -243,7 +250,21 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
             return block.mDirectData->mFlameOdds!=FlameOdds::Never &&
                    !terrain.source.getLiquidBlock(pos).getMaterial().mLiquid;
         };
+        size_t models=0;
         for(auto const& s:sources) {
+            if(s.kind==Kind::BurningActor && w.domain.settings.mobFireVfx &&
+               ragdoll::native::fireBoxes(s.emitterId,w.boxes)) {
+                if(models==w.models.size()) w.models.emplace_back();
+                auto& model=w.models[models++];
+                model.emitter=s.emitterId;
+                model.parts.clear();
+                auto const feet=s.p-Vec{0,s.halfExtents.y,0};
+                for(auto const& box:w.boxes) {
+                    Part part{feet+box.center,box.x,box.y,box.z};
+                    if(part.valid()) model.parts.push_back(part);
+                }
+                if(!model.parts.empty()) {++w.mapped;w.cubeTicks+=model.parts.size();}
+            }
             if(s.kind!=Kind::Fire || !native::position(s.p)) {w.emitters.push_back(s);continue;}
             Vec const floor=s.p-Vec{0,1,0};
             bool supported=burnable(floor);
@@ -261,7 +282,8 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
                 w.emitters.push_back(face);
             });
         }
-        w.domain.tick(eye,w.emitters,smokeDomain.settings,int(player.getDimensionId())==1,solid,smokeDomain.embers());
+        w.domain.tick(eye,w.emitters,smokeDomain.settings,int(player.getDimensionId())==1,solid,smokeDomain.embers(),
+                      std::span<Body const>(w.models).first(models));
         auto rows=w.domain.particles();
         w.peak=std::max<uint64_t>(w.peak,rows.size());
         if(rows.empty()) {latest.store({});return;}

@@ -109,10 +109,6 @@ inline unsigned deposit(float peak,double normalizedDistanceSquared) {
 inline double extinction(unsigned amount,float density) {
     return std::min(200.,std::min(amount,255u)/255.*std::max(1.f,density*10.f));
 }
-inline double phase(double cosine) {
-    constexpr double pi=3.141592653589793;
-    return .84/(4*pi*std::pow(1.16-.8*std::clamp(cosine,-1.,1.),1.5));
-}
 inline Vec lightDirection() {return Vec{-.4,.5,-.2}.unit();}
 struct Sample {
     Vec point,previous,tint;
@@ -137,10 +133,9 @@ inline Vec fireTint(Vec color,uint8_t block) {
 inline double blendAlpha(double alpha,bool linear) {
     return linear?1.-std::pow(std::clamp(1.-alpha,0.,1.),2.2):alpha;
 }
-inline Vec tint(Sample const& sample,Vec towardEye) {
-    static auto const sun=lightDirection();
-    auto const gain=phase(-towardEye.dot(sun));
-    auto channel=[gain](double c) {return std::clamp(c*gain,0.,1.);};
+// v190b fixes the phase to one. The field already includes directional shadows.
+inline Vec tint(Sample const& sample,Vec) {
+    auto channel=[](double c) {return std::clamp(c,0.,1.);};
     return {channel(sample.tint.x),channel(sample.tint.y),channel(sample.tint.z)};
 }
 struct Stats {

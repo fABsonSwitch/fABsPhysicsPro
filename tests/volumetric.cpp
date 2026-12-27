@@ -56,10 +56,11 @@ int main() {
     assert(close((1.-vol::blendAlpha(.2,true))*(1.-vol::blendAlpha(.5,true)),1.-vol::blendAlpha(.6,true)));
     vol::Sample lit{};
     lit.tint={.2*.9*(.78+1.1),0,0};
-    assert(close(vol::tint(lit,vol::lightDirection()*-1.).x,lit.tint.x*vol::phase(1)));
+    for(auto eye:{vol::lightDirection(),vol::lightDirection()*-1.,Vec{1,0,0}})
+        assert(close(vol::tint(lit,eye).x,.3384));
     assert(vol::fade(-1)==0 && vol::fade(2)==1 && close(vol::fade(1),.185));
     assert(vol::deposit(100,0)==100 && vol::deposit(100,1)==14 && !vol::deposit(100,1.001));
-    assert(close(vol::extinction(510,.9f),9) && vol::phase(1)>vol::phase(-1));
+    assert(close(vol::extinction(510,.9f),9));
     assert(vol::tile(0)==0 && vol::tile(1)==15);
     vol::Options cfg;
     assert(cfg.validVolume() && cfg.downsample()==4 && cfg.smokeVolumeShadow);

@@ -1,4 +1,5 @@
 #include "RagdollCapture.h"
+#include <unordered_map>
 #include "RagdollRoles.h"
 #include "UndeadLayers.h"
 #include <windows.h>
@@ -131,7 +132,7 @@ Vec rotated(Vec p,Vec center,Vec angles) {
     turn(v.y,v.z,angles.x);turn(v.z,v.x,angles.y);turn(v.x,v.y,angles.z);
     return v+center;
 }
-bool collect(Actor& actor,Pose& pose,float alpha) {
+bool collect(Actor& actor,Pose& pose,float alpha,std::vector<FireBox>* fire=nullptr) {
     auto* anim=actor.mAnimationComponent.get();
     if(!anim) return false;
     auto& params=*anim->mRenderParams;
@@ -143,23 +144,25 @@ bool collect(Actor& actor,Pose& pose,float alpha) {
     auto const& rigs=*anim->mBoneOrientations;
     auto pos=actor.getInterpolatedPosition(alpha);
     pose.position={pos.x,pos.y,pos.z};
-    auto delta=actor.getPosDelta();
-    auto feet=actor.getFeetPos();
-    Vec const origin{feet.x,feet.y,feet.z};
-    std::optional<Vec> nearest;
-    double best=64.;
-    actor.getLevel().forEachPlayer([&](Player& player) {
-        if(!player.isSpectator() && &player.getDimension()==&actor.getDimension()) {
-            auto p=player.getFeetPos();
-            Vec point{p.x,p.y,p.z};
-            double const distance=(point-origin).sq();
-            if(distance<best) {best=distance;nearest=point;}
-        }
-        return true;
-    });
-    auto launchSpeed=policy::launchVelocity(origin,{delta.x,delta.y,delta.z},nearest);
-    if(!launchSpeed) return false;
-    pose.velocity=*launchSpeed;
+    if(!fire) {
+        auto delta=actor.getPosDelta();
+        auto feet=actor.getFeetPos();
+        Vec const origin{feet.x,feet.y,feet.z};
+        std::optional<Vec> nearest;
+        double best=64.;
+        actor.getLevel().forEachPlayer([&](Player& player) {
+            if(!player.isSpectator() && &player.getDimension()==&actor.getDimension()) {
+                auto p=player.getFeetPos();
+                Vec point{p.x,p.y,p.z};
+                double const distance=(point-origin).sq();
+                if(distance<best) {best=distance;nearest=point;}
+            }
+            return true;
+        });
+        auto launchSpeed=policy::launchVelocity(origin,{delta.x,delta.y,delta.z},nearest);
+        if(!launchSpeed) return false;
+        pose.velocity=*launchSpeed;
+    }
     double const yaw=actor.getInterpolatedBodyRot(alpha)*std::numbers::pi/180.;
     auto const c=std::cos(yaw),s=std::sin(yaw);
     Vec axes{1,1,1};
@@ -188,7 +191,7 @@ bool collect(Actor& actor,Pose& pose,float alpha) {
         if(which==rigs.end()) continue;
         auto const& bones=which->second;
         auto const layer=unsigned(pose.textures.size());
-        pose.textures.push_back(texture(*rc,*def,params));
+        if(!fire) pose.textures.push_back(texture(*rc,*def,params));
         for(auto const& part:*geometry->mModelParts) {
             int const index=part.mBoneOrientationIndex;
             if(index<0 || size_t(index)>=bones.size() || part.mNeverRender || part.mCubes->empty()) continue;
@@ -212,7 +215,7 @@ bool collect(Actor& actor,Pose& pose,float alpha) {
                 auto const& o=*cube.mOrigin;auto const& size=*cube.mSize;
                 // v190b discards incomplete cuboids in loose modes. Keep
                 // the remaining part geometry and all articulated faces.
-                if(pose.choice.loose() || !pose.choice.family) {
+                if(!fire && (pose.choice.loose() || !pose.choice.family)) {
                     bool complete=true;
                     for(unsigned side=0;side<6;++side) complete&=(*cube.mFaceData)[side].mFaceValid;
                     if(!complete) continue;
@@ -225,6 +228,13 @@ bool collect(Actor& actor,Pose& pose,float alpha) {
                     Vec v{o.x-p.x+((n&1)?size.x:0),p.y-o.y-((n&2)?0:size.y),o.z-p.z+((n&4)?size.z:0)};
                     points[n]=transform(rotated(v,center,{r.x,r.y,r.z}));
                     if(!points[n].valid() || points[n].sq()>4096) return false;
+                }
+                if(fire) {
+                    auto const x=(points[1]-points[0])*.5,y=(points[2]-points[0])*.5,z=(points[4]-points[0])*.5;
+                    if(x.sq()>1.e-10 && y.sq()>1.e-10 && z.sq()>1.e-10)
+                        fire->push_back({(points[0]+points[7])*.5,x,y,z});
+                    if(fire->size()>=128) return true;
+                    continue;
                 }
                 constexpr int corners[6][3]={{6,7,2},{0,1,4},{0,1,2},{5,4,7},{4,0,6},{1,5,3}};
                 for(unsigned side=0;side<6;++side) {
@@ -244,7 +254,7 @@ bool collect(Actor& actor,Pose& pose,float alpha) {
             if(!segment.faces.empty()) pose.parts.push_back(std::move(segment));
         }
     }
-    return !pose.parts.empty();
+    return fire?!fire->empty():!pose.parts.empty();
 }
 struct Body {
     uint64_t id{};
@@ -272,6 +282,8 @@ std::atomic_uintptr_t current{};
 uintptr_t dimensionId{};
 std::atomic_uint64_t separated{},visible{},submitted{},hidden{},steps{},contacts{},failed{},accepted{};
 uint64_t clockTick{};
+struct FirePose {uint64_t tick;std::vector<FireBox> boxes;};
+std::unordered_map<uint64_t,FirePose> firePoses;
 debris::native::Terrain terrain;
 std::shared_ptr<Body> bindPose(Pose const& pose) {
     if(pose.textures.empty() || std::any_of(pose.textures.begin(),pose.textures.end(),[](auto const& t){return !t;})) return {};
@@ -357,12 +369,22 @@ LL_TYPE_INSTANCE_HOOK(
     if(!enabled || !data.mContext) return origin(data);
     struct Frame {Frame(){++busy;}~Frame(){--busy;}} frame;
     std::array<Request,16> requests{};
+    std::array<Request,64> burning{};
+    unsigned burningCount=0;
     unsigned count=0;
     for(auto const& entry:*mRequestedActors) {
         Actor* a=entry.mActor;
         if(!a || !a->hasRuntimeID() || !a->hasCategory(ActorCategory::Mob) || a->isInvisible() || a->isPlayer()) continue;
         ++submissions;
-        if(a->isAlive() && a->getDeathTime()==0) continue;
+        if(a->isAlive() && a->getDeathTime()==0) {
+            if(burningCount<burning.size() && a->isOnFire()) {
+                auto const id=uint64_t(a->getRuntimeID().rawID);
+                std::lock_guard lock(guard);
+                auto it=firePoses.find(id);
+                if(id && (it==firePoses.end() || it->second.tick!=clockTick)) burning[burningCount++]={id,a};
+            }
+            continue;
+        }
         ++dying;
         auto const id=uint64_t(a->getRuntimeID().rawID);
         if(!id || count>=requests.size()) continue;
@@ -370,6 +392,15 @@ LL_TYPE_INSTANCE_HOOK(
         if(std::find(recent.begin(),recent.end(),id)==recent.end()) requests[count++]={id,a};
     }
     auto result=origin(data);
+    for(unsigned i=0;i<burningCount;++i) {
+        auto const [id,actor]=burning[i];
+        Pose pose{};
+        std::vector<FireBox> boxes;
+        if(!collect(*actor,pose,data.mContext->mFrameAlpha,&boxes)) continue;
+        std::lock_guard lock(guard);
+        if(firePoses.size()<128 || firePoses.contains(id))
+            firePoses.insert_or_assign(id,FirePose{clockTick,std::move(boxes)});
+    }
     for(unsigned i=0;i<count;++i) {
         auto const [id,actor]=requests[i];
         Pose pose;pose.actor=id;
@@ -403,6 +434,7 @@ LL_TYPE_INSTANCE_HOOK(
     return result;
 }
 void clear() {
+    firePoses.clear();
     active.clear();
     sprays.clear();
     recent.fill(0);
@@ -411,6 +443,14 @@ void clear() {
     current=0;
     dimensionId=0;
 }
+}
+bool fireBoxes(uint64_t id,std::vector<FireBox>& out) {
+    if(!id || !enabled) return false;
+    std::lock_guard lock(guard);
+    auto it=firePoses.find(id);
+    if(it==firePoses.end() || clockTick>it->second.tick+2) return false;
+    out=it->second.boxes;
+    return true;
 }
 void reset() {
     std::lock_guard lock(guard);
@@ -435,6 +475,7 @@ void tick(::Dimension* dimension,uintptr_t level) {
     dimensionId=id;
     worldTriangles=trianglePack && int(dimension->getDimensionId())==0;
     ++clockTick;
+    if(!firePoses.empty()) std::erase_if(firePoses,[](auto const& it){return clockTick>it.second.tick+2;});
     if(active.empty() && sprays.empty()) return;
     auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
     size_t available=partCap;

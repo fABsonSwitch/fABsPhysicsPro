@@ -7,6 +7,8 @@ class ActorResourceDefinition;
 namespace mce {class TexturePtr;}
 
 namespace physics_pro::ragdoll::native {
+struct FireBox {debris::Vec center,x,y,z;};
+bool fireBoxes(uint64_t id,std::vector<FireBox>& out);
 struct Batch {
     std::shared_ptr<::ActorResourceDefinition> definition;
     std::shared_ptr<mce::TexturePtr const> texture;

@@ -86,6 +86,7 @@ struct Emitter {
     std::array<unsigned,4> count{};
     float fuel=.8f;
     unsigned last{};
+    uint32_t next{}; // round robin over the cubes of a mob
 };
 inline Key key(Source const& s,uint64_t id) {
     if(id) return {s.kind,id,0,0,0};
@@ -95,6 +96,32 @@ inline Vec halfSize(Source const& s) {
     Vec h=s.halfExtents;
     if(h.valid() && h.x>0 && h.y>0 && h.z>0 && h.sq()<256.) return h;
     return {.3,.8,.3};
+}
+// One model cube of a burning mob in world space. The axes are half the
+// length of each edge, so they carry both rotation and size.
+struct Part {
+    Vec center,x,y,z;
+    bool valid() const {
+        return smoke::valid(center) && x.valid() && y.valid() && z.valid() &&
+            x.sq()>0 && y.sq()>0 && z.sq()>0 && x.sq()+y.sq()+z.sq()<256.;
+    }
+    double extent() const {return std::sqrt(x.sq())+std::sqrt(y.sq())+std::sqrt(z.sq());}
+};
+struct Body {
+    uint64_t emitter{}; // Source::emitterId of the BurningActor
+    std::vector<Part> parts; // every visible cube, at most 128
+};
+struct PartPoint {Vec p,normal;};
+// Pick a side by its area, then a point on it.
+inline PartPoint partPoint(Part const& part,uint32_t seed,double offset) {
+    double const a=std::sqrt(part.x.sq()),b=std::sqrt(part.y.sq()),c=std::sqrt(part.z.sq());
+    double const pick=random(seed,1)*(b*c+a*c+a*b);
+    double const u=random(seed,3)*2.-1.,v=random(seed,4)*2.-1.,sign=random(seed,2)<.5f?-1.:1.;
+    bool const first=pick<b*c,second=!first && pick<b*c+a*c;
+    Vec const n=(first?part.x:second?part.y:part.z)*sign;
+    Vec const across=first?part.y:part.x,along=first||second?part.z:part.y;
+    auto const normal=n.unit();
+    return {part.center+n+across*u+along*v+normal*offset,normal};
 }
 inline Vec convection(double time,double q) {
     return {.2*std::sin(time*.78+q)+.1*std::sin(time*.31+q*1.77),0,
@@ -226,7 +253,7 @@ class Domain {
     uint32_t serial=1;
     unsigned ticks=0;
     double time=0;
-    void emit(Type type,Source const& src,float fuel,double phase,Emitter& owner) {
+    void emit(Type type,Source const& src,float fuel,double phase,Emitter& owner,Part const* part=nullptr) {
         if(particles_.size()>=settings.limit()) return;
         Particle p;
         p.type=type;p.seed=serial++;p.soul=src.kind==Kind::SoulFire;
@@ -249,6 +276,12 @@ class Domain {
             if(!motion.valid()) motion={};
             if(motion.sq()>400) motion=motion.unit()*20.;
             size=float(std::clamp((h.x+h.y+h.z)*.45,.5,1.));
+            if(part) {
+                auto const at=partPoint(*part,p.seed,.12);
+                p.p=at.p;normal=at.normal;p.fuel=.82f;
+                size=float(std::clamp(part->extent()*(2./3.)*1.25,.5,1.));
+                motion={std::clamp(motion.x,-8.,8.),0,std::clamp(motion.z,-8.,8.)};
+            }
         } else {
             if(src.fireNormal<6)normal=normals[src.fireNormal];
             p.p=spawnPoint(src,r(lane+1),r(lane+2),offset);
@@ -261,8 +294,9 @@ class Domain {
             auto const lean=motion.unit()*std::min(.42,.14*std::sqrt(motion.sq()));
             Vec const lateral{normal.x,0,normal.z};
             p.rise=(radial*.16+Vec{0,1,0}+lateral*(p.actor?.08:.06)-lean).unit();
-            p.outward=(radial*(p.actor?.6:.84)+lateral*(p.actor?.4:.16)+Vec{0,normal.y<0?.18:.32,0}).unit();
-            p.v=(normal.y<0?p.outward:p.rise)*p.speed;
+            p.outward=(radial*(p.actor?.6:.84)+lateral*(p.actor?.4:.16)+
+                Vec{0,part?.28+.18*std::max(0.,normal.y):normal.y<0?.18:.32,0}).unit();
+            p.v=(normal.y<0 && !part?p.outward:p.rise)*p.speed;
             p.life=1.5f+.5f*r(tall?6:5);
             float const factor=(1+.6f*r(tall?9:8))*(p.actor?size:.84f+.26f*fuel);
             p.width=1.2f*factor;p.height=(tall?3.f:1.8f)*factor;
@@ -272,6 +306,12 @@ class Domain {
             double const scatter=slow?.65:1.2;
             p.v=normal*(slow?.35+.37*r(7):1.1+.95*r(7))+
                 Vec{(r(4)-.5)*scatter,slow?.42:.94,(r(6)-.5)*scatter}-motion*.1;
+            if(part) {
+                double const angle=r(4)*6.283185307,spread=(r(6)-.5)*scatter,out=slow?.35+.37*r(7):1.1+.95*r(7);
+                p.v=Vec{normal.x*out+std::cos(angle)*spread,std::max(slow?.4:.94,normal.y*out+(slow?.42:.94)),
+                        normal.z*out+std::sin(angle)*spread}-motion*.1;
+                size=std::clamp(size*1.5f,.4f,1.f);
+            }
             p.life=slow?1.2f+1.2f*r(8):.48f+.57f*r(8);
             p.width=(slow?.052f:.034f)*(1+.6f*r(9))*size;
             p.height=(slow?.145f:.118f)*(1+.6f*r(9))*size;
@@ -308,7 +348,8 @@ public:
     }
     void clear() {active.clear();particles_.clear();spawned={};serial=1;ticks=0;time=0;}
     template<class Solid>
-    void tick(Vec eye,std::span<Source const> sources,smoke::Settings const& smokeCfg,bool nether,Solid solid,std::span<Vec const> embers={}) {
+    void tick(Vec eye,std::span<Source const> sources,smoke::Settings const& smokeCfg,bool nether,Solid solid,std::span<Vec const> embers={},
+              std::span<Body const> bodies={}) {
         if(!smoke::valid(eye) || !settings.valid() || !settings.enabled()) {clear();return;}
         double const range=std::max(8.,double(smokeCfg.smokePhysicsRange))+4.;
         ++ticks;
@@ -380,15 +421,26 @@ public:
                 constexpr float initial[]={16,16,3,1};
                 constexpr float rates[]={20,20,4,1.2f};
                 constexpr float actorRates[]={4,3,.8f,.25f};
+                // Without captured cubes a mob keeps one emitter around its bounds.
+                std::span<Part const> parts;
+                if(actor && !body && s.emitterId) for(auto const& b:bodies) if(b.emitter==s.emitterId) {
+                    parts=std::span(b.parts).first(std::min<size_t>(b.parts.size(),128));
+                    break;
+                }
+                float const crowd=parts.empty()?1.f:float(std::min<size_t>(parts.size(),32));
                 for(unsigned k=0;k<4;++k) {
-                    float const amount=actor?settings.mobFireParticleAmount*(body?s.burnIntensity:1.f):settings.fireParticleAmount;
+                    float const amount=actor?settings.mobFireParticleAmount*(body?s.burnIntensity:crowd):settings.fireParticleAmount;
                     if(fresh && !actor)
                         for(int n=int(std::round(initial[k]*amount));n>0;--n) spawn(Type(k));
                     e.carry[k]+=float(dt)*amount*(actor?actorRates[k]:rates[k]);
                     auto const count=unsigned(e.carry[k]);
                     e.carry[k]-=float(count);
                     constexpr unsigned caps[]={43,43,12,6};
-                    for(unsigned n=0;n<count && (actor || e.count[k]<caps[k]);++n) spawn(Type(k));
+                    for(unsigned n=0;n<count && (actor || e.count[k]<caps[k]);++n) {
+                        if(parts.empty()) {spawn(Type(k));continue;}
+                        auto const& part=parts[e.next++%parts.size()];
+                        if(part.valid()) emit(Type(k),s,e.fuel,phase,e,&part);
+                    }
                 }
             }
         }
