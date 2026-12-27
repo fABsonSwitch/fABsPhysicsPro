@@ -11,6 +11,14 @@ The supplied v190b Fabric and Forge 26.4 archives have matching bytes for Config
 
 ## Private model conversion
 
+To stage a whole local library, point the batch exporter at a flat folder of DAE models and their companion files. The destination must be new. Omit the final option to leave assignments out.
+
+```sh
+python -B tools/export_cloth_library.py <source> <destination> --config <physics_cloth_config.json>
+```
+
+The exporter keeps original piece names inside the JSON and gives each model and texture a matching, path-safe file stem. Check the reported list of unresolved assignments. The output contains a mod config folder and a resource pack texture folder. Merge those into the test mod configuration and a resource pack you control. It does not create a pack manifest or install anything. Keep exported files out of source control and public archives.
+
 Run `python -B tools/export_cloth_piece.py <local-wearable.dae> <new-private.json>`. The converter accepts one primary mesh, an optional Player overlay and adjacent rules. The result contains model geometry. Keep it private and outside repositories and packages. No network, resource installation, image export or profile writes occur.
 
 Use `Wearable::read` on the converted JSON. Feed its cloth pattern into the ID 44 solver or rigid draw helper according to dynamic and distance. The optional Player overlay is rigid. Java flips the accompanying PNG vertically for custom cloth. If using an unflipped local texture, invert V at submission. A specialTexture of minecraft:playerskin selects the player's body texture. Other special identifiers require an explicit native resource mapping. Retain companion textures locally. The exporter preserves explicit lines, per-corner UVs and vertex color controls. It skips unsupported polygon faces like the Java Verlet path. It does not implement Java's remote library client, custom asset distribution, a selector UI or special non-cloth rendering of arbitrary polygons.
