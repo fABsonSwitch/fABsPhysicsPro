@@ -53,6 +53,16 @@ Density is fixed at 1,000. Particle spacing is 1.4137931 × size, mass is densit
 
 ## Tests
 
+### Direction, fixed steps and overload (Fabric v190b 26.4)
+
+`LiquidSourceInput.handleClientRightClick` places the source in the cell adjacent to the clicked face. `WaterController` subtracts that direction to obtain the emission cell. The Bedrock hit order Down, Up, North, South, West, East maps to Java outlet codes 3, 2, 5, 4, 1, 0. The default radius gives a center offset of 0.5594 blocks along that face normal. The perpendicular disc offsets use the two cross products in `pbf_emit`. Seed zero gives local disc coordinates approximately −0.072559 and 0.350834, normal launch speed 3.275744 blocks/s and lifetime 6.521261 seconds.
+
+`PhysicsWorld` constructs its dynamics world with a 0.025 s fixed interval. `LiquidComputeSystem.update` passes 0.025 s to the backend. At 20 client ticks per second, each tick advances two steps. With default settings and gravity isolated, the first step emits outward, then the starting wall's velocity band caps the normal component at 2 blocks/s. The lateral component survives with damping. A wall ahead clips inward speed to zero. `pbf_integrate` and `pbf_apply` keep tangential travel during sweeps. Water and magma exhaust a particle on the first qualifying sink contact.
+
+`AbstractLiquidComputeBackend.emitQueuedParticles` clips the combined input to the newest entries **before** assigning slots and random sequences. The CPU formerly advanced the cursor and sequence for requests displaced by later outlets in the same step. The regression reproduced the wrong identities and lifetimes with eight requests sharing five slots. The solver now replays only oversubscribed multi-batch steps from the initial cursor and sequence before integration. Immediate enqueue previews remain provisional. The retained simulation matches an explicitly trimmed queue at starting cursors 0, 2 and 4, including the next step. Accepted audio counts and the CPU retention policy stay unchanged. Replaying adds at most one arena of particle generation on affected steps.
+
+The deterministic tests in `liquid-settings.cpp` cover all six faces at negative and positive world coordinates, direct and swept impacts, wall velocity, sliding, two sink types and a 24-step lane crossing. `liquid-solver.cpp` checks the overloaded queue. These are portable reference checks. Game rendering, dynamic body reactions and non-cubic world collision remain outside this comparison.
+
 MSVC C++20 /O2 /fp:strict /W4 /WX passed [liquid-solver.cpp](../tests/liquid-solver.cpp) and [liquid-flow-audio.cpp](../tests/liquid-flow-audio.cpp). Cases include deterministic free flight, the two pressure iterations against a direct double-precision pair calculation, dense emission, fixed step source toggles, true staged audio counts, floor contact, swept collision, lifetime, capacity, sink grouping, removal and shrink. A standalone clang-cl object instantiated the complete client tick and position callback against the pinned 26.60.14 client SDK. No game calls were run.
 
 ## dev.37 CPU measurements

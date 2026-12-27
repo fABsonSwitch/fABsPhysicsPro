@@ -8,7 +8,46 @@
 using namespace physics_pro::liquid;
 using physics_pro::Vector;
 static bool close(float a,float b){return std::abs(a-b)<1.e-5f;}
+static void queuedOutlets() {
+    // v190b clips the *whole step* to its newest entries before dispatch.
+    // The same retained requests must get the same slots and jitter seeds.
+    auto air=[](BlockKey){return Voxel::Empty;};
+    auto sink=[](Contact,Vector){assert(false);};
+    for(uint32_t offset:{0u,2u,4u}) {
+        Config cfg;cfg.capacity=5;cfg.gravity={};
+        Solver all(cfg),last(cfg);
+        auto compare=[&] {
+            auto a=all.data(),b=last.data();
+            assert(a.size()==b.size());
+            for(size_t i=0;i<a.size();++i) {
+                assert(a[i].identity==b[i].identity && a[i].life==b[i].life);
+                assert((a[i].position-b[i].position).square()==0.f);
+                assert((a[i].velocity-b[i].velocity).square()==0.f);
+            }
+        };
+        if(offset) for(auto* s:{&all,&last}) {
+            s->enqueue({{},Outlet::South,offset});
+            s->advance(air,sink);
+        }
+        all.enqueue({{},Outlet::Up,4});
+        all.enqueue({{},Outlet::West,3});
+        all.enqueue({{},Outlet::Down,1});
+        last.enqueue({{},Outlet::Up,1});
+        last.enqueue({{},Outlet::West,3});
+        last.enqueue({{},Outlet::Down,1});
+        assert(all.advance(air,sink).admitted==8);
+        assert(last.advance(air,sink).admitted==5);
+        compare();
+        for(auto* s:{&all,&last}) {
+            s->enqueue({{},Outlet::East,1});
+            s->advance(air,sink);
+        }
+        compare();
+    }
+}
+
 int main() {
+    queuedOutlets();
     auto air=[](BlockKey){return Voxel::Empty;};
     auto ignore=[](Contact,Vector){};
     Config config;

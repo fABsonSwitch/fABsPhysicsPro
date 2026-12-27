@@ -145,6 +145,8 @@ class Solver {
     Kernels kernel;
     BlockKey anchor{};
     uint32_t cursor=0,sequence=0,segment=0,pending=0,overwritten=0;
+    uint32_t firstCursor=0,firstSequence=0;
+    std::vector<Batch> requests;
     struct Node {BlockKey key;int slot;float lambda;V delta;uint32_t begin,end;};
     // Density and correction read identical positions within one iteration.
     // Reuse the exact accepted gradients and artificial-pressure terms, not
@@ -440,9 +442,42 @@ class Solver {
         std::erase_if(particles,dead);
         cursor=uint32_t(particles.size())%config.capacity;
     }
+    uint32_t writeBatch(Batch const& b,uint32_t left) {
+        uint32_t retired=0;
+        while(left) {
+            uint32_t n=std::min(left,config.capacity-cursor);
+            for(uint32_t i=0;i<n;++i) {
+                auto p=create(b,cursor+i+sequence);
+                if(cursor+i>=particles.size()) particles.push_back(p);
+                else {particles[cursor+i]=p;++retired;}
+            }
+            cursor=(cursor+n)%config.capacity;segment+=n;left-=n;
+            if(!cursor) {sequence+=segment;segment=0;}
+        }
+        return retired;
+    }
+    // The Java backend clips one combined queue, then dispatches up to the
+    // arena boundary and resumes at slot zero with an advanced sequence.
+    // Preserve immediate enqueue previews. Only oversubscribed multi-batch
+    // steps need their retained slots and jitter recomputed before integration.
+    void commitRequests() {
+        if(pending>config.capacity && requests.size()>1) {
+            uint32_t skip=pending-config.capacity;
+            cursor=firstCursor;
+            sequence=firstSequence;
+            segment=0;
+            for(auto const& b:requests) {
+                auto const discard=std::min(skip,b.count);
+                skip-=discard;
+                writeBatch(b,b.count-discard);
+            }
+        }
+        sequence+=segment;segment=0;
+        requests.clear();
+    }
 public:
     explicit Solver(Config settings={}) :config(validate(settings)),kernel(config.radius) {}
-    void clear() {particles.clear();cursor=sequence=segment=pending=overwritten=0;anchor={};}
+    void clear() {particles.clear();requests.clear();cursor=sequence=segment=pending=overwritten=0;anchor={};}
     Config const& settings() const {return config;}
     bool setGravity(V value) {
         if(!std::isfinite(value.square())) return false;
@@ -463,24 +498,16 @@ public:
         if(particles.empty()) anchor=b.spawnCell;
         if(!safe({float(b.spawnCell.x-anchor.x),float(b.spawnCell.y-anchor.y),float(b.spawnCell.z-anchor.z)})) return 0;
         auto const count=std::min(b.count,pendingLimit-pending);
-        uint32_t left=std::min(count,config.capacity);
-        while(left) {
-            uint32_t n=std::min(left,config.capacity-cursor);
-            for(uint32_t i=0;i<n;++i) {
-                auto p=create(b,cursor+i+sequence);
-                if(cursor+i>=particles.size()) particles.push_back(p);
-                else {particles[cursor+i]=p;++overwritten;}
-            }
-            cursor=(cursor+n)%config.capacity;segment+=n;left-=n;
-            if(!cursor) {sequence+=segment;segment=0;}
-        }
+        if(!pending) {firstCursor=cursor;firstSequence=sequence;}
+        requests.push_back({b.spawnCell,b.outlet,count});
+        overwritten+=writeBatch(b,std::min(count,config.capacity));
         pending+=count;
         return count;
     }
     template<class Read,class Sink>
     Tick advance(Read&& source,Sink&& sink) {
         Tick result{pending,0,0,0,0,overwritten};
-        sequence+=segment;segment=0;
+        commitRequests();
         pending=overwritten=0;
         if(particles.empty()) return result;
         auto read=voxelFrame.begin(source);

@@ -130,7 +130,84 @@ void reference() {
     assert(near(k.h,.39f) && near(k.mass,1000.f*.205f*.205f*.205f));
     assert(near(k.epsilon,120.f) && near(k.limit,.1f) && near(k.pressure,.0025f));
 }
+// Independent seed-zero data from pbf_emit. The six offsets below use the
+// shader's handedness, in Bedrock hit-face order (not outlet enum order).
+static void sixFaces() {
+    constexpr float a=-.07255861124f,b=.35083378162f,speed=3.27574435425f;
+    struct Face { Outlet code; BlockKey step; V lateral; };
+    constexpr Face faces[]{
+        {Outlet::Down, { 0,-1, 0},{-b,0,a}},
+        {Outlet::Up,   { 0, 1, 0},{-b,0,-a}},
+        {Outlet::North,{ 0, 0,-1},{a,-b,0}},
+        {Outlet::South,{ 0, 0, 1},{-a,-b,0}},
+        {Outlet::West, {-1, 0, 0},{0,-b,-a}},
+        {Outlet::East, { 1, 0, 0},{0,-b,a}}
+    };
+    BlockKey const clicked{-17,62,31};
+    for(unsigned i=0;i<6;++i) {
+        auto [code,step,lateral]=faces[i];
+        V const n{float(step.x),float(step.y),float(step.z)};
+        auto const hit=blockTarget(clicked,i);
+        assert(hit && hit->face==code);
+        Sources sources;
+        auto target=plus(clicked,step);
+        assert(sources.input(true,false,true,true,hit,{},{}).change==Change::Added);
+        auto const outlet=sources.active().front();
+        assert(outlet.key==target && outlet.outlet==code);
+        auto request=batch(outlet.key,outlet.outlet,1,false).value();
+        assert(request.spawnCell==clicked);
+        request.count=1;
+        Config cfg;cfg.gravity={};
+        Solver flow(cfg);
+        assert(flow.enqueue(request)==1);
+        auto const emitted=flow.data().front();
+        V const center{.5f,.5f,.5f};
+        // A direct impact selects the entry face, even if the projected point
+        // is already beyond the center. A sweep must preserve tangential travel.
+        Box const box{{0,0,0},{1,1,1}};
+        auto const guide=center+n*.9f;
+        auto corrected=collision::correct(center-n*.25f+lateral,guide,box,.054f);
+        assert((corrected-(center+n*.554f+lateral)).square()<1.e-12f);
+        auto crossing=collision::correct(center-n*.9f+lateral,guide,box,.054f);
+        assert((crossing-(center+n*.55428f+lateral)).square()<1.e-12f);
+        auto expected=center+n*.5594f+lateral;
+        assert((emitted.position-expected).square()<1.e-12f);
+        assert((emitted.velocity-(n*speed+lateral*.12f)).square()<1.e-12f);
+        assert(near(emitted.life,6.5212612152));
+        // First 25 ms step remains inside the launch wall's velocity band.
+        // Clamp only outward normal speed. Sliding keeps its damped velocity.
+        auto lane=[&](BlockKey k){
+            return k==clicked || k==plus(target,step) ? Voxel::Solid : Voxel::Empty;
+        };
+        auto ignore=[](Contact,Vector){assert(false);};
+        flow.advance(lane,ignore);
+        auto first=flow.data().front();
+        assert((first.position-(expected+emitted.velocity*.025f)).square()<1.e-12f);
+        assert(near(first.velocity.dot(n),2.f));
+        assert((first.velocity-(n*2.f+lateral*(.12f*.99754f))).square()<1.e-10f);
+        for(int j=0;j<23;++j) flow.advance(lane,ignore);
+        auto stop=flow.data().front();
+        float const gap=1.5f-(stop.position-center).dot(n);
+        assert(gap>=.054f-1.e-5f && gap<.1472f && near(stop.velocity.dot(n),0.));
+        assert(near(stop.life,emitted.life-.6,1.e-5));
+        for(auto type:{Voxel::Water,Voxel::Magma}) {
+            Solver drain(cfg);
+            drain.enqueue(request);
+            int calls=0;
+            drain.advance([&](BlockKey k){return k==target?type:Voxel::Empty;},
+                [&](Contact contact,Vector position){
+                    ++calls;
+                    assert(contact.key==target && contact.type==type);
+                    assert(near(position.x,clicked.x+double(first.position.x)));
+                    assert(near(position.y,clicked.y+double(first.position.y)));
+                    assert(near(position.z,clicked.z+double(first.position.z)));
+                });
+            assert(calls==1 && drain.data().empty());
+        }
+    }
+}
 int main() {
+    sixFaces();
     reference();
     bounds();coefficients();range();
     std::cout<<"Liquid settings, density, damping, response, lifetime, particle limits and source range passed\n";
