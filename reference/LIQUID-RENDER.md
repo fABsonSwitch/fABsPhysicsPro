@@ -4,6 +4,8 @@
 
 Run `python -B tools/export_liquid.py existing-ocean.zip liquid.zip` on a generated Classic depth-v2 or FFT-v1 Bliss 3LR ocean pack. Apply any ripple and relay exports first. A new ZIP is mandatory. The exporter prefixes the original comment with `FPP-liquid` and retains the binary origin, spectrum and ripple metadata. The ZIP includes the supplied third-party shader pack and is for local testing only.
 
+If an older generated pack shows highlights without a visible stream, use `python -B tools/export_liquid.py old.zip updated.zip --update`. This preserves the existing ocean, fog and smoothing settings and updates only the matching liquid shader. Select the new ZIP in Arke. The exporter rejects unfamiliar or already updated liquid stages.
+
 The initial diagnostic uses the nearest particle surface. Add `--filter` to another fresh export for the two Java smoothing passes. The optional `--radius` should match the configured solver particle radius, default 0.075 blocks. It is independent of the 1.62 render multiplier. A single R32I image requires about 7.9 MiB at 1920 × 1080. Filtering adds a second one.
 
 Stage [liquid_surface.json](../packs/PhysicsPro/particles/liquid_surface.json) with the client RP. Own one [liquid::ClientLiquidRender](../src/client/ClientLiquidRender.h). Call after the two simulation steps once per unpaused local level tick.

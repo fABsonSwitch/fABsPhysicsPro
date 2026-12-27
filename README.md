@@ -22,6 +22,12 @@ python tools/export_effects.py "PhysicsPro-Local.mcpack" --local-jar "path/to/yo
 
 For the optional [splash audio pack](reference/WATER-AUDIO.md), enable the separate pack and set `localSplashPack` to `true` in `water-effects.json`. The volume multiplier is `oceanSplashVolumeNew`. Audio can play with spray turned off.
 
+## Wearables
+
+With a cloth library installed, open **F8 → fABsPhysicsPro → Config → Wearables** in ModMenuBE. Scroll down the left column to find the tab. Choose **My player**, select an item for a slot, then press **Done**. Press **F5** to see your outfit. Select **None** to remove a piece. An elytra must be equipped for wing replacements to appear.
+
+Changing an outfit takes effect in the current world. Changing **Cape physics** in **Cloth** or **Quick setup** requires restarting Minecraft. Imported models and textures are separate from the mod. Limb replacements and outfits on other players are still being tested.
+
 ## Liquid streams
 
 With the effects pack active, crouch with a stick and use it on the face of a block. Use the same face again to stop the stream. These particles are local to your client and disappear on world exit. They do not place water blocks.
