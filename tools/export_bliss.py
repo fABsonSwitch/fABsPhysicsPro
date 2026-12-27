@@ -46,6 +46,26 @@ vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
 """
 
 
+def skip_replaced_normals(source, count):
+    """Avoid the native parallax and normal pass only on depth-adapted flat water."""
+    begin = r"vec2\s+TangentNormal\s*=\s*vec2\(0\)\s*;"
+    end = r"normal\s*=\s*applyBump\(tbnMatrix,\s*NormalTex.xyz,\s*1\.0\);"
+    guard = "#if defined FPP_CLASSIC_SURFACE && defined FPP_DEPTH"
+    if "fppFlatOcean" in source:
+        raise ValueError("Water normal guard already installed")
+    source = insert_after(source, begin, f"""
+{guard}
+    bool fppFlatOcean = isWater && abs(worldSpaceNormal.y) > 0.9995;
+    if (!fppFlatOcean) {{
+#endif
+""", count)
+    return insert_after(source, end, f"""
+{guard}
+    }}
+#endif
+""", count)
+
+
 def adapt(source, stage, count, kernel):
     vertex = stage == "vsh"
     # Limit the adapter to the Overworld terrain water pass. The same file
@@ -83,7 +103,7 @@ def adapt(source, stage, count, kernel):
     }
 #endif
 """, count)
-    return insert_after(source, r"normal\s*=\s*applyBump\(tbnMatrix,\s*NormalTex.xyz,\s*1\.0\);", """
+    source = insert_after(source, r"normal\s*=\s*applyBump\(tbnMatrix,\s*NormalTex.xyz,\s*1\.0\);", """
 #ifdef FPP_CLASSIC_SURFACE
     if (isWater && abs(worldSpaceNormal.y) > 0.9995) {
         vec3 fppWorld = (gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz + cameraPosition;
@@ -107,6 +127,7 @@ def adapt(source, stage, count, kernel):
     }
 #endif
 """, count)
+    return skip_replaced_normals(source, count)
 
 
 def diagnostic(source, kernel, defines):

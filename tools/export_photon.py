@@ -21,6 +21,7 @@ VERTEX = """
     }
 """
 FRAGMENT = """
+            bool fppResolved = false;
             if (fppDepth > 0.0 && flat_normal.y > 0.9995) {
                 vec2 advected;
                 float weight;
@@ -28,8 +29,10 @@ FRAGMENT = """
                 if (weight > 0.0) {
                     normal = normalize(vec3(slope.x, 1.4, slope.z));
                     normal_tangent = normal * tbn_fixed;
+                    fppResolved = true;
                 }
             }
+            if (!fppResolved) {
 """
 
 
@@ -82,7 +85,9 @@ void main() {
                 body = once(body, anchor, VERTEX + anchor)
             else:
                 anchor = "normal = tbn_fixed * normal_tangent;"
-                body = once(body, anchor, anchor + FRAGMENT)
+                begin = "vec2 coord = -(world_pos * tbn_fixed).xy;"
+                body = once(body, begin, FRAGMENT + begin)
+                body = once(body, anchor, anchor + "\n            }")
             changes[PRIVATE+stage] = body
         # Retain the Classic v2 depth wire format understood by existing client builds.
         with ZipFile(destination, "x", compression=ZIP_DEFLATED) as dst:
