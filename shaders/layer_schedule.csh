@@ -1,6 +1,6 @@
 #version 430 compatibility
-// A single invocation resolves the active layer set before parallel deposition.
-layout(local_size_x=1,local_size_y=1,local_size_z=1) in;
+// Validate independent inbox slots in parallel, then resolve accepted slots in original order.
+layout(local_size_x=128,local_size_y=1,local_size_z=1) in;
 const ivec3 workGroups = ivec3(1,1,1);
 layout(rgba32f) uniform image2D fppRippleSeen;
 layout(rgba32f) uniform image2D fppRippleMeta;
@@ -11,21 +11,14 @@ uniform int frameCounter;
 const int N=@GRID@;
 const float absent=-1024.0;
 float distanceToSurface(float y) {return abs(cameraPosition.y-(y+0.8888888));}
+shared uint fppPackets[32];
+shared float fppHeights[1024];
 void main() {
-    vec3 layers=vec3(absent);
-    vec3 initial=vec3(absent);
-    bvec3 injected=bvec3(false);
+    int lane=int(gl_LocalInvocationIndex);
+    if(lane<32) fppPackets[lane]=0u;
+    barrier();
     float stamp=float(frameCounter)+1.0;
-    for(int i=0;i<3;++i) {
-        vec4 prev=imageLoad(fppRippleMeta,ivec2(0,i));
-        vec4 cam=imageLoad(fppRippleMeta,ivec2(1,i));
-        float y=imageLoad(fppRippleMeta,ivec2(3,i)).x;
-        if(cam.w==736.0 && cam.z+2.0==stamp && prev.z>0.0 && y>=-64.0 && y<=319.0) {
-            initial[i]=y;
-            layers[i]=y;
-        }
-    }
-    for(int slot=0;slot<1024;++slot) {
+    for(int slot=lane;slot<1024;slot+=128) {
         ivec2 addr=ivec2(slot,0);
         vec4 p=texelFetch(fppRippleEvents,addr,0);
         vec4 seen=imageLoad(fppRippleSeen,addr);
@@ -41,15 +34,40 @@ void main() {
         vec2 local=mod(vec2(x.x,z.x)-mod(cameraPosition.xz,128.0)+64.0,128.0)-64.0;
         if(!(y>=-64.0 && y<=319.0 && all(lessThan(abs(local),vec2(32.0+p.x))))) continue;
         imageStore(fppRippleSeen,addr,vec4(serial,stamp,734.0,1.0));
-        int same=-1,empty=-1,farIndex=0;
-        for(int j=0;j<3;++j) {
-            if(layers[j]==y) same=j;
-            if(empty<0 && layers[j]==absent) empty=j;
-            if(distanceToSurface(layers[j])>distanceToSurface(layers[farIndex])) farIndex=j;
+        fppHeights[slot]=y;
+        atomicOr(fppPackets[slot>>5],1u<<(slot&31));
+    }
+    barrier();
+    if(lane!=0) return;
+    vec3 layers=vec3(absent);
+    vec3 initial=vec3(absent);
+    bvec3 injected=bvec3(false);
+
+    for(int i=0;i<3;++i) {
+        vec4 prev=imageLoad(fppRippleMeta,ivec2(0,i));
+        vec4 cam=imageLoad(fppRippleMeta,ivec2(1,i));
+        float y=imageLoad(fppRippleMeta,ivec2(3,i)).x;
+        if(cam.w==736.0 && cam.z+2.0==stamp && prev.z>0.0 && y>=-64.0 && y<=319.0) {
+            initial[i]=y;
+            layers[i]=y;
         }
-        int useSlot=same>=0 ? same : empty;
-        if(useSlot<0 && distanceToSurface(y)<distanceToSurface(layers[farIndex])) useSlot=farIndex;
-        if(useSlot>=0) {layers[useSlot]=y;injected[useSlot]=true;}
+    }
+    for(int word=0;word<32;++word) {
+        uint bits=fppPackets[word];
+        while(bits!=0u) {
+            int slot=32*word+findLSB(bits);
+            bits&=bits-1u;
+            float y=fppHeights[slot];
+            int same=-1,empty=-1,farIndex=0;
+            for(int j=0;j<3;++j) {
+                if(layers[j]==y) same=j;
+                if(empty<0 && layers[j]==absent) empty=j;
+                if(distanceToSurface(layers[j])>distanceToSurface(layers[farIndex])) farIndex=j;
+            }
+            int useSlot=same>=0 ? same : empty;
+            if(useSlot<0 && distanceToSurface(y)<distanceToSurface(layers[farIndex])) useSlot=farIndex;
+            if(useSlot>=0) {layers[useSlot]=y;injected[useSlot]=true;}
+        }
     }
     for(int i=0;i<3;++i) {
         bool live=layers[i]!=absent && layers[i]==initial[i];

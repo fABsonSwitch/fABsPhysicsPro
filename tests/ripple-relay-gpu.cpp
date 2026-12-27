@@ -126,10 +126,13 @@ int main(int argc,char** argv) try {
     }
     ensure(!glGetError(),"texture setup");
     int const layers[]={0,62,69,80,63};
+    // Cross bit 31, word and 128-lane boundaries. Use slot 1023 for the
+    // incomplete packet and its eventual replacement in the second bank.
+    unsigned const slots[]={31,32,127,128,511};
     Camera eye{0,64,0};
     auto send=[&](int i,int frame,bool incomplete) {
         auto e=explosion({double(6*i-14),double(layers[i]),-2.},true).value();
-        auto packet=encodeRelay(e,layers[i],12+frame,i,eye).value();
+        auto packet=encodeRelay(e,layers[i],12+frame+(i==4),slots[i],eye).value();
         glUseProgram(draw);
         glUniform1i(glGetUniformLocation(draw,"frameCounter"),frame);
         glUniform1i(glGetUniformLocation(draw,"fppRippleInbox"),0);
@@ -171,8 +174,11 @@ int main(int argc,char** argv) try {
         float stats[48]{};
         glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,stats);
         bool found[5]{};
+        LayerSet serial;
+        for(int i=0;i<(frame==2?5:4);++i) serial.consider(layers[i],eye.y);
         for(int row=0;row<3;++row) {
             int const y=int(stats[16*row+12]);
+            ensure(y==serial.levels[row],"Parallel packet scheduler changed row order");
             int id=0;
             while(id<5 && layers[id]!=y) ++id;
             ensure(id>=1 && id<5 && !found[id],"Unrecognized layer");

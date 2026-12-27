@@ -1,4 +1,5 @@
 #include "RippleRelay.h"
+#include <bit>
 #include <cassert>
 #include <iostream>
 namespace r=physics_pro::ripple;
@@ -8,7 +9,38 @@ static int unpack(r::Marker m) {
 static double decode(int v,double center) {
     return center+std::remainder((v&8191)/64.-center,128.);
 }
+static void schedule() {
+    // Mirror the shader's shared bitset reduction. Vary the lane order and
+    // accepted population, including both banks and the high bit of each word.
+    constexpr unsigned slots=2*FPP_MAX_RIPPLES_V1;
+    static_assert(slots==1024);
+    for(unsigned live=0;live<=slots;++live) {
+        std::array<unsigned,slots/32> packets{};
+        std::array<int,slots> heights{};
+        for(unsigned pass=0;pass<128;++pass) {
+            unsigned lane=(pass*59+live)%128;
+            for(unsigned i=lane;i<slots;i+=128) {
+                if((i*521+31)%slots>=live) continue;
+                heights[i]=int((i*47+live)%384)-64;
+                packets[i>>5]|=1u<<(i&31);
+            }
+        }
+        double const eye=double(live%384)-63.25;
+        r::LayerSet serial,parallel;
+        for(unsigned i=0;i<slots;++i)
+            if((i*521+31)%slots<live) serial.consider(int((i*47+live)%384)-64,eye);
+        unsigned visited=0;
+        for(unsigned word=0;word<packets.size();++word) {
+            for(auto bits=packets[word];bits;bits&=bits-1u) {
+                parallel.consider(heights[32*word+std::countr_zero(bits)],eye);
+                ++visited;
+            }
+        }
+        assert(visited==live && serial.count==parallel.count && serial.levels==parallel.levels);
+    }
+}
 int main() {
+    schedule();
     r::Camera p{-1,61.2,0};
     assert(!r::explosion(p,false) && !r::explosion(p,true,false));
     auto blast=r::explosion(p,true).value();
