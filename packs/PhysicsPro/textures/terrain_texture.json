@@ -1,0 +1,9 @@
+{
+  "resource_pack_name": "fabsphysicspro",
+  "texture_name": "atlas.terrain",
+  "texture_data": {
+    "fabsphysicspro_mining_clear": {
+      "textures": "textures/fpp/mining_clear"
+    }
+  }
+}

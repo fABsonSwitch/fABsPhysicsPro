@@ -58,6 +58,8 @@ static void timing() {
     tick(2);
     assert(log.size()==4 && log[3].key==2 && !audio.queued());
     assert(audio.stats.played==4 && audio.stats.delayed==3);
+    assert(audio.stats.delivered==3 && audio.stats.delayedTicks==5+6+8);
+    assert(audio.stats.peakGain==.25f);
     emit(5,0);
     audio.beginAt({},2,1.f,now);
     assert(!audio.queued() && audio.stats.discarded==1);

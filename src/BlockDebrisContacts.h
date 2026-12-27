@@ -9,7 +9,8 @@ namespace physics_pro::debris::sound {
 // string denotes a known set with no hit event, distinct from an unknown set.
 struct SoundStats {
     uint64_t crossings{},lookups{},played{},missing{},limited{},unavailable{},silent{};
-    uint64_t delayed{},discarded{};
+    uint64_t delayed{},discarded{},delivered{},delayedTicks{},muted{};
+    float peakGain{};
 };
 template<class Backend>
 class Feedback : public StepEvents {
@@ -30,7 +31,10 @@ class Feedback : public StepEvents {
             std::chrono::steady_clock::now().time_since_epoch()).count());
     }
     void play(std::string const& event,Cue const& cue) {
-        if(backend.play(event,cue)) ++stats.played;
+        if(backend.play(event,cue)) {
+            ++stats.played;
+            stats.peakGain=std::max(stats.peakGain,cue.volume);
+        }
         else ++stats.unavailable;
     }
     void discard() {
@@ -66,7 +70,11 @@ public:
         size_t keep=0;
         for(size_t i=0;i<pending.size();++i) {
             auto& queued=pending[i];
-            if(--queued.ticks==0) play(queued.event,queued.cue);
+            ++stats.delayedTicks;
+            if(--queued.ticks==0) {
+                ++stats.delivered;
+                play(queued.event,queued.cue);
+            }
             else {
                 if(keep!=i) pending[keep]=std::move(queued);
                 ++keep;
@@ -85,7 +93,8 @@ public:
         if(std::binary_search(previous.begin(),previous.end(),id)) return;
         ++stats.crossings;
         auto const strength=impulseSquared(impulse);
-        if(busy || volume==0 || !std::isfinite(strength) || strength<=.00002) return;
+        if(busy || !std::isfinite(strength) || strength<=.00002) return;
+        if(volume==0) {++stats.muted;return;}
         std::optional<std::string> name;
         bool silent=false;
         auto source=[&](Body* body) {

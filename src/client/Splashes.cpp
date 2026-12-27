@@ -413,6 +413,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if(auto key=controls::takeGrab();key>=0) {
             if(!grabInput.disable(blockAudio.joint) || !grabInput.enable(key))
                 ll::mod::NativeMod::current()->getLogger().warn("Debris grab rebind unavailable. Restart to retry.");
+            else ll::mod::NativeMod::current()->getLogger().info("Debris grab binding updated, enabled {}",key!=0);
         }
         auto client=ll::service::getClientInstance();
         auto* local=client ? client->getLocalPlayer() : nullptr;
@@ -457,7 +458,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             peakObjects=std::max(peakObjects,uint64_t(stats.live));
             blockContacts+=stats.motion.contacts;
             terrainReads+=stats.reads;
-            debris::mining::probe::observe(level,local->getDimension());
+            debris::mining::probe::observe(level,local->getDimension(),settings.blocks,world.config.enabled && world.config.maxObjects);
             auto m=miningObserver.tick(*local,*settings.blocks,&blocksClient.world);
             miningTotals.blasts+=m.blasts;
             miningTotals.queued+=m.queued;
@@ -825,6 +826,9 @@ void resetScene() {
         s.crossings,s.lookups,s.played,s.missing,s.limited,s.unavailable);
     if(s.crossings) ll::mod::NativeMod::current()->getLogger().info(
         "Block audio delayed {} discarded {} silent {} pending {}",s.delayed,s.discarded,s.silent,blockAudio.queued());
+    if(s.crossings) ll::mod::NativeMod::current()->getLogger().info(
+        "Block audio released {} delay ticks {} muted impacts {} peak gain {:.4f}",
+        s.delivered,s.delayedTicks,s.muted,s.peakGain);
     if(windApplied || windSheltered || windUnavailable)
         ll::mod::NativeMod::current()->getLogger().info(
             "Debris wind applied {} sheltered {} unavailable {} limited {} woken {}",
@@ -918,14 +922,17 @@ bool startEffects(ClientEffects config) {
     if(subscription && config.blocks) {
         config.blocks->apply(blocksClient.world.config);
         blocksActive=blocksClient.enable() && (weatherRenderer || debris::enableRender(debris::RenderMode::Atlas));
-        if(blocksActive && !grabInput.enable(config.blocks->grabKeyCode))
-            ll::mod::NativeMod::current()->getLogger().warn("Debris grab binding unavailable");
+        if(blocksActive) {
+            auto& log=ll::mod::NativeMod::current()->getLogger();
+            if(!grabInput.enable(config.blocks->grabKeyCode)) log.warn("Debris grab binding unavailable");
+            else log.info("Debris grab binding loaded, enabled {}",config.blocks->grabKeyCode!=0);
+        }
         if(!blocksActive) {
             blocksClient.disable();
             ll::mod::NativeMod::current()->getLogger().warn("Block rendering unavailable");
         }
     }
-    if(blocksActive) debris::mining::probe::start(ll::mod::NativeMod::current()->getConfigDir());
+    if(blocksActive) debris::mining::probe::start();
     if(subscription) controls::start(ll::mod::NativeMod::current()->getConfigDir(),
                                     config.blocks?config.blocks->grabKeyCode:0,blocksActive);
     if(subscription && !flames::start(ll::mod::NativeMod::current()->getConfigDir()/"fire.json"))

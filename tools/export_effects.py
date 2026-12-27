@@ -60,6 +60,8 @@ def export(destination, jar=None, signals=False):
     files["textures/fpp/smoke.png"] = (PACK / "textures/fpp/smoke.png").read_bytes()
     files["textures/fpp/fire.png"] = (PACK / "textures/fpp/fire.png").read_bytes()
     files["textures/fpp/volumetric.png"] = (PACK / "textures/fpp/volumetric.png").read_bytes()
+    for name in ("textures/terrain_texture.json", "textures/fpp/mining_clear.png"):
+        files[name] = (PACK / name).read_bytes()
     if signals:
         files["particles/liquid_surface.json"] = (PACK / "particles/liquid_surface.json").read_bytes()
         files["particles/ripple_signal.json"] = (PACK.parents[1] / "shaders/ripple_signal.json").read_bytes()
