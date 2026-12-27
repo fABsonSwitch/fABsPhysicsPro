@@ -47,8 +47,12 @@ def effects(jar=None):
     return files
 
 
-def export(destination, jar=None):
+def export(destination, jar=None, signals=False):
+    from splash_contact import contact_files
     files = effects(jar)
+    files.update(contact_files(files))
+    if signals:
+        files["particles/ripple_signal.json"] = (PACK.parents[1] / "shaders/ripple_signal.json").read_bytes()
     with ZipFile(destination, "x") as target:
         for name, data in files.items():
             target.writestr(ZipInfo(name), data)
@@ -61,5 +65,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--local-jar", type=Path, help="Private use only. Keep this output out of published builds.")
+    parser.add_argument("--signals", action="store_true", help="Include the experimental local Bliss ripple channel")
     args = parser.parse_args()
-    export(args.destination, args.local_jar)
+    export(args.destination, args.local_jar, args.signals)

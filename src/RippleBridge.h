@@ -1,0 +1,27 @@
+#pragma once
+#include "RippleKernel.h"
+#include <optional>
+
+namespace physics_pro::ripple {
+inline constexpr char markerEffect[]="fabsphysicspro:ripple_signal";
+struct Marker {
+    float u,v,r,g,b,a; // atlas units for UV and normalized RGBA
+};
+
+// One texel per Surface v1 slot and a separate bank for adjacent sequences.
+// The first protocol accepts only the three existing Java profile pairs.
+inline std::optional<Marker> marker(FppRippleV1 const& p,uint64_t sequence,uint32_t slot) {
+    if(!valid(p) || slot>=FPP_MAX_RIPPLES_V1 || p.reserved || p.strength>=0 ||
+       p.strength< -1.f || p.radius>15.984375f) return {};
+    auto near=[](float a,float b){return std::abs(a-b)<1.e-5f;};
+    float const soft=p.kind==FPP_RAIN_RIPPLE ? .2f : p.kind==FPP_BOAT_RIPPLE ? .38f : .28f;
+    float const width=p.kind==FPP_RAIN_RIPPLE ? .25f : p.kind==FPP_BOAT_RIPPLE ? .64f : .42f;
+    if(!near(soft,p.softness) || !near(width,p.width)) return {};
+    auto const index=uint32_t(sequence%2)*FPP_MAX_RIPPLES_V1+slot;
+    auto const radius=std::round(p.radius*64.f);
+    auto const pressure=std::round(-p.strength*255.f);
+    if(radius<1.f || pressure<1.f) return {};
+    return Marker{2.f*index,2.f*radius,251.f/255.f,(131.f+p.kind)/255.f,
+                  pressure/255.f,(128.f+float(sequence%128))/255.f};
+}
+}

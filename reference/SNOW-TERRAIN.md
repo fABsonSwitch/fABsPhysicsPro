@@ -31,3 +31,5 @@ MSVC C++20 /W4 /WX /fp:strict passed tests/snow-terrain.cpp with 64 paired bound
 ## First client check
 
 In dev.28 the opt-in renderer processed 53,330 snow calls and replaced 52,067. The view hook changed 2,712 of 8,744 frames with all precipitation definitions available. A one-layer strip deformed on contact, but there were holes next to the support, a dark band and sharp full blocks in both stock graphics and the local Bliss adapter. Keep snow rendering disabled by default pending further checks.
+
+In dev.29 the direct cube path changed a full snow block from 20 to 64 vertices. A neighboring layer went from 12 to 32. The support gap and the original black stripe disappeared after correcting the block path and side projection. A fully compressed layer can still leave a thin exposed edge. The renderer remains opt-in.

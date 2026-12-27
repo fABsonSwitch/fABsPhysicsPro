@@ -7,6 +7,13 @@
 using namespace physics_pro;
 
 int main() {
+    auto target=[](int x,int y,int z){return x==2 && y==62 && z==-2;};
+    assert(crossesWater({1.5,64,-.9},{2.7,62.7,-1.2},target));
+    assert(!crossesWater({2.,63.,-1.5},{2.,62.9,-1.5},target));
+    assert(!crossesWater({2.,62.,-1.5},{2.,63.1,-1.5},target));
+    assert(!crossesWater({2.,64.,-1.5},{2.,62.,0.5},target));
+    assert(!crossesWater({2.,64.,-1.5},{2.,-100.,-1.5},target));
+    assert(!crossesWater({2.,64.,-1.5},{2.,NAN,-1.5},target));
     WeatherScene scene;
     WindDomain wind;
     WeatherBudget budget;

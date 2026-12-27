@@ -2,6 +2,8 @@
 #include "BoatWater.h"
 #include "SnowTracks.h"
 #include "WeatherScene.h"
+#include "RippleBridge.h"
+#include "SplashBlockQuery.h"
 #include "WindDomain.h"
 #include "WindAudio.h"
 #include "SnowRenderer.h"
@@ -55,6 +57,31 @@ Vec3 native(Vector v) { return {float(v.x), float(v.y), float(v.z)}; }
 float unit() {
     static thread_local std::minstd_rand random{std::random_device{}()};
     return std::generate_canonical<float, 24>(random);
+}
+
+uint64_t markerSequence{},sentMarkers{};
+void emitRippleSignals(Level& level,Actor& camera) {
+    ++markerSequence;
+    auto const& events=weatherScene.ripples();
+    if(!settings.pack.tickClock || !settings.surface.oceanRipples || events.empty()) return;
+    static HashedString const signal(ripple::markerEffect);
+    auto client=ll::service::getClientInstance();
+    if(!client || !client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(signal))
+        return;
+    auto& vars=*camera.mMolangVariables;
+    auto set=[&](char const* name,float value){
+        vars.setMolangVariable(HashedString(name),::MolangScriptArg(value));
+    };
+    for(uint32_t i=0;i<events.size();++i) {
+        auto const& event=events[i];
+        auto m=ripple::marker(event,markerSequence,i);
+        if(!m) continue;
+        set("variable.fpp_ru",m->u); set("variable.fpp_rv",m->v);
+        set("variable.fpp_rr",m->r); set("variable.fpp_rg",m->g);
+        set("variable.fpp_rb",m->b); set("variable.fpp_ra",m->a);
+        level.addParticleEffect(signal,Vec3{float(event.x),float(event.y),float(event.z)},vars);
+        ++sentMarkers;
+    }
 }
 
 void playSplash(SplashCue const& cue) {
@@ -123,9 +150,9 @@ void finishSnow(Dimension& dimension) {
     });
 }
 
-void movementRipples(Actor& actor, bool boat, bool airborne) {
+void movementRipples(Actor& actor, bool boat, bool airborne, Vector const* recovered=nullptr) {
     Vector const pos=vector(actor.getFeetPos());
-    auto const v=vector(actor.getPosDelta());
+    auto const v=recovered ? *recovered : vector(actor.getPosDelta());
     if(!validPosition(pos) || !rippleMotion(v,airborne,actor.isSpectator())) return;
     auto& blocks=actor.getDimension().getBlockSourceFromMainChunkSource();
     BlockPos const above{int(std::floor(pos.x)),int(std::floor(pos.y))+1,int(std::floor(pos.z))};
@@ -179,6 +206,13 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         HashedString("fabsphysicspro:ocean_splash_0"),HashedString("fabsphysicspro:ocean_splash_1"),
         HashedString("fabsphysicspro:ocean_splash_2"),HashedString("fabsphysicspro:ocean_splash_3")
     };
+    static HashedString const contactSprites[]={
+        HashedString("fabsphysicspro:ocean_splash_0_contact"),HashedString("fabsphysicspro:ocean_splash_1_contact"),
+        HashedString("fabsphysicspro:ocean_splash_2_contact"),HashedString("fabsphysicspro:ocean_splash_3_contact"),
+        HashedString("fabsphysicspro:ocean_splash_contact")
+    };
+    std::optional<spray::BlockQuery> query;
+    std::optional<spray::Batch> batch;
     bool textured=false;
     std::optional<bool> packAvailable;
     auto emit = [&](Splash const& splash) {
@@ -191,6 +225,14 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                 auto& group=client->getMinecraftGame_DEPRECATED().getParticleEffectGroup();
                 textured=std::all_of(std::begin(sprites),std::end(sprites),
                     [&](auto const& name){return group.getParticleEffectInfo(name)!=nullptr;});
+                bool const supports=textured ?
+                    std::all_of(contactSprites,contactSprites+4,
+                        [&](auto const& name){return group.getParticleEffectInfo(name)!=nullptr;}) :
+                    group.getParticleEffectInfo(contactSprites[4])!=nullptr;
+                if (supports && dimensionHere) {
+                    query.emplace(dimensionHere->getBlockSourceFromMainChunkSource());
+                    batch.emplace();
+                }
             }
         }
         if (!*packAvailable) {
@@ -218,8 +260,16 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         set("variable.fpp_vx",float(splash.velocity.x));
         set("variable.fpp_vy",float(splash.velocity.y));
         set("variable.fpp_vz",float(splash.velocity.z));
-        auto const& effect=textured?sprites[std::uniform_int_distribution<int>(0,3)(visual)]:spray;
-        level.addParticleEffect(effect,native(splash.position),vars);
+        auto const slot=textured ? std::uniform_int_distribution<int>(0,3)(visual) : 4;
+        auto const* effect=textured ? &sprites[slot] : &spray;
+        if (batch && query) {
+            auto const path=batch->forecast(splash,style,*query);
+            if (path && path->changed) {
+                spray::bind(*path,style,set);
+                effect=&contactSprites[slot];
+            }
+        }
+        level.addParticleEffect(*effect,native(splash.position),vars);
     };
     contacts.begin(reinterpret_cast<std::uintptr_t>(&level));
     // Advance the visible dimension once per level tick, even between boats.
@@ -306,7 +356,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                 }
             }
         }
-        if (ripples) movementRipples(*actor,true,input.inPhysicsAir);
+        if (ripples) movementRipples(*actor,true,input.inPhysicsAir,&input.velocity);
         if (particlesEnabled) emitWake(input, unit, emit);
     }
     if (sampleSnow) {
@@ -314,7 +364,10 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if (tracks.collect(snowFrame)) publishSnow(snowFrame);
     }
     if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
-    if(camera) publishSurface(weatherScene); else clearSurface();
+    if(camera) {
+        publishSurface(weatherScene);
+        emitRippleSignals(level,*camera);
+    } else clearSurface();
     contacts.finish();
     finishWaterActors();
     if (active) ocean.finish();
@@ -338,6 +391,8 @@ void resetScene() {
             s.seen,s.replaced,s.layoutSkipped,s.shapeSkipped,s.dataSkipped,s.regions,
             s.mode,s.positions,s.count,s.indices,s.metadata);
     }
+    if(sentMarkers) ll::mod::NativeMod::current()->getLogger().info("Ripple signals issued {}",sentMarkers);
+    sentMarkers=markerSequence=0;
     pickAttempted=false;
     advanceSplashAudio(0);
     stopWindAudio();

@@ -54,7 +54,7 @@ try {
     if ($LASTEXITCODE) { throw "Ocean mask test compilation failed" }
     & ./build/ocean-mask.exe
     if ($LASTEXITCODE) { throw "Ocean mask tests failed" }
-    foreach ($name in @("ocean-mesh","ocean-tile","rider","hullmask","wake-effects","entity-water","ripple-kernel","foam","fft-ocean","tessellation","weather-field","precipitation","wind-audio","weather-replacement","snow-terrain","snow-updates","snow-faces")) {
+    foreach ($name in @("ocean-mesh","ocean-tile","rider","hullmask","wake-effects","entity-water","ripple-kernel","foam","fft-ocean","tessellation","weather-field","precipitation","wind-audio","weather-replacement","snow-terrain","snow-updates","snow-faces","splash-collision","ripple-bridge")) {
         $extraSources = @()
         if ($name -eq "entity-water") { $extraSources = @("src/WaveApi.cpp","src/BoatApi.cpp") }
         cl.exe /nologo /std:c++20 /EHsc /O2 /fp:strict /utf-8 /W4 /WX /Iinclude /Isrc "tests/$name.cpp" @extraSources /Fo:build/ "/Fe:build/$name.exe" /link "/IMPLIB:build/$name.lib"

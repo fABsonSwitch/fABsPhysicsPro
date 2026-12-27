@@ -7,6 +7,21 @@
 namespace physics_pro {
 enum class WeatherHit { None, Solid, Water };
 
+template<class Exposed>
+bool crossesWater(Vector p,Vector q,Exposed exposed) {
+    if(!(q.y<p.y) || !std::isfinite(p.y-q.y) || p.y-q.y>32. ||
+       !finiteSplashVector(p) || !finiteSplashVector(q)) return false;
+    constexpr double height=8./9.;
+    double const plane=std::floor(p.y-height);
+    if(std::abs(plane)>10000000. || std::abs(p.x)>30000001. || std::abs(p.z)>30000001. ||
+       std::abs(q.x)>30000001. || std::abs(q.z)>30000001.) return false;
+    for(int y=int(plane);y+height>=q.y;--y) {
+        double const t=(p.y-y-height)/(p.y-q.y);
+        if(exposed(int(std::floor(p.x+t*(q.x-p.x))),y,int(std::floor(p.z+t*(q.z-p.z))))) return true;
+    }
+    return false;
+}
+
 inline bool rippleMotion(Vector velocity, bool airborne, bool spectator) {
     double const speedSquared=velocity.x*velocity.x+velocity.z*velocity.z;
     return !airborne && !spectator && std::isfinite(speedSquared) && speedSquared>0.001;
@@ -111,6 +126,8 @@ public:
         impulses.push_back(movementRipple(p,width,std::sqrt(sq),boat));
         impulses.push_back(movementRipple(mid,width,std::sqrt(sq),boat));
     }
+
+    auto const& ripples() const { return impulses; }
 
     void collect(FppSurfaceFrameV1& out) const {
         out.particle_count=uint32_t(live.size());

@@ -170,13 +170,22 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         if(!blocks.hasChunksAt(bounds,false)) return WeatherHit::Solid;
         auto const hit=blocks.clip(a,b,true,ShapeType::Collision,32,false,false,nullptr,
             [](BlockSource const&, Block const&, bool){return true;},true);
-        if(hit.mIsHitLiquid) {
-            auto const& liquid=blocks.getLiquidBlock(hit.mLiquid);
-            auto const& name=liquid.getTypeName();
-            if((name=="minecraft:water" || name=="water") && liquid.getData()==0) return WeatherHit::Water;
-            return WeatherHit::Solid;
-        }
-        return hit ? WeatherHit::Solid : WeatherHit::None;
+        auto source=[&](BlockPos const& pos) {
+            auto water=[](Block const& block) {
+                auto const& name=block.getTypeName();
+                return (name=="minecraft:water" || name=="water") && block.getData()==0;
+            };
+            return water(blocks.getBlock(pos)) || water(blocks.getLiquidBlock(pos));
+        };
+        if(hit.mIsHitLiquid)
+            return source(hit.mLiquid) ? WeatherHit::Water : WeatherHit::Solid;
+        if(hit) return WeatherHit::Solid;
+        // A collision-only ray can pass straight through a non-solid liquid.
+        // Sample the exposed source plane at the crossing, including wind drift.
+        if(crossesWater(p,q,[&](int x,int y,int z) {
+            return y>=bottom && y+1<top && source({x,y,z}) && blocks.getBlock({x,y+1,z}).isAir();
+        })) return WeatherHit::Water;
+        return WeatherHit::None;
     },unit,[&](Vector p) {
         level.addParticle(ParticleType::RainSplash,{float(p.x),float(p.y),float(p.z)},Vec3{},0,nullptr,false);
     });

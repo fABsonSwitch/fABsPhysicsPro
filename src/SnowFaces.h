@@ -47,7 +47,14 @@ struct FaceProjection {
         return valid;
     }
 
-    std::array<float,4> weights(Point p) const {
+    // A thin layer can occupy a full voxel row. Project the side of the
+    // rounded mesh over the available texture instead of clamping an entire
+    // quad onto the last texel of a one-eighth-block strip.
+    std::array<float,4> weights(Point p, int resolution=0) const {
+        if (resolution>0 && (u==1 || v==1) && hi[1]>0.) {
+            double height=std::ceil(hi[1]*resolution-0.001)/resolution;
+            if (height>0.) p[1]*=hi[1]/height;
+        }
         float const x=float(std::clamp((p[u]-lo[u])/(hi[u]-lo[u]),0.,1.));
         float const y=float(std::clamp((p[v]-lo[v])/(hi[v]-lo[v]),0.,1.));
         std::array<float,4> w{};

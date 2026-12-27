@@ -83,7 +83,7 @@ bool collect(Corners& out,Frame const& frame,BlockSource& world,BlockPos pos,
             auto const& v=q[side->flip ? (4-j)%4 : j];
             auto p=v.position;
             for(int i=0;i<3;++i) p[i]-=block[i];
-            auto const w=side->weights(p);
+            auto const w=side->weights(p,frame.style.resolution());
             auto const near=size_t(std::max_element(w.begin(),w.end())-w.begin());
             out.push_back({local+glm::vec3{p[0],p[1],p[2]},
                            glm::vec3{v.normal[0],v.normal[1],v.normal[2]},w,side->source,side->source+near});
@@ -187,23 +187,23 @@ bool replace(Tessellator& tess,size_t begin,Corners const& out) {
     return true;
 }
 
-LL_TYPE_INSTANCE_HOOK(
-    SnowTerrainHook,ll::memory::HookPriority::Normal,BlockTessellator,
-    &BlockTessellator::tessellateInWorld,bool,
-    Tessellator& tess,Block const& block,BlockPos const& pos,bool cached
-) {
+thread_local bool insideSnow=false;
+template<class Original>
+bool drawSnow(BlockSource* mRegion,Tessellator& tess,Block const& block,BlockPos const& pos,Original original) {
     struct Scope {Scope(){++pending;} ~Scope(){--pending;}} scope;
+    if(insideSnow) return original();
     auto const& name=block.getTypeName();
     if(!mRegion || (name!="minecraft:snow" && name!="snow" &&
        name!="minecraft:snow_layer" && name!="snow_layer" &&
-       name!="minecraft:powder_snow" && name!="powder_snow")) return origin(tess,block,pos,cached);
+       name!="minecraft:powder_snow" && name!="powder_snow")) return original();
     auto const frame=current.load();
     if(!frame || frame->dimension!=reinterpret_cast<uintptr_t>(&mRegion->getDimension()))
-        return origin(tess,block,pos,cached);
+        return original();
+    struct Nested {Nested(){insideSnow=true;} ~Nested(){insideSnow=false;}} nested;
     ++seen;
     size_t const begin=tess.mMeshData->mPositions->size();
     size_t const before=tess.mCount,info=tess.mQuadInfoList->size();
-    bool const result=origin(tess,block,pos,cached);
+    bool const result=original();
     if(!result || tess.mMeshData->mPositions->size()==begin) return result;
     if(!supported(tess,begin,before,info)) {++layoutSkipped;return result;}
     static thread_local Corners out;
@@ -215,12 +215,33 @@ LL_TYPE_INSTANCE_HOOK(
     }
     return result;
 }
+
+LL_TYPE_INSTANCE_HOOK(
+    SnowTerrainHook,ll::memory::HookPriority::Normal,BlockTessellator,
+    &BlockTessellator::tessellateInWorld,bool,
+    Tessellator& tess,Block const& block,BlockPos const& pos,bool cached
+) {
+    return drawSnow(mRegion,tess,block,pos,[&]{return origin(tess,block,pos,cached);});
+}
+
+// Chunk builders may submit ordinary cubes directly instead of using the
+// generic dispatcher. Guard the nested case so a block is only meshed once.
+LL_TYPE_INSTANCE_HOOK(
+    SnowCubeHook,ll::memory::HookPriority::Normal,BlockTessellator,
+    &BlockTessellator::tessellateBlockInWorld,bool,
+    Tessellator& tess,Block const& block,BlockPos const& pos,std::bitset<6> const faces,
+    AirAndSimpleBlockBits const* simple
+) {
+    return drawSnow(mRegion,tess,block,pos,[&]{return origin(tess,block,pos,faces,simple);});
+}
 }
 
 bool enableSnowRenderer(st::Style style) {
     if(installed || !style.valid()) return false;
     config=style;
+    if(SnowCubeHook::hook()<0) return false;
     installed=SnowTerrainHook::hook()>=0;
+    if(!installed) SnowCubeHook::unhook();
     return installed;
 }
 
@@ -268,7 +289,7 @@ void updateSnowRenderer(Dimension* dimension,Vector eye) {
 
 bool disableSnowRenderer() {
     current.store(nullptr);
-    if(installed && !SnowTerrainHook::unhook()) return false;
+    if(installed && (!SnowTerrainHook::unhook() || !SnowCubeHook::unhook())) return false;
     installed=false;
     changes={};
     return pending.load()==0;

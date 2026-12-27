@@ -35,6 +35,14 @@ int main() {
             auto const center=projection.weights({0.5,height*0.5,0.5});
             for(float w:center) assert(w==0.25f);
         }
+        if(layers==1) {
+            auto const& side=faces.sides[1];
+            auto const low=side.weights({1.,0.,.5},2);
+            auto const mid=side.weights({1.,.25,.5},2);
+            auto const high=side.weights({1.,.5,.5},2);
+            assert(low!=mid && mid!=high);
+            for(unsigned i=0;i<4;i++) assert(mid[i]==(low[i]+high[i])*.5f);
+        }
         for(int quality:{0,1}) for(bool rounded:{true,false}) {
             st::Style style{};
             style.quality=quality;
