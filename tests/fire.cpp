@@ -62,6 +62,24 @@ static void checkExtraSmoke() {
 }
 
 int main() {
+    for(float size : {.25f,1.f,4.f}) {
+        Settings options;
+        options.fireParticleScale=size;
+        Particle tall{};
+        tall.type=Type::Long;
+        tall.life=1;
+        tall.height=3;
+        tall.width=1;
+        tall.old.y=1;
+        tall.p.y=3;
+        auto block=appearance(tall,options,.5);
+        tall.actor=true;
+        auto mob=appearance(tall,options,.5);
+        assert(mob.center.y==block.center.y && mob.center.y==2.+.375*size);
+        assert(std::abs(mob.height-1.31*block.height)<1.e-5);
+        tall.type=Type::Flame;
+        assert(appearance(tall,options,.5).center.y==2.);
+    }
     checkExtraSmoke();
     checkEmberSprites();
     Settings cfg;

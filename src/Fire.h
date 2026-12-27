@@ -234,7 +234,8 @@ inline FrameSprite appearance(Particle const& p,Settings const& cfg,double parti
         alpha=std::clamp(alpha*(.78+.27*p.fuel),0.,1.);
         alpha=std::pow(1.-std::pow(1.-alpha*.135,12.),double(cfg.fireOpacityPower))*.31;
     }
-    if(p.type==Type::Long) point.y+=.375*scale;
+    // v190b scales mob dimensions by 1.31 but uploads pivotY unchanged.
+    if(p.type==Type::Long) point.y+=.375*cfg.fireParticleScale;
     double const heat=std::clamp(1.-ratio+.18*p.noise,0.,1.);
     Vec color=p.soul?Vec{.05+.12*heat,.8,1.}:Vec{1.,.14+.42*heat,.012+.11*heat*heat};
     if(p.type==Type::Ember) {
