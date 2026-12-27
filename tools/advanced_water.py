@@ -85,6 +85,8 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
         if sha256(image).hexdigest() != fft.FOAM_HASH:
             raise ValueError("Unexpected FFT foam image")
         changed[FOAM_TEXTURE] = image
+        changed[fft.foam_mips.ENTRY] = fft.foam_mips.atlas(image)
+        props += fft.foam_mips.BIND
         changed[fft.MATERIAL] = render("foam.glsl")
         props += "customTexture.fppFftFoam = texture/fpp-fft-foam.png\n"
     if any(name.casefold() in names for name in changed):

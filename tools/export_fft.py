@@ -11,6 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import export_bliss as base
 import export_ripples as ripples
+import foam_mips
 
 SIGNATURE = b"fABsPhysicsPro/Bliss-fft-v1"
 SHADERS = base.ROOT / "shaders"
@@ -91,11 +92,11 @@ def water(text, vertex, waves, foam, paths):
             text = base.insert_after(text, r"gl_FragData\[3\]\.a = clamp\(lightmap.y,0.0,1.0\);", """
 #ifdef FPP_FFT_FOAM
     if(fppCoverage>0.0) {
-        // Bliss uses straight alpha. Compose the foam layer before the
-        // driver applies SRC_ALPHA, preserving the material ID in target 1.
-        float fppBase=gl_FragData[0].a*(1.0-fppCoverage);
-        float fppAlpha=fppBase+fppCoverage;
-        gl_FragData[0]=vec4((gl_FragData[0].rgb*fppBase+fppFftLight*fppCoverage)/fppAlpha,fppAlpha);
+        // The v190b getWaveNormal branch blends the complete lightmap
+        // colour into both translucent outputs before fixed-function blending.
+        vec4 fppWhitecap=vec4(fppFftLight,1.0);
+        gl_FragData[0]=mix(gl_FragData[0],fppWhitecap,fppCoverage);
+        gl_FragData[1]=mix(gl_FragData[1],fppWhitecap,fppCoverage);
     }
 #endif
 """, paths)
@@ -159,6 +160,8 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
                 raise ValueError("Unexpected FFT foam image")
         add("shaders/texture/fpp-fft-foam.png", image)
         add(MATERIAL, render("foam.glsl"))
+        add(foam_mips.ENTRY, foam_mips.atlas(image))
+        props += foam_mips.BIND
         props += "customTexture.fppFftFoam = texture/fpp-fft-foam.png\n"
     if wind:
         props += "\nimage.fppWindSignal = fppWindHeading RGBA RGBA32F FLOAT false false 1 1\n"

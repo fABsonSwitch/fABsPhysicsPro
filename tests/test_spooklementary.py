@@ -62,7 +62,7 @@ def advanced(path, base, src, module, prefix, variants, gpu, jar, fft_gpu):
             if foam:
                 assert sha256(z.read(aw.FOAM_TEXTURE)).hexdigest() == fft.FOAM_HASH
                 assert b"0.65" in z.read(fft.MATERIAL)
-                assert b"textureGrad(fppFftFoam" in z.read(fft.MATERIAL)
+                assert b"texture2DLod(fppFoamLevels" in z.read(fft.MATERIAL)
             for n in [5, 6, 7]:
                 assert b"@" not in z.read(f"shaders/world0/deferred{n}.csh")
             stages = {}

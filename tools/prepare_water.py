@@ -63,7 +63,8 @@ if __name__ == "__main__":
     parser.add_argument("packs", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--origin", type=int, nargs=2, default=(0, 0))
-    parser.add_argument("--resolution", type=int, choices=(64, 128, 256), default=128)
+    parser.add_argument("--resolution", type=int, choices=(64, 128, 256), default=256,
+                        help="FFT grid side per cascade (default 256 at full ocean detail)")
     parser.add_argument("--heading", type=float, default=122.)
     parser.add_argument("--foam-jar", type=Path)
     args = parser.parse_args()

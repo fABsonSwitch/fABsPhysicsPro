@@ -90,8 +90,9 @@ def check(source, jars, gpu):
                 assert fsh.count("fppFftNormal(fppFftPoint") == 2
                 assert fsh.count("fppRippleNormal(fppWorld") == (2 if i else 0)
                 assert fsh.count("fppCoverage=fppFftCoverage") == (2 if jar else 0)
-                assert fsh.count("float fppAlpha=fppBase+fppCoverage;") == (2 if jar else 0)
-                assert "gl_FragData[1]=mix(gl_FragData[1],fpp" not in fsh
+                for target in ("gl_FragData[0]", "gl_FragData[1]"):
+                    assert fsh.count(f"{target}=mix({target},fppWhitecap,fppCoverage);") == (2 if jar else 0)
+                assert fsh.count("vec4 fppWhitecap=vec4(fppFftLight,1.0);") == (2 if jar else 0)
                 assert "fppSpectrum" not in vsh+fsh and "fppOpenWater" not in vsh+fsh
                 assert "colortex23" in fsh and "fppDepth" in vsh
                 if jar:

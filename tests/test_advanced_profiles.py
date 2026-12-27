@@ -17,7 +17,9 @@ def check(source, jar, gpu):
     original = sha256(source.read_bytes()).digest()
     family = profiles.inspect_pack(source)["family"]
     clock = 7 if family.startswith("photon-") else 4
-    settings = cache.Settings(mode="fft", origin=(608, -3552), resolution=128)
+    settings = cache.Settings(mode="fft", origin=(608, -3552))
+    assert settings.resolution == 256 and cache.Settings().resolution == 128
+    assert cache.Settings(mode="fft", resolution=128).resolution == 128
     with TemporaryDirectory(dir=cache._cache_dir(cache.CACHE)) as tmp:
         root = Path(tmp)
         def build():
@@ -33,7 +35,14 @@ def check(source, jar, gpu):
                 props = z.read(fft.PROPS)
                 assert props.count(b"customTexture.fppFftFoam = texture/fpp-fft-foam.png") == 1
                 assert b"texture.gbuffers.fppFftFoam" not in props
-                assert b"textureGrad(" in z.read(fft.MATERIAL)
+                assert fft.foam_mips.BIND.encode() in props
+                assert b"texture2DLod(fppFoamLevels" in z.read(fft.MATERIAL)
+                transform = z.read(f"shaders/world0/deferred{clock+1}.csh")
+                phase = transform.split(b"float phaseTime=",1)[1].split(b";",1)[0]
+                assert phase.startswith(b"1.5*(")
+                material = z.read(fft.MATERIAL).replace(b"texelFetch2D(", b"texelFetch(")
+                assert b"float seconds="+phase+b";" in material
+                assert z.read(fft.foam_mips.ENTRY)[16:24] == bytes.fromhex("0000040200000815")
             assert b"horizontal[" in z.read(f"shaders/world0/deferred{clock+3}.csh")
             for stage in ("vsh", "fsh"):
                 (root / ("clock."+stage)).write_bytes(z.read(f"shaders/world0/deferred{clock}."+stage))

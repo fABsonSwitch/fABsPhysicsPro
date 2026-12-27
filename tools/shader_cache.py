@@ -39,7 +39,7 @@ class Settings:
     mode: str = "classic"
     origin: tuple = (0, 0)
     detail: float = 1.
-    resolution: int = 128
+    resolution: int | None = None
     heading: float = 122.
     ripple_size: int = 0
     wind: bool = False
@@ -49,6 +49,11 @@ class Settings:
     sky: bool = False
     foam_amount: float = .8
     foam_opacity: float = .5
+
+    def __post_init__(self):
+        if self.resolution is None:
+            # Keep Classic cache keys stable. Advanced detail 1 uses a 256² grid.
+            object.__setattr__(self, "resolution", 256 if self.mode == "fft" else 128)
 
     def normalized(self, foam_jar):
         if self.mode not in ("classic", "fft") or self.liquid not in ("off", "raw", "filtered"):
@@ -84,7 +89,7 @@ def _json(obj):
 
 def _tools():
     # Include every shader helper, even if unused by a particular combination.
-    modules = [advanced_water, export_makeup, export_spooklementary, export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
+    modules = [export_fft.foam_mips, advanced_water, export_makeup, export_spooklementary, export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
                export_ripples, export_sky, export_photon, export_particle_fog, shader_profile]
     paths = [Path(__file__), *(Path(m.__file__) for m in modules)]
     paths += [p for p in (ROOT/"shaders").iterdir() if p.suffix in shader_profile.TEXT]
@@ -295,7 +300,7 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=("classic","fft"), default="classic")
     parser.add_argument("--origin", type=int, nargs=2, default=(0,0))
     parser.add_argument("--detail", type=float, default=1.)
-    parser.add_argument("--resolution", type=int, choices=(64,128,256), default=128)
+    parser.add_argument("--resolution", type=int, choices=(64,128,256))
     parser.add_argument("--heading", type=float, default=122.)
     parser.add_argument("--ripple-size", type=int, choices=(256,512,1024,2048), default=0)
     parser.add_argument("--wind", action="store_true")
