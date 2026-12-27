@@ -127,7 +127,7 @@ public:
         impulses.push_back(movementRipple(mid,width,std::sqrt(sq),boat));
     }
 
-    void addBlast(FppRippleV1 const& e) {
+    void addImpulse(FppRippleV1 const& e) {
         if(impulses.size()<FPP_MAX_RIPPLES_V1) impulses.push_back(e);
     }
     auto const& ripples() const { return impulses; }

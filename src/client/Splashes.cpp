@@ -85,7 +85,7 @@ void emitRippleSignals(Level& level,Actor& camera) {
             blastGenerated+=spray.generated;
         }
         if(settings.surface.oceanRipples)
-            for(size_t i=0;i<count;++i) weatherScene.addBlast(blasts[i]);
+            for(size_t i=0;i<count;++i) weatherScene.addImpulse(blasts[i]);
     }
     if(layered || !settings.pack.ripples || !settings.surface.oceanRipples || events.empty()) return;
     static HashedString const signal(ripple::markerEffect);
@@ -223,6 +223,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     if (settings.replaceStockPrecipitation)
         updatePrecipitationGate(dimensionHere, settings.surface.nativePrecipitation &&
             settings.weather.weatherParticles && weatherScene.liveCount() > 0);
+    liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples);
     if (!settings.oceanPhysics && !settings.debris.sprintingPhysicsParticles && !sampleSnow) {
         if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
         if(camera) publishSurface(weatherScene); else clearSurface();
@@ -443,6 +444,7 @@ void resetScene() {
             "Ripple relay notifications {} wet {} packets {} unmatched {} over budget {} missing {}",
             r.notifications,r.wet,r.packets,r.badLayer,r.overBudget,r.missing);
     }
+    liquid::reset();
     relay.reset();
     sentMarkers=markerSequence=0;
     pickAttempted=false;
@@ -478,11 +480,13 @@ bool startEffects(ClientEffects config) {
     if (subscription && config.renderSnow && config.snow.snowPhysics &&
         !enableSnowRenderer({config.snow.snowQuality}))
         ll::mod::NativeMod::current()->getLogger().warn("Snow mesh unavailable on this client");
+    if(subscription && !liquid::start(config.liquidSettings))
+        ll::mod::NativeMod::current()->getLogger().warn("Liquid source input is only partially available");
     return subscription != nullptr;
 }
 
 bool stopEffects() {
-    if(!disableWaterPick() || !disablePrecipitationGate() || !disableSnowRenderer()) return false;
+    if(!liquid::stop() || !disableWaterPick() || !disablePrecipitationGate() || !disableSnowRenderer()) return false;
     auto& bus = ll::event::EventBus::getInstance();
     if (subscription && !bus.removeListener(subscription)) return false;
     subscription.reset();

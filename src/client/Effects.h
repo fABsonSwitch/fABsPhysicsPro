@@ -1,4 +1,5 @@
 #pragma once
+#include "client/LiquidRuntime.h"
 #include "Sprint.h"
 #include "WeatherModel.h"
 #include "SnowSettings.h"
@@ -28,6 +29,7 @@ struct ClientEffects {
     bool renderSnow=false;
     bool oceanTessellation=false;
     int oceanTessellationDistance=64;
+    liquid::Settings liquidSettings{};
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();

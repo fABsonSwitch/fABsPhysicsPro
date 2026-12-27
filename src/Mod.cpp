@@ -25,7 +25,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.35");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.36");
         return true;
     }
     bool enable() {
@@ -57,6 +57,7 @@ public:
             bool renderSnow = false;
         } display;
         WaterEffects water;
+        liquid::Settings liquids;
         struct WindSound {
             int version = 1;
             float windVolume = 0.f;
@@ -118,6 +119,10 @@ public:
                 mod.getLogger().error("Invalid version 1 snow settings. File left unchanged.");
                 return false;
             }
+            if(!ll::config::loadConfig(liquids, mod.getConfigDir() / "liquids.json") || !liquids.valid()) {
+                mod.getLogger().error("Invalid liquid settings. File left unchanged.");
+                return false;
+            }
             if (!ll::config::loadConfig(surface, mod.getConfigDir() / "surface.json") || !validSurface(surface)) {
                 mod.getLogger().error("Invalid version 1 surface settings. File left unchanged.");
                 return false;
@@ -135,9 +140,9 @@ public:
                 return false;
             }
         }
-        if ((config.oceanPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
+        if ((config.oceanPhysics || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
              (snow.snowPhysics && (snow.snowTracks || display.renderSnow))) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance})) {
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();

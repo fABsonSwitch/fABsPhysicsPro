@@ -1,0 +1,32 @@
+#pragma once
+#include <cmath>
+#include <cstdint>
+class Level;
+namespace physics_pro {
+class WeatherScene;
+namespace liquid {
+struct Settings {
+    int version=1;
+    bool liquidPhysics=true;
+    int liquidComputeAmount=4;
+    float liquidComputeParticleSize=.075f,liquidComputeViscosity=.08f,liquidComputeFriction=.3f;
+    float liquidComputeShrinkTime=1.f,particleLifetimeLiquids=6.f,particleLifetimeVarianceLiquids=3.f;
+    float liquidComputeSoundVolume=1.f;
+    uint32_t cpuParticleBudget=1024;
+    bool valid() const {
+        return cpuParticleBudget>0 && cpuParticleBudget<=4096 && liquidComputeAmount>=0 &&
+            liquidComputeAmount<=128 && liquidComputeParticleSize>=.025f && liquidComputeParticleSize<=.25f &&
+            liquidComputeViscosity>=0 && liquidComputeViscosity<=1 &&
+            liquidComputeFriction>=0 && liquidComputeFriction<=1 &&
+            liquidComputeShrinkTime>=.05f && std::isfinite(liquidComputeShrinkTime) &&
+            particleLifetimeLiquids>=0 && particleLifetimeVarianceLiquids>=0 &&
+            std::isfinite(particleLifetimeLiquids+particleLifetimeVarianceLiquids) &&
+            liquidComputeSoundVolume>=0 && std::isfinite(liquidComputeSoundVolume);
+    }
+};
+bool start(Settings const&);
+void update(Level&,WeatherScene&,bool);
+void reset();
+bool stop();
+}
+}
