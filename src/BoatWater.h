@@ -117,6 +117,20 @@ class BoatWater {
     bool anchored{};
     std::vector<PoseFrame> frames;
 public:
+    FppWaveStateV1 const& waveState() const { return state; }
+
+    void anchorAt(double x, double z) {
+        if (!(std::abs(x)<INT32_MAX/2 && std::abs(z)<INT32_MAX/2)) return;
+        int const chunkX = int(std::floor(x/16.)) * 16;
+        int const chunkZ = int(std::floor(z/16.)) * 16;
+        if (!anchored || std::abs(double(chunkX)-anchorX) > 36000 || std::abs(double(chunkZ)-anchorZ) > 36000) {
+            anchorX = chunkX;
+            anchorZ = chunkZ;
+            anchored = true;
+            hulls.clear();
+        }
+    }
+
     void begin(std::uintptr_t dimensionId, FppWaveApiV1 const* waves, float rain, float thunder) {
         if (!waves) { *this = {}; return; }
         if (dimension != dimensionId || !api) {
@@ -140,14 +154,7 @@ public:
             cache = std::make_unique<WaterCache>();
             cache->beginTick();
         }
-        int const chunkX = int(std::floor(p.x/16.)) * 16;
-        int const chunkZ = int(std::floor(p.z/16.)) * 16;
-        if (!anchored || std::abs(double(chunkX)-anchorX) > 36000 || std::abs(double(chunkZ)-anchorZ) > 36000) {
-            anchorX = chunkX;
-            anchorZ = chunkZ;
-            anchored = true;
-            hulls.clear();
-        }
+        if (!anchored) anchorAt(p.x, p.z);
         auto depth = [&](int x, int z) { return cache->depth(x, layer, z, read); };
         // Do not turn a budget miss or an unknown column into a sudden wave impact.
         if (depth(int(std::floor(p.x)), int(std::floor(p.z))) == 0) return {};

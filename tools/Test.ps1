@@ -46,6 +46,14 @@ try {
     if ($LASTEXITCODE) { throw "Wave test compilation failed" }
     & ./build/waves.exe
     if ($LASTEXITCODE) { throw "Wave tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /fp:strict /utf-8 /W4 /WX /Iinclude /Isrc tests/ocean-classic.cpp src/WaveApi.cpp src/BoatApi.cpp /Fo:build/ /Fe:build/ocean-classic.exe /link /IMPLIB:build/ocean-classic.lib
+    if ($LASTEXITCODE) { throw "Ocean test compilation failed" }
+    & ./build/ocean-classic.exe
+    if ($LASTEXITCODE) { throw "Ocean tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /fp:strict /utf-8 /W4 /WX /Iinclude /Isrc tests/ocean-mask.cpp /Fo:build/ /Fe:build/ocean-mask.exe
+    if ($LASTEXITCODE) { throw "Ocean mask test compilation failed" }
+    & ./build/ocean-mask.exe
+    if ($LASTEXITCODE) { throw "Ocean mask tests failed" }
     cl.exe /nologo /std:c++20 /EHsc /O2 /utf-8 /W4 /Iinclude /Isrc tests/shore.cpp src/WaveApi.cpp src/BoatApi.cpp src/client/BoatPoseApi.cpp /Fo:build/ /Fe:build/shore.exe /link /IMPLIB:build/shore.lib
     if ($LASTEXITCODE) { throw "Shore test compilation failed" }
     & ./build/shore.exe

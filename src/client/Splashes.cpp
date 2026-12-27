@@ -119,7 +119,15 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                           native(splash.velocity), 0, nullptr, false);
     };
     contacts.begin(reinterpret_cast<std::uintptr_t>(&level));
-    Dimension* active = nullptr;
+    // Advance the visible dimension once per level tick, even between boats.
+    auto* active = settings.oceanPhysics ? dimensionHere : nullptr;
+    if (active) {
+        auto const* weather = active->mWeather.get();
+        float const rain = weather ? float(weather->mRainLevel) : 0.f;
+        float const thunder = weather ? float(weather->mLightningLevel) : 0.f;
+        ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1), rain, thunder);
+        ocean.anchorAt(eye.x, eye.z);
+    }
     for (auto* actor : level.getRuntimeActorList()) {
         if (!actor || !actor->isAlive()) continue;
         if (sampleSnow && (actor->hasCategory(ActorCategory::Mob) || actor->isPlayer()) &&
@@ -158,13 +166,6 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         WakeInput input{vector(actor->getPosition()), vector(actor->getInterpolatedPosition(0.0f)),
                         vector(actor->getPosDelta()), forward, rotation.y, 0., true, false};
         auto& dimension = actor->getDimension();
-        if (!active) {
-            active = &dimension;
-            auto const* weather = dimension.mWeather.get();
-            float const rain = weather ? float(weather->mRainLevel) : 0.f;
-            float const thunder = weather ? float(weather->mLightningLevel) : 0.f;
-            ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1), rain, thunder);
-        }
         if (active == &dimension && std::isfinite(input.position.x) && std::isfinite(input.position.y)
             && std::isfinite(input.position.z) && std::abs(input.position.x) < INT32_MAX/2
             && std::abs(input.position.z) < INT32_MAX/2 && std::abs(input.position.y) < INT32_MAX/2) {

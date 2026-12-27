@@ -1,0 +1,160 @@
+"""Create a local Arke ocean test pack from an installed Bliss 2.1.2 ZIP."""
+import argparse
+from pathlib import Path
+import re
+from zipfile import ZipFile, ZIP_DEFLATED
+
+ROOT = Path(__file__).resolve().parents[1]
+ENTRY = "shaders/world0/gbuffers_water."
+PROGRAM = "shaders/dimensions/all_translucent."
+TAG = "FPP_CLASSIC_SURFACE"
+
+
+def insert_after(source, pattern, addition, expected):
+    result, count = re.subn(pattern, lambda m: m.group() + addition, source)
+    if count != expected:
+        raise ValueError(f"Unexpected Bliss layout ({count} matches, expected {expected})")
+    return result
+
+
+def adapt(source, stage, count, kernel):
+    vertex = stage == "vsh"
+    # Limit the adapter to the Overworld terrain water pass. The same file
+    # is also included by entity, hand and other dimension programs.
+    source = insert_after(source, r'#include "/lib/settings\.glsl"', """
+#ifdef FPP_CLASSIC_SURFACE
+#undef LARGE_WAVE_DISPLACEMENT
+#endif
+""", 1)
+    declarations = "uniform sampler2D colortex22;\n"
+    code = """
+#ifdef FPP_CLASSIC_SURFACE
+""" + declarations + kernel + """
+vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
+    vec4 state = texelFetch2D(colortex22, ivec2(0), 0);
+    if (state.w != 127.0) return vec3(0.0);
+    return fppSpectrum(absoluteXZ - FPP_ORIGIN, state.x * FPP_SPEED,
+                       0.9375, state.z * FPP_HEIGHT, bands);
+}
+#endif
+"""
+    if source.count("void main()") != 1:
+        raise ValueError("Expected a single water entry point")
+    source = source.replace("void main()", code + "\nvoid main()")
+    if vertex:
+        return insert_after(source, r"vec3 position\s*=\s*mat3\(gl_ModelViewMatrix\)[^;]+;", """
+#ifdef FPP_CLASSIC_SURFACE
+    if (mc_Entity.x == 8.0) {
+        vec3 fppWorld = (gbufferModelViewInverse * vec4(position, 1.0)).xyz + cameraPosition;
+        if (abs(fppWorld.y - 62.89) < 0.14) {
+            position += gbufferModelView[1].xyz * fppOpenWater(fppWorld.xz, 13).y;
+        }
+    }
+#endif
+""", count)
+    return insert_after(source, r"normal\s*=\s*applyBump\(tbnMatrix,\s*NormalTex.xyz,\s*1\.0\);", """
+#ifdef FPP_CLASSIC_SURFACE
+    if (isWater && abs(worldSpaceNormal.y) > 0.9995) {
+        vec3 fppWorld = (gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz + cameraPosition;
+        if (abs(fppWorld.y - 62.89) < 7.0) {
+            vec3 slope = fppOpenWater(fppWorld.xz, FPP_DETAIL);
+            vec3 n = normalize(vec3(slope.x, 0.6, slope.z));
+            normal = worldToView(n);
+            TangentNormal = n.xz / 6.0 + 0.5;
+        }
+    }
+#endif
+""", count)
+
+
+def diagnostic(source, kernel, defines):
+    """Optional test pattern. Seven 24-bit values, MSB first, per row."""
+    if source.count("void main()") != 1:
+        raise ValueError("Unexpected final pass layout")
+    header = defines + "\nuniform sampler2D colortex22;\n" + kernel
+    pattern = """
+    // At x=480 and y=192, black and white cells survive screen capture.
+    ivec2 fppPixel = ivec2(gl_FragCoord.xy) - ivec2(480,192);
+    if (fppPixel.x >= 0 && fppPixel.x < 1344 && fppPixel.y >= 0 && fppPixel.y < 24) {
+        vec4 s = texelFetch2D(colortex22, ivec2(0), 0);
+        vec3 p = fppSpectrum(vec2(3.0,-5.0), s.x, 0.9375, s.z, 13);
+        vec3 q = fppSpectrum(vec2(3.0,-5.0), s.x, 0.9375, s.z, FPP_DETAIL);
+        int cell = fppPixel.x / 8;
+        int channel = cell / 24;
+        float word = 11184810.0;
+        if (channel == 1) word = mod(s.x, 1024.0) * 16384.0;
+        if (channel == 2) word = s.y * 1048576.0;
+        if (channel == 3) word = s.z * 1048576.0;
+        if (channel == 4) word = (p.y + 32.0) * 262144.0;
+        if (channel == 5) word = (q.x + 32.0) * 262144.0;
+        if (channel == 6) word = (q.z + 32.0) * 262144.0;
+        float bitValue = mod(floor(word / exp2(23.0 - mod(float(cell), 24.0))), 2.0);
+        gl_FragColor = vec4(vec3(bitValue), 1.0);
+        return;
+    }
+"""
+    return insert_after(source.replace("void main()", header + "\nvoid main()"),
+                        r"void main\(\)\s*\{", pattern, 1)
+
+
+def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False):
+    if output_path.exists() or output_path.resolve() == input_path.resolve():
+        raise FileExistsError("Choose an unused destination. Existing packs are preserved.")
+    if not 0 <= detail <= 1:
+        raise ValueError("Detail must be in [0,1]")
+    kernel = (ROOT / "shaders/classic_ocean.glsl").read_text(encoding="utf-8")
+    defines = f"""
+#define {TAG}
+#define FPP_HEIGHT 1.0
+#define FPP_SPEED 1.0
+#define FPP_HORIZONTAL 1.0
+#define FPP_DETAIL {13 + int(detail * 35)}
+#define FPP_ORIGIN vec2({origin[0]}.0, {origin[1]}.0)
+"""
+    with ZipFile(input_path) as src:
+        paths = src.namelist()
+        if len(set(paths)) != len(paths):
+            raise ValueError("Ambiguous archive members")
+        count = 2 if "shaders/include/horizon/bliss_water.glsl" in paths else 1
+        properties = "shaders/shaders.properties"
+        stage_path = "shaders/world0/deferred4."
+        if any(n.startswith(stage_path) for n in paths) or any(
+            b"colortex22" in src.read(n) for n in paths
+            if n.endswith((".vsh", ".fsh", ".glsl", ".csh", ".properties"))
+        ):
+            raise ValueError("The clock pass would conflict with an existing shader resource")
+        changed = {
+            properties: src.read(properties).decode("utf-8") + "\nsize.buffer.colortex22 = 1 1\n",
+            stage_path + "fsh": (ROOT / "shaders/ocean_clock.fsh").read_text(encoding="utf-8"),
+            stage_path + "vsh": """#version 400 compatibility
+void main() {
+    gl_Position = vec4(2.0 * gl_Vertex.xy - vec2(1.0), 0.0, 1.0);
+}
+""",
+        }
+        if probe:
+            final = "shaders/dimensions/final.fsh"
+            changed[final] = diagnostic(src.read(final).decode("utf-8"), kernel, defines)
+        for stage in ("vsh", "fsh"):
+            entry = src.read(ENTRY + stage).decode("utf-8")
+            if TAG in entry or f'#include "/dimensions/all_translucent.{stage}"' not in entry:
+                raise ValueError("Expected an unmodified Bliss water program")
+            changed[ENTRY + stage] = insert_after(entry, r"#define OVERWORLD_SHADER", defines, 1)
+            changed[PROGRAM + stage] = adapt(src.read(PROGRAM + stage).decode("utf-8"), stage, count, kernel)
+        with ZipFile(output_path, "x", compression=ZIP_DEFLATED) as dst:
+            for name in paths:
+                dst.writestr(name, changed[name] if name in changed else src.read(name))
+            for name in changed.keys() - set(paths):
+                dst.writestr(name, changed[name])
+    return changed.keys()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--origin", type=int, nargs=2, default=(0, 0))
+    parser.add_argument("--detail", type=float, default=1.0)
+    parser.add_argument("--probe", action="store_true", help="Instrument the final pass for a local QA capture")
+    args = parser.parse_args()
+    print(*export(args.source, args.destination, args.origin, args.detail, args.probe), sep="\n")

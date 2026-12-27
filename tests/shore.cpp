@@ -180,6 +180,21 @@ void checkPoses() {
 }
 
 int main() {
+    {
+        enableBoats();
+        auto const* waves = fABsPhysicsPro_GetWaveApi(1);
+        assert(waves);
+        BoatWater empty;
+        for (int i=0; i<200; ++i) {
+            empty.begin(1, waves, 0, 0);
+            empty.anchorAt(608.5,-3551.5);
+            empty.finish();
+        }
+        assert(empty.waveState().ocean_time > 9. && empty.waveState().ocean_time < 9.1);
+        empty.begin(2, waves, 0, 0);
+        assert(empty.waveState().ocean_time < 0.06);
+        disableBoats();
+    }
     checkClearance();
     checkGrid();
     checkHeave();
