@@ -70,7 +70,8 @@ Vertex leaf(Cell origin,int n,bool rounded,Read const& read) {
 // Each solid sample owns only edges facing air. A neighbour lookup must
 // include the one-voxel halo, including unchanged snow and solid substrate.
 template<class Read,class Emit>
-void build(Cell block,int n,bool rounded,bool smooth,Read const& read,Emit&& emit) {
+void build(Cell block,int n,bool rounded,bool smooth,Read const& read,Emit&& emit,
+           bool includeFloor=false,bool deferTop=false) {
     if(n!=2 && n!=4) return;
     // At most 125 dual cells per block. Reuse corner positions across faces.
     std::array<Vertex,125> vertices{};
@@ -84,10 +85,14 @@ void build(Cell block,int n,bool rounded,bool smooth,Read const& read,Emit&& emi
         }
         return vertices[index];
     };
-    for(int x=0;x<n;++x) for(int y=0;y<n;++y) for(int z=0;z<n;++z) {
+    for(int x=0;x<n;++x) for(int y=includeFloor?-1:0;y<n;++y) for(int z=0;z<n;++z) {
         Cell p{base[0]+x,base[1]+y,base[2]+z};
         if(read(p)<0) continue;
         for(int axis=0;axis<3;++axis) for(int sign:{-1,1}) {
+            // A covered block may have no Bedrock top face. Its exposed floor
+            // can be extracted from the layer's lower halo without reading y=-2.
+            if(y<0 && (axis!=1 || sign!=1)) continue;
+            if(deferTop && y==n-1 && axis==1 && sign==1) continue;
             auto next=p;
             next[axis]+=sign;
             if(read(next)>=0) continue;

@@ -22,11 +22,15 @@ int main() {
     assert(!check(tag(64,-1),pack) && !check(tag(512),pack));
     assert(check(tag(128),pack) && pack.originX==608 && pack.originZ==-3552 &&
         pack.fftSide==128 && pack.ripples && pack.heading==122.f);
+    assert(!pack.relay);
+    assert(check("FPP-layered"+tag(128),pack) && pack.relay && pack.ripples);
+    assert(check("FPP-layered"+tag(128).substr(11),pack) && !pack.relay && !pack.ripples);
     assert(check(tag(256).substr(11),pack) && !pack.ripples);
     assert(check(std::string(8,0)+"fABsPhysicsPro/Bliss-depth-v2",pack) && pack.tickClock &&
         !pack.fftSide && !pack.ripples);
     auto const classic=std::string("FPP-ripples")+std::string(8,0)+"fABsPhysicsPro/Bliss-depth-v2";
-    assert(check(classic,pack) && pack.ripples && !pack.fftSide);
+    assert(check(classic,pack) && pack.ripples && !pack.fftSide && !pack.relay);
+    assert(check("FPP-layered"+classic,pack) && pack.ripples && pack.relay);
     assert(check("fABsPhysicsPro/Bliss-depth-v1",pack) && !pack.tickClock);
     fft::Settings settings;
     settings.resolution=64;

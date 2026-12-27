@@ -51,6 +51,8 @@ def export(destination, jar=None, signals=False):
     from splash_contact import contact_files
     files = effects(jar)
     files.update(contact_files(files))
+    from blast_effects import blast_files
+    files.update(blast_files(files))
     if signals:
         files["particles/ripple_signal.json"] = (PACK.parents[1] / "shaders/ripple_signal.json").read_bytes()
     with ZipFile(destination, "x") as target:

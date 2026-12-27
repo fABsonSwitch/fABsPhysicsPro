@@ -78,16 +78,24 @@ inline bool validTrack(FppSnowBlockV1 const* b,Cell p,int n,int count) {
            b->resolution==n && !b->reserved;
 }
 
+// An empty mesh is intentional only when the current track removed every
+// voxel. Zero is solid. Reject stale tracks after the snow depth changes.
+inline bool cleared(FppSnowBlockV1 const* b,Cell p,int n,int count) {
+    return (n==2 || n==4) && count>0 && count<=8 && validTrack(b,p,n,count) &&
+        std::all_of(b->density,b->density+n*n*n,[](int v){return v<0;});
+}
+
 // A one-voxel border can touch all 26 neighbours, including across a chunk edge.
 // read returns nullopt for unloaded data, Input{} for a known non-snow block.
 // No output is emitted until every required read succeeds.
 template<class Read,class Emit>
-bool buildBlock(Cell block,Style style,Read const& read,Emit&& emit) {
+bool buildBlock(Cell block,Style style,Read const& read,Emit&& emit,bool transferFloor=false) {
     if(!style.valid()) return false;
     for(auto x:block) if(x<-INT32_MAX/8 || x>INT32_MAX/8) return false;
     int const n=style.resolution();
     Cell const base{block[0]*n,block[1]*n,block[2]*n};
     std::array<int8_t,216> halo{};
+    bool lowerFull=false,full=false,tracked=false,trackedAbove=false;
     auto index=[](int x,int y,int z){return size_t(x+1+6*(z+1+6*(y+1)));};
     auto lo=[&](int d){return d<0 ? -1 : d*n;};
     auto hi=[&](int d){return d>0 ? n+1 : (d<0 ? 0 : n);};
@@ -98,6 +106,11 @@ bool buildBlock(Cell block,Style style,Read const& read,Emit&& emit) {
         if(p==block && !source->layers) return false;
         auto const* b=source->track;
         bool const changed=source->layers>0 && validTrack(b,p,n,source->layers);
+        if(transferFloor && dx==0 && dz==0) {
+            if(dy<0) lowerFull=source->layers==8;
+            if(dy==0) {full=source->layers==8;tracked=changed;}
+            if(dy>0) trackedAbove=changed;
+        }
         for(int x=lo(dx);x<hi(dx);++x) for(int y=lo(dy);y<hi(dy);++y) for(int z=lo(dz);z<hi(dz);++z) {
             int const ix=x-dx*n,iy=y-dy*n,iz=z-dz*n;
             int const density=changed ? int(b->density[ix+n*(iz+n*iy)]) :
@@ -111,7 +124,7 @@ bool buildBlock(Cell block,Style style,Read const& read,Emit&& emit) {
         for(auto& vertex:face) for(int i=0;i<3;++i)
             vertex.position[i]+=vertex.normal[i]*thickness;
         emit(face);
-    });
+    },lowerFull && tracked,full && trackedAbove);
     return true;
 }
 }

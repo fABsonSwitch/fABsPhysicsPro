@@ -9,10 +9,19 @@ struct WeatherReplacement {
     uint64_t updatedMs=0;
     int client=0;
     bool complete=false;
+    uintptr_t view=0;
 
     bool permits(uintptr_t current,int subclient,uint64_t nowMs) const {
         return complete && dimension && current==dimension && client==subclient &&
                nowMs>=updatedMs && nowMs-updatedMs<=1000;
+    }
+
+    template<class Positions>
+    uint64_t removeSplashes(Positions& positions,uintptr_t current,uintptr_t camera,uint64_t nowMs) const {
+        if(!view || view!=camera || !permits(current,client,nowMs)) return 0;
+        auto const count=positions.size();
+        positions.clear();
+        return count;
     }
 
     template<class Weather>

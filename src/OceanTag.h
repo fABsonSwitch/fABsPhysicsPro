@@ -35,6 +35,12 @@ inline bool readOceanTag(std::istream& pack,ExportedOcean& output) {
     char marker[rippleTag.size()]{};
     result.ripples=pack.seekg(-std::streamoff(length+rippleTag.size()),std::ios::end) &&
         pack.read(marker,sizeof(marker)) && std::string_view(marker,sizeof(marker))==rippleTag;
+    if(result.ripples) {
+        constexpr std::string_view relayTag="FPP-layered";
+        char relay[relayTag.size()]{};
+        result.relay=pack.seekg(-std::streamoff(length+rippleTag.size()+relayTag.size()),std::ios::end) &&
+            pack.read(relay,sizeof(relay)) && std::string_view(relay,sizeof(relay))==relayTag;
+    }
     output=result;
     return true;
 }

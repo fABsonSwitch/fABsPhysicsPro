@@ -31,6 +31,7 @@ std::atomic<std::shared_ptr<Frame const>> current;
 st::Changes changes;
 st::Style config;
 std::atomic_bool installed{};
+bool cubeInstalled{};
 std::atomic_uint pending{};
 std::atomic_uint64_t seen{}, replaced{}, layoutSkipped{}, shapeSkipped{}, dataSkipped{}, regions{};
 std::atomic_uint64_t mode{}, positions{}, count{}, indices{}, metadata{};
@@ -89,7 +90,8 @@ bool collect(Corners& out,Frame const& frame,BlockSource& world,BlockPos pos,
                            glm::vec3{v.normal[0],v.normal[1],v.normal[2]},w,side->source,side->source+near});
         }
     };
-    if(!st::buildBlock(block,frame.style,read,emit) || out.empty()) {++shapeSkipped;return false;}
+    if(!st::buildBlock(block,frame.style,read,emit,true) ||
+       (out.empty() && !st::cleared(frame.tracks.find(block),block,frame.style.resolution(),layers))) {++shapeSkipped;return false;}
     return true;
 }
 
@@ -239,9 +241,10 @@ LL_TYPE_INSTANCE_HOOK(
 bool enableSnowRenderer(st::Style style) {
     if(installed || !style.valid()) return false;
     config=style;
-    if(SnowCubeHook::hook()<0) return false;
+    if(!cubeInstalled) cubeInstalled=SnowCubeHook::hook()>=0;
+    if(!cubeInstalled) return false;
     installed=SnowTerrainHook::hook()>=0;
-    if(!installed) SnowCubeHook::unhook();
+    if(!installed && SnowCubeHook::unhook()) cubeInstalled=false;
     return installed;
 }
 
@@ -289,8 +292,10 @@ void updateSnowRenderer(Dimension* dimension,Vector eye) {
 
 bool disableSnowRenderer() {
     current.store(nullptr);
-    if(installed && (!SnowTerrainHook::unhook() || !SnowCubeHook::unhook())) return false;
+    if(installed && !SnowTerrainHook::unhook()) return false;
     installed=false;
+    if(cubeInstalled && !SnowCubeHook::unhook()) return false;
+    cubeInstalled=false;
     changes={};
     return pending.load()==0;
 }

@@ -3,7 +3,8 @@
 #include "OceanTessellator.h"
 #include "SnowTracks.h"
 #include "WeatherScene.h"
-#include "RippleBridge.h"
+#include "client/RippleEmitter.h"
+#include "client/BlastSpray.h"
 #include "SplashBlockQuery.h"
 #include "WindDomain.h"
 #include "WindAudio.h"
@@ -60,12 +61,33 @@ float unit() {
     return std::generate_canonical<float, 24>(random);
 }
 
+ripple::Emitter relay;
 uint64_t markerSequence{},sentMarkers{};
+uint64_t blastDrops{},blastGenerated{};
 uint64_t droplets{},collisions{},unavailablePaths{};
 void emitRippleSignals(Level& level,Actor& camera) {
     ++markerSequence;
     auto const& events=weatherScene.ripples();
-    if(!settings.pack.ripples || !settings.surface.oceanRipples || events.empty()) return;
+    if(!settings.oceanPhysics) return;
+    bool const layered=settings.pack.relay && settings.pack.ripples && settings.surface.oceanRipples;
+    if(layered || settings.oceanParticles || settings.surface.oceanRipples) {
+        auto const& state=ocean.waveState();
+        std::array<FppRippleV1,32> blasts{};
+        size_t count=0;
+        sentMarkers+=relay.send(level,camera,events,markerSequence,13.f*state.height_multiplier*state.height_factor,
+            [&](FppRippleV1 e){if(count<blasts.size()) blasts[count++]=e;},layered);
+        if(settings.oceanParticles && count) {
+            auto const spray=blast::emit<2000>(level,camera,std::span<FppRippleV1 const>{blasts.data(),count},
+                                                settings.water.oceanParticleAlpha);
+            ll::mod::NativeMod::current()->getLogger().debug("Blast spray generated {} sent {} contacts {} skipped {}",
+                spray.generated,spray.sent,spray.contacts,spray.skipped);
+            blastDrops+=spray.sent;
+            blastGenerated+=spray.generated;
+        }
+        if(settings.surface.oceanRipples)
+            for(size_t i=0;i<count;++i) weatherScene.addBlast(blasts[i]);
+    }
+    if(layered || !settings.pack.ripples || !settings.surface.oceanRipples || events.empty()) return;
     static HashedString const signal(ripple::markerEffect);
     auto client=ll::service::getClientInstance();
     if(!client || !client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(signal))
@@ -373,8 +395,8 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     }
     if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
     if(camera) {
-        publishSurface(weatherScene);
         emitRippleSignals(level,*camera);
+        publishSurface(weatherScene);
     } else clearSurface();
     contacts.finish();
     finishWaterActors();
@@ -388,8 +410,8 @@ void resetScene() {
         updatePrecipitationGate(nullptr,false);
         auto const stats = precipitationGateStats();
         ll::mod::NativeMod::current()->getLogger().info(
-            "Precipitation totals - {} views, {} replaced, {} ticks missing effects",
-            stats.frames,stats.replaced,stats.missingPack);
+            "Precipitation totals - {} views, {} replaced, {} ticks missing effects, {} stock splashes removed",
+            stats.frames,stats.replaced,stats.missingPack,stats.suppressed);
     }
     if (settings.renderSnow) {
         updateSnowRenderer(nullptr,{});
@@ -412,6 +434,16 @@ void resetScene() {
     if(settings.pack.fftSide) ll::mod::NativeMod::current()->getLogger().info(
         "FFT contacts side {} active {} serial {}",settings.pack.fftSide,ocean.spectrum().active,ocean.spectrum().serial);
     if(sentMarkers) ll::mod::NativeMod::current()->getLogger().info("Ripple signals issued {}",sentMarkers);
+    if(blastGenerated) ll::mod::NativeMod::current()->getLogger().info(
+        "Explosion droplets {} generated {} sent",blastGenerated,blastDrops);
+    blastGenerated=blastDrops=0;
+    if(markerSequence) {
+        auto const r=relay.stats();
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Ripple relay notifications {} wet {} packets {} unmatched {} over budget {} missing {}",
+            r.notifications,r.wet,r.packets,r.badLayer,r.overBudget,r.missing);
+    }
+    relay.reset();
     sentMarkers=markerSequence=0;
     pickAttempted=false;
     advanceSplashAudio(0);

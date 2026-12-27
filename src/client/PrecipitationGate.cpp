@@ -16,6 +16,8 @@ namespace {
 std::mutex guard;
 WeatherReplacement snapshot;
 std::atomic_bool installed{};
+bool rainHook{};
+std::atomic_uint64_t suppressed{};
 std::atomic_uint pending{};
 std::atomic_uint64_t frames{},replaced{},missingPack{};
 
@@ -36,14 +38,37 @@ LL_TYPE_INSTANCE_HOOK(
     if(installed && view.mViewData->mDrawWeather) {
         std::unique_lock lock(guard,std::try_to_lock);
         if(lock && snapshot.apply(*view.mWeatherState,reinterpret_cast<uintptr_t>(mDimension),
-                                  static_cast<int>(sub),nowMs())) ++replaced;
+                                  static_cast<int>(sub),nowMs())) {
+            snapshot.view=reinterpret_cast<uintptr_t>(static_cast<LevelRendererCamera*>(this));
+            ++replaced;
+        }
     }
     return view;
+}
+
+// Stock rain splashes are generated separately from the precipitation mesh.
+// Keep the position samples and smoke used by the original rain update.
+LL_TYPE_INSTANCE_HOOK(
+    RainImpacts,ll::memory::HookPriority::Normal,LevelRendererCamera,
+    &LevelRendererCamera::doRainUpdate,LevelRendererCamera::RainState
+) {
+    struct Frame {Frame(){++pending;} ~Frame(){--pending;}} frame;
+    auto rain=origin();
+    if(installed && !rain.mRainSplashParticles->empty()) {
+        std::unique_lock lock(guard,std::try_to_lock);
+        if(lock) suppressed+=snapshot.removeSplashes(*rain.mRainSplashParticles,
+            reinterpret_cast<uintptr_t>(mDimension),reinterpret_cast<uintptr_t>(this),nowMs());
+    }
+    return rain;
 }
 }
 
 bool enablePrecipitationGate() {
-    if(!installed) installed=WeatherView::hook()>=0;
+    if(!installed) {
+        if(!rainHook) rainHook=RainImpacts::hook()>=0;
+        installed=WeatherView::hook()>=0;
+        if(!installed && rainHook && RainImpacts::unhook()) rainHook=false;
+    }
     return installed;
 }
 
@@ -63,6 +88,8 @@ void updatePrecipitationGate(Dimension* dimension,bool ready) {
         }
     }
     std::lock_guard lock(guard);
+    if(next.complete && next.dimension==snapshot.dimension && next.client==snapshot.client)
+        next.view=snapshot.view;
     snapshot=next;
 }
 
@@ -70,10 +97,12 @@ bool disablePrecipitationGate() {
     updatePrecipitationGate(nullptr,false);
     if(installed && !WeatherView::unhook()) return false;
     installed=false;
+    if(rainHook && !RainImpacts::unhook()) return false;
+    rainHook=false;
     return pending.load()==0;
 }
 
 PrecipitationGateStats precipitationGateStats() {
-    return {frames.load(),replaced.load(),missingPack.load()};
+    return {frames.load(),replaced.load(),missingPack.load(),suppressed.load()};
 }
 }

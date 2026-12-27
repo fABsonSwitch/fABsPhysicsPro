@@ -34,9 +34,9 @@ The Fabric 26.4 Modrinth profile contained the exact supplied Fabric JAR at firs
 | Boat motion | Partial | Sampled vertical motion, roll, pitch and airborne state feed the pose API. Visual vanilla transforms, rider offsets and camera synchronization remain open. |
 | Boat wakes and impacts | Partial | Client uses native splashes. Check boat and chest boat, custom types, recovery, duplicate effects and rendered direction. |
 | Actor entry | Partial | Consecutive water contact samples and radial bursts. Resurfacing, custom audio, depth and replay motion remain open. |
-| Ocean mesh and picking | Pending | Rendering, water holes, hitboxes, selection rays, immersion and shoreline transitions. |
-| Ripples and foam | Partial | Client frames publish entry, swimming, boats and rain impulses. Check explosion impulses, visible displacement, wake decay, foam and puddles. |
-| FFT ocean and tessellation | Pending | Four cascades, wind spectrum, foam, displacement, detail and GPU budget. |
+| Ocean mesh and picking | Partial | Classic surface, picking, immersion and hull masking checked on the test coast with Bliss 3LR. Additional shader adapters and stacked surfaces remain open. |
+| Ripples and foam | Partial | [Three-layer simulation](RIPPLE-LAYERS.md) tested offscreen. Client reports rain, boat and explosion signals. Verify final layer transitions and foam in game. |
+| FFT ocean and tessellation | Partial | [Four cascades](FFT-GPU.md) and [local subdivision](OCEAN-SUBDIVISION.md) tested with Bliss 3LR. Investigate transient seams and measure GPU cost. |
 | Compute liquids | Pending | Particle limits, viscosity, friction, shrink time, overlap with ocean, sound and performance. |
 
 ## Rigid bodies, interactions and effects
@@ -46,7 +46,7 @@ The Fabric 26.4 Modrinth profile contained the exact supplied Fabric JAR at firs
 | Object world | Pending | Gravity, buoyancy, custom dimensions, solver steps, collisions, sleep, object limits, playback and threading. |
 | Blocks | Pending | Fractured mode, shapes, crack particles, break particles, server fragments, tint, texture sampling and per-block rules. |
 | Structures | Pending | Server collapse, drop rules, speed, cap, chain reactions, chunk safety and synchronization. |
-| Explosions | Pending | Terrain impulses, debris, falling blocks, fluid and ocean interaction. |
+| Explosions | Partial | Underwater spray and ripple events tested. Terrain impulses, debris, falling blocks and other fluid effects remain open. |
 | Grab hand and physical interaction | Pending | Selection, force, release and cancellation. |
 | Mobs and ragdolls | Pending | Ragdoll mode, model parts, skeleton joints, break force, hit effects, lifetime and cap. |
 | Items and projectiles | Pending | Ground item rotation, item break, snowball, egg and pearl model, shade and impact modes. |

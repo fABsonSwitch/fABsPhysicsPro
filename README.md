@@ -22,6 +22,12 @@ python tools/export_effects.py "PhysicsPro-Local.mcpack" --local-jar "path/to/yo
 
 For the optional [splash audio pack](reference/WATER-AUDIO.md), enable the separate pack and set `localSplashPack` to `true` in `water-effects.json`. The volume multiplier is `oceanSplashVolumeNew`. Audio can play with spray turned off.
 
+## Water detail
+
+The [FFT exporter](reference/FFT-GPU.md) and [layered ripple exporter](reference/RIPPLE-LAYERS.md) work with a local copy of Bliss 2.1.2 3LR. Select the exported pack in Arke and restart Minecraft before entering a world. Use the effects exporter with `--signals` for layered ripples. Other shaders need their own adapters.
+
+For finer water surfaces, turn on `oceanTessellation` in `config/ocean-detail.json`. The distance defaults to 64 blocks. Leave it off if you see gaps or frame drops. See [water mesh tests](reference/OCEAN-SUBDIVISION.md).
+
 ## Client effects and mod integrations
 
 [Wind API v1](include/WindApi.h) lets both client and server sample the Overworld wind field for a supplied tick, position, rain and thunder. The client also exposes live camera wind, roof exposure, gain and pitch. Optional [wind audio](reference/WIND-AUDIO.md) requires a local sound pack and a positive `windVolume` in `wind-audio.json`. The default is off.
