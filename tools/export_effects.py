@@ -56,6 +56,7 @@ def export(destination, jar=None, signals=False):
     from liquid_effect import liquid_files
     files.update(liquid_files())
     if signals:
+        files["particles/liquid_surface.json"] = (PACK / "particles/liquid_surface.json").read_bytes()
         files["particles/ripple_signal.json"] = (PACK.parents[1] / "shaders/ripple_signal.json").read_bytes()
     with ZipFile(destination, "x") as target:
         for name, data in files.items():
@@ -69,6 +70,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--local-jar", type=Path, help="Private use only. Keep this output out of published builds.")
-    parser.add_argument("--signals", action="store_true", help="Include the experimental local Bliss ripple channel")
+    parser.add_argument("--signals", action="store_true", help="Include the experimental local Bliss ripple and liquid channels")
     args = parser.parse_args()
     export(args.destination, args.local_jar, args.signals)

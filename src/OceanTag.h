@@ -32,15 +32,18 @@ inline bool readOceanTag(std::istream& pack,ExportedOcean& output) {
     if(fft && (!read(result.heading) || !read(result.fftSide) ||
        !(result.heading>=0.f && result.heading<360.f) ||
        !(result.fftSide==64 || result.fftSide==128 || result.fftSide==256))) return false;
-    char marker[rippleTag.size()]{};
-    result.ripples=pack.seekg(-std::streamoff(length+rippleTag.size()),std::ios::end) &&
-        pack.read(marker,sizeof(marker)) && std::string_view(marker,sizeof(marker))==rippleTag;
-    if(result.ripples) {
-        constexpr std::string_view relayTag="FPP-layered";
-        char relay[relayTag.size()]{};
-        result.relay=pack.seekg(-std::streamoff(length+rippleTag.size()+relayTag.size()),std::ios::end) &&
-            pack.read(relay,sizeof(relay)) && std::string_view(relay,sizeof(relay))==relayTag;
-    }
+    auto offset=length;
+    auto prefix=[&](std::string_view tag) {
+        char buf[32]{};
+        pack.clear();
+        if(tag.size()>sizeof(buf) || !pack.seekg(-std::streamoff(offset+tag.size()),std::ios::end) ||
+           !pack.read(buf,std::streamsize(tag.size())) || std::string_view(buf,tag.size())!=tag) return false;
+        offset+=tag.size();
+        return true;
+    };
+    result.ripples=prefix(rippleTag);
+    result.relay=result.ripples && prefix("FPP-layered");
+    result.liquid=prefix("FPP-liquid");
     output=result;
     return true;
 }

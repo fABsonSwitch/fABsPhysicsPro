@@ -1,0 +1,38 @@
+#pragma once
+#include "LiquidSurface.h"
+#include "client/LiquidSimulation.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/game/IMinecraftGame.h"
+#include "mc/client/particlesystem/particle/ParticleEffectGroup.h"
+#include "mc/util/MolangVariableMap.h"
+#include "mc/util/MolangScriptArg.h"
+
+namespace physics_pro::liquid {
+class ClientLiquidRender {
+    SurfaceFilter filter;
+public:
+    // Caller validates the opt-in, dimension and active shader ZIP marker.
+    // ready means the transport is available, not that a frame was displayed.
+    DrawStats draw(LocalPlayer& player,ClientSimulation const& simulation,bool activeTag=false,
+                   DrawOptions options={}) {
+        if(!activeTag) return {};
+        static HashedString const signal("fabsphysicspro:liquid_surface");
+        auto client=ll::service::getClientInstance();
+        if(!client || !client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(signal))
+            return {};
+        auto& level=player.getLevel();
+        auto& vars=*player.mMolangVariables;
+        static HashedString const dx("variable.fpp_ldx"),dy("variable.fpp_ldy"),dz("variable.fpp_ldz"),
+                                  radius("variable.fpp_lcode");
+        auto const eye=player.getEyePos();
+        return filter.submit(simulation,{eye.x,eye.y,eye.z},options,[&](Billboard b){
+            vars.setMolangVariable(dx,::MolangScriptArg(b.delta.x));
+            vars.setMolangVariable(dy,::MolangScriptArg(b.delta.y));
+            vars.setMolangVariable(dz,::MolangScriptArg(b.delta.z));
+            vars.setMolangVariable(radius,::MolangScriptArg(float(b.radiusCode)));
+            level.addParticleEffect(signal,Vec3{float(b.origin.x),float(b.origin.y),float(b.origin.z)},vars);
+        });
+    }
+};
+}

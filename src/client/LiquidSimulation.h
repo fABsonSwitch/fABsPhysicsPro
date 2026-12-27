@@ -16,7 +16,7 @@ struct ClientStep {
     unsigned generated{},water{},magma{},missing{},retired{},expired{},sounds{},reads{};
     size_t live{},sources{};
 };
-inline Config clientDefaults() {Config c;c.capacity=1024;return c;}
+inline Config clientDefaults() {Config c;c.capacity=3072;return c;}
 
 // Game-thread, per-tick voxel memo. Never keep Block or region pointers in
 // the solver. Treat unavailable chunks as missing rather than loading them.

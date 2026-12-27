@@ -9,7 +9,7 @@ struct ExportedOcean {
     int32_t originX{},originZ{};
     float heading{};
     uint32_t fftSide{};
-    bool ripples{},relay{};
+    bool ripples{},relay{},liquid{};
 };
 
 // The Arke worldTime uniform is the time of day. Counting relative changes

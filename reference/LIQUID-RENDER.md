@@ -1,0 +1,36 @@
+# Liquid surfaces on Arke and Bliss 3LR
+
+## Private export
+
+Run `python -B tools/export_liquid.py existing-ocean.zip liquid.zip` on a generated Classic depth-v2 or FFT-v1 Bliss 3LR ocean pack. Apply any ripple and relay exports first. A new ZIP is mandatory. The exporter prefixes the original comment with `FPP-liquid` and retains the binary origin, spectrum and ripple metadata. The ZIP includes the supplied third-party shader pack and is for local testing only.
+
+The initial diagnostic uses the nearest particle surface. Add `--filter` to another fresh export for the two Java smoothing passes. The optional `--radius` should match the configured solver particle radius, default 0.075 blocks. It is independent of the 1.62 render multiplier. A single R32I image requires about 7.9 MiB at 1920 × 1080. Filtering adds a second one.
+
+Stage [liquid_surface.json](../packs/PhysicsPro/particles/liquid_surface.json) with the client RP. Own one [liquid::ClientLiquidRender](../src/client/ClientLiquidRender.h). Call after the two simulation steps once per unpaused local level tick.
+
+```cpp
+auto draw = renderer.draw(player, simulation, enabled && overworld && liquidTag,
+                          liquid::DrawOptions{1024, 32.f, solverRadius});
+if (!draw.ready) {
+    // Caller can choose a separate RP fallback for enabled liquid.
+}
+```
+
+The default gate is closed. `ready` only confirms that the requested path has its effect registered and its input parameters are valid. `sent` counts SDK submissions. The stats also expose seen, invalid, distant, surface, interior, thinned and overBudget counts. Each effect lives 50 ms. There is no retained simulation span, per-level event subscription or global renderer state. Avoid duplicate fallback drawing when a frame has no particles.
+
+## Reference and adaptation
+
+Both supplied v190b archives have matching liquid mesh, classifier, core liquid vertex and fragment stages, Iris depth helpers and Gaussian stages. The non-Iris helper differs. The supplied sphere has 42 unit-length vertices. Java instantiates this mesh, mixes the two centers at the render fraction, resolves depth into a separate texture and derives a normal from the lower-depth-jump difference on each axis. Its generic shader injection writes depth, projected water atlas coordinates and packed light. v190b supplies packed light 240. The six-neighbor classifier submits surface instances first and admits interiors by a stable hash threshold divided by the ceiling of the arena size over 200,000.
+
+- [LiquidSurface.h](../src/LiquidSurface.h) classifies visible centers in the solver's kernel-sized cells. It limits retained entries to 4,096. The default budget is 1,024 transmissions per tick within 32 blocks. At that scale the Java interior threshold keeps all interior samples when space permits. The CPU filter uses the visible world grid, live count and solver ID as surrogates for the Java hash arena and previous-position seed.
+- Each billboard transports motion from the previous solver step to the current one over one Bedrock tick. An invalid history or displacement over 1.2 blocks snaps to the current sample. Quantization is 1/2,048 block. The one-tick interpolation cannot reproduce a separate 40 Hz render clock. The material and UV checks isolate this carrier from ordinary particles and ripple markers.
+- The particle fragment stage computes a spherical front cap and takes the atomic maximum of positive reciprocal axial depth. It discards the marker color. The Overworld composite reads that image, checks scene and distant geometry depth, reconstructs a normal in view space and calls the private pack's existing water lighting, without ocean bump perturbation. Existing world, Nether and End shader sources are retained. This uses a camera-facing cap approximation and a fixed conventional water tint when vanilla-like shading is selected. It does not write scene depth or reproduce the Java atlas projection. Downstream depth-based effects may therefore differ.
+- With filtering enabled the two composite compute stages use the v190b projected radius rounded and clamped to 2–64 pixels, depth sigma `max(3.2 * particleSize, 0.025)`, spatial sigma `max(radius / 3, 1)`, and eight-pixel hole search with the two-sided span and depth gates. Reciprocal depth is affine in perspective depth. Both images are requested cleared each frame. Terrain rejection happens in the final resolve, so a sample behind a solid can influence the smoothing near a silhouette. The passes require Arke to honor screen-relative images, compute scheduling and barriers before composite. If either compute dispatch is absent the original field is still available.
+
+## Verification
+
+In dev.37 a reduced draw budget samples the full eligible stream within each priority class using deterministic midpoint spacing. With 3,072 exposed instances and a 1,024 draw budget it takes indices 1, 4, 7 through 3,070. A 437-draw test covers the same population with seven- and eight-entry intervals.
+
+- MSVC C++20 `/O2 /fp:strict /W4 /WX` passed [liquid-surface.cpp](../tests/liquid-surface.cpp). The checks cover the classifier, six-neighbor priority, malformed centers and histories, range, cap, radius, empty frames and an actual 64-particle solver batch. The complete SDK draw call compiled in an isolated clang-cl object against LeviLamina 26.60.14.
+- Build [liquid-gpu.cpp](../tests/liquid-gpu.cpp) with the same flags and `/EHsc /DNOMINMAX`. Run `python -B tests/test_liquid_render.py existing-ocean.zip --gpu path/to/liquid-gpu.exe --full`. The check generates temporary private ZIPs and expands shader includes in a temporary build directory. On RTX 2080 Ti the three expanded Overworld programs linked for Classic, FFT ripple and layered FFT. Offscreen GLSL passed 4,096 cap depth samples, overlapping-particle order, ordinary particle rejection, foreground occlusion and normal direction. The two smoothing passes matched a separate double-precision calculation over 4,096 samples with peak absolute reciprocal-depth error below 0.000008.
+- No gameplay or installed assets changed. Verify RP availability, vanilla particles, moving shaded droplets, foreground occlusion, disappearance when stopped, scaling at window resize, reflection intensity and client tick cost. Compare identical unfiltered and filtered views for pass ordering. A successful offline link cannot establish Arke bindings, actual draw order, terrain visibility or performance.

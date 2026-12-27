@@ -12,7 +12,7 @@ struct Settings {
     float liquidComputeParticleSize=.075f,liquidComputeViscosity=.08f,liquidComputeFriction=.3f;
     float liquidComputeShrinkTime=1.f,particleLifetimeLiquids=6.f,particleLifetimeVarianceLiquids=3.f;
     float liquidComputeSoundVolume=1.f;
-    uint32_t cpuParticleBudget=1024;
+    uint32_t cpuParticleBudget=3072;
     bool valid() const {
         return cpuParticleBudget>0 && cpuParticleBudget<=4096 && liquidComputeAmount>=0 &&
             liquidComputeAmount<=128 && liquidComputeParticleSize>=.025f && liquidComputeParticleSize<=.25f &&
@@ -25,7 +25,7 @@ struct Settings {
     }
 };
 bool start(Settings const&);
-void update(Level&,WeatherScene&,bool);
+void update(Level&,WeatherScene&,bool,bool);
 void reset();
 bool stop();
 }

@@ -1,0 +1,159 @@
+"""Validate local ZIP protection, generated shader stages and optional WGL checks."""
+import argparse
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tools"))
+import export_liquid as liquid
+
+
+def reference(field,vertical):
+    result=[]
+    for index,center in enumerate(field):
+        x,y=index%64,index//64
+        size=max(2,min(64,round(64*1.7*.075*.5*center))) if center else 8
+        values={}
+        for k in range(-size,size+1):
+            coord=max(0,min(63,(y if vertical else x)+k))
+            depth=field[coord*64+x if vertical else y*64+coord]
+            if depth:
+                values[k]=depth
+        out=0
+        if center:
+            weights={k:math.exp(-.5*((k/max(1,size/3))**2+((1/d-1/center)/.24)**2))
+                     for k,d in values.items()}
+            out=sum(values[k]*w for k,w in weights.items())/sum(weights.values())
+        elif len(values)>=2:
+            a=max((k for k in values if k<0),default=None)
+            b=min((k for k in values if k>0),default=None)
+            if a and b and len(values)>=3:
+                if b-a<=9 and abs(1/values[a]-1/values[b])<.6:
+                    out=(b*values[a]-a*values[b])/(b-a)
+            elif a and a>=-2:
+                out=values[a]
+            elif b and b<=2:
+                out=values[b]
+        result.append(out)
+    return result
+
+
+def gpu_test(z,folder,exe,full):
+    def read(path):
+        return z.read(path).decode("utf-8").replace("\r","")
+    particle=read(liquid.PARTICLE)
+    common="#version 430 compatibility\n"
+    files={
+        "ball.vsh":common+"#define FPP_LIQUID_VERTEX\n"+particle+
+            "\nvoid main(){ fppReadBall(); gl_Position=gl_Vertex; }",
+        "ball.fsh":common+particle+"\nvoid main(){ fppStoreBall(); gl_FragColor=vec4(1); }",
+        "resolve.vsh":common+"void main(){ gl_Position=gl_Vertex; }",
+        "resolve.fsh":common+"""
+const mat4 gbufferProjectionInverse=mat4(vec4(.4,0,0,0),vec4(0,.4,0,0),vec4(0,0,1,0),vec4(0,0,-1,1));
+const vec2 texelSize=vec2(1.0/64.0);
+#define RENDER_SCALE vec2(1)
+uniform float terrain,other;
+"""+read(liquid.SURFACE)+"""
+void main(){
+    vec3 p,n;
+    gl_FragColor=fppFrontBall(ivec2(gl_FragCoord.xy),terrain,other,p,n) ?
+        vec4(0.5+0.5*n,1.0) : vec4(0.0);
+}
+"""
+    }
+    if full:
+        def expand(path,stack=()):
+            if path in stack or len(stack)>80:
+                raise AssertionError("recursive shader include")
+            def include(m):
+                target=m[1]
+                next_path=("shaders"+target if target.startswith("/") else str(Path(path).parent/target).replace("\\","/"))
+                return expand(next_path,stack+(path,))+"\n"
+            return re.sub(r'^[ \t]*#include\s+"([^"]+)"',include,read(path),flags=re.M)
+        for key in ("composite","gbuffers_textured","gbuffers_textured_lit"):
+            for ext in (".vsh",".fsh"):
+                name=key+ext
+                source=expand("shaders/world0/"+name)
+                files[name]=source
+    for path,name in zip(liquid.FILTER,("vertical.csh","horizontal.csh")):
+        files[name]=read(path)
+    field=[0.0]*4096
+    for i in range(len(field)):
+        x,y=i%64,i//64
+        if (x-18)**2+(y-23)**2<190 and (x+y*5)%11 and x!=14:
+            field[i]=1/(.813+.018*math.sin(i))
+        elif (x-31)**2+(y-34)**2<80:
+            field[i]=1/2.719
+        elif x<=4 and y>59:
+            field[i]=1/.049
+    (folder/"start.bin").write_bytes(struct.pack("<4096f",*field))
+    for path,text in files.items():
+        (folder/path).write_text(text,encoding="utf-8")
+    subprocess.run([str(exe.resolve()),str(folder)],check=True)
+    data=struct.unpack("<4096f",(folder/"filtered.bin").read_bytes())
+    expected=reference(reference(field,True),False)
+    peak=max(abs(a-b) for a,b in zip(data,expected))
+    assert peak<.0001 and all(map(math.isfinite,data)),peak
+    print(f"4096 bilateral filter samples passed, peak absolute reciprocal-depth error {peak:.7g}")
+
+
+def check(source,gpu,full):
+    root=ROOT/"build"
+    root.mkdir(exist_ok=True)
+    before=sha256(source.read_bytes()).hexdigest()
+    with TemporaryDirectory(dir=root) as tmp:
+        folder=Path(tmp)
+        out=folder/"liquid.zip"
+        result=liquid.export(source,out)
+        assert sha256(out.read_bytes()).hexdigest()==result
+        with ZipFile(source) as old, ZipFile(out) as z:
+            assert z.comment==liquid.PREFIX+old.comment and z.testzip() is None
+            assert set(z.namelist())-set(old.namelist())=={liquid.WATER,liquid.SURFACE,liquid.PARTICLE}
+            assert z.read(liquid.BLISS)==old.read(liquid.BLISS)
+            for key in old.namelist():
+                if key.startswith(("shaders/world-1/","shaders/world1/")) or "ripple" in key or "fft" in key:
+                    assert z.read(key)==old.read(key)
+            assert z.read(liquid.PROPERTIES).count(b"image.fppLiquidDepth")==1
+            assert z.read(liquid.WATER).count(b"!fppLiquidPixel")==2
+            for suffix in ("vsh","fsh"):
+                for variant in ("textured","textured_lit"):
+                    assert b"FPP_LIQUID_" in z.read("shaders/world0/gbuffers_"+variant+"."+suffix)
+        smooth=folder/"smooth.zip"
+        liquid.export(source,smooth,filtered=True)
+        with ZipFile(smooth) as z:
+            assert all(key in z.namelist() for key in liquid.FILTER)
+            assert z.read(liquid.PROPERTIES).count(b"image.fppLiquidTemp")==1
+            if gpu:
+                gpu_test(z,folder,gpu,full)
+        for src,dst in ((source,source),(source,out),(out,folder/"again.zip"),(source,folder/"bad.txt")):
+            try:
+                liquid.export(src,dst)
+                raise AssertionError("unsafe overwrite or unsupported ZIP accepted")
+            except ValueError:
+                pass
+        assert sha256(source.read_bytes()).hexdigest()==before
+        assert sha256(out.read_bytes()).hexdigest()==result
+        assert not (folder/"again.zip").exists()
+    rp=json.loads((ROOT/"packs/PhysicsPro/particles/liquid_surface.json").read_text())["particle_effect"]
+    assert rp["description"]["identifier"]=="fabsphysicspro:liquid_surface"
+    components=rp["components"]
+    assert components["minecraft:particle_appearance_billboard"]["uv"]["uv"]==["v.fpp_lcode*2",1728]
+    assert components["minecraft:particle_lifetime_expression"]["max_lifetime"]==.05
+    assert components["minecraft:particle_appearance_tinting"]["color"]==[f"{x}/255" for x in (106,177,219,64)]
+    print("ZIP protection, stage, carrier and tag checks passed")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source",type=Path)
+    parser.add_argument("--gpu",type=Path)
+    parser.add_argument("--full",action="store_true")
+    check(**vars(parser.parse_args()))

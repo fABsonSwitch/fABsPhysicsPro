@@ -1,0 +1,32 @@
+{
+  "format_version": "1.10.0",
+  "particle_effect": {
+    "description": {
+      "identifier": "fabsphysicspro:liquid_surface",
+      "basic_render_parameters": { "material": "particles_blend", "texture": "textures/ui/white" }
+    },
+    "components": {
+      "minecraft:emitter_local_space": { "position": true, "rotation": true },
+      "minecraft:emitter_rate_instant": { "num_particles": 1 },
+      "minecraft:emitter_lifetime_once": { "active_time": 0.05 },
+      "minecraft:emitter_shape_point": {},
+      "minecraft:particle_lifetime_expression": { "max_lifetime": 0.05 },
+      "minecraft:particle_initial_speed": 0,
+      "minecraft:particle_motion_parametric": {
+        "relative_position": [
+          "v.fpp_ldx*math.clamp(v.particle_age*20,0,1)",
+          "v.fpp_ldy*math.clamp(v.particle_age*20,0,1)",
+          "v.fpp_ldz*math.clamp(v.particle_age*20,0,1)"
+        ]
+      },
+      "minecraft:particle_appearance_billboard": {
+        "size": ["v.fpp_lcode/2048","v.fpp_lcode/2048"],
+        "facing_camera_mode": "rotate_xyz",
+        "uv": { "texture_width": 2048, "texture_height": 2048, "uv": ["v.fpp_lcode*2",1728], "uv_size": [1,1] }
+      },
+      "minecraft:particle_appearance_tinting": {
+        "color": ["106/255","177/255","219/255","64/255"]
+      }
+    }
+  }
+}

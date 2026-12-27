@@ -1,5 +1,5 @@
 #include "client/LiquidRuntime.h"
-#include "client/LiquidSimulation.h"
+#include "client/ClientLiquidRender.h"
 #include "LiquidSinkRipples.h"
 #include "WeatherScene.h"
 #include "ll/api/memory/Hook.h"
@@ -20,7 +20,9 @@ std::unique_ptr<ClientSimulation> sim;
 std::atomic<uintptr_t> requested{};
 bool placedHook{},airHook{};
 uint64_t generated{},drawn{},sounds{},contacts{},retired{},actions{};
-float volume{};
+float volume{},baseRadius{};
+ClientLiquidRender surface;
+uint64_t markers{},hookUses{},heldTicks{};
 bool wasOpen{};
 
 void markUse(Player& player) {
@@ -74,7 +76,9 @@ void draw(Level& level,LocalPlayer& player,ClientSimulation& active) {
 }
 
 bool start(Settings const& cfg) {
+    sim.reset();
     if(!cfg.liquidPhysics) return true;
+    baseRadius=cfg.liquidComputeParticleSize;
     auto config=clientDefaults();
     config.amount=cfg.liquidComputeAmount;
     config.capacity=cfg.cpuParticleBudget;
@@ -97,6 +101,10 @@ void reset() {
         ll::mod::NativeMod::current()->getLogger().info(
             "Liquid actions {} generated {} drawn {} retired {} contacts {} cues {}",
             actions,generated,drawn,retired,contacts,sounds);
+    if(actions || hookUses)
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Liquid use ticks {} interact ticks {} surface markers {}",hookUses,heldTicks,markers);
+    markers=hookUses=heldTicks=0;
     actions=generated=drawn=retired=contacts=sounds=0;
     wasOpen=false;
 }
@@ -107,7 +115,7 @@ bool stop() {
     airHook=false;
     return true;
 }
-void update(Level& level,WeatherScene& scene,bool ripples) {
+void update(Level& level,WeatherScene& scene,bool ripples,bool shading) {
     if(!sim) return;
     auto client=ll::service::getClientInstance();
     auto* player=client?client->getLocalPlayer():nullptr;
@@ -116,6 +124,8 @@ void update(Level& level,WeatherScene& scene,bool ripples) {
     bool const open=!client->isInGameInputEnabled() || player->isSpectator();
     auto* input=client->getInput();
     bool const held=input && input->mInteractActive;
+    heldTicks+=held;
+    hookUses+=pending==reinterpret_cast<uintptr_t>(player);
     bool const use=held || pending==reinterpret_cast<uintptr_t>(player);
     Sink sink{scene,ripples};
     auto const result=sim->tick(*player,use,open || (held && wasOpen),volume,sink);
@@ -128,6 +138,10 @@ void update(Level& level,WeatherScene& scene,bool ripples) {
     sounds+=result.sounds;
     retired+=result.retired;
     generated+=result.generated;
-    if(result.live) draw(level,*player,*sim);
+    if(result.live) {
+        auto stats=surface.draw(*player,*sim,shading && int(player->getDimensionId())==0,{1024,32.f,baseRadius});
+        if(stats.ready) markers+=stats.sent;
+        else draw(level,*player,*sim);
+    }
 }
 }

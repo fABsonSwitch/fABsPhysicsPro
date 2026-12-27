@@ -22,7 +22,11 @@ int main() {
     assert(!check(tag(64,-1),pack) && !check(tag(512),pack));
     assert(check(tag(128),pack) && pack.originX==608 && pack.originZ==-3552 &&
         pack.fftSide==128 && pack.ripples && pack.heading==122.f);
-    assert(!pack.relay);
+    assert(!pack.relay && !pack.liquid);
+    assert(check("FPP-liquidFPP-layered"+tag(128),pack) && pack.relay && pack.ripples && pack.liquid);
+    assert(check("FPP-liquid"+tag(64),pack) && !pack.relay && pack.ripples && pack.liquid);
+    assert(check("FPP-liquid"+tag(64).substr(11),pack) && !pack.relay && !pack.ripples && pack.liquid);
+    assert(check("FPP-liquidX"+tag(64),pack) && !pack.liquid);
     assert(check("FPP-layered"+tag(128),pack) && pack.relay && pack.ripples);
     assert(check("FPP-layered"+tag(128).substr(11),pack) && !pack.relay && !pack.ripples);
     assert(check(tag(256).substr(11),pack) && !pack.ripples);

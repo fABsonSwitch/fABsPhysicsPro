@@ -223,7 +223,8 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     if (settings.replaceStockPrecipitation)
         updatePrecipitationGate(dimensionHere, settings.surface.nativePrecipitation &&
             settings.weather.weatherParticles && weatherScene.liveCount() > 0);
-    liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples);
+    liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
+                   settings.pack.tickClock && settings.pack.liquid);
     if (!settings.oceanPhysics && !settings.debris.sprintingPhysicsParticles && !sampleSnow) {
         if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
         if(camera) publishSurface(weatherScene); else clearSurface();
