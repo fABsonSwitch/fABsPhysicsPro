@@ -75,6 +75,15 @@ int main(int argc,char** argv) try {
     API(void,glBindImageTexture,GLuint,GLuint,GLint,GLboolean,GLint,GLenum,GLenum);
 
     API(void,glMemoryBarrier,GLbitfield);
+    API(void,glActiveTexture,GLenum);
+    API(void,glGetActiveUniform,GLuint,GLuint,GLsizei,GLsizei*,GLint*,GLenum*,char*);
+    API(void,glUniform2f,GLint,GLfloat,GLfloat);
+    API(void,glUniform3f,GLint,GLfloat,GLfloat,GLfloat);
+    API(void,glGenFramebuffers,GLsizei,GLuint*);
+    API(void,glBindFramebuffer,GLenum,GLuint);
+    API(void,glFramebufferTexture2D,GLenum,GLenum,GLenum,GLuint,GLint);
+    API(GLenum,glCheckFramebufferStatus,GLenum);
+    API(void,glDrawBuffers,GLsizei,GLenum const*);
 #pragma warning(pop)
     auto compile=[&](char const* file,GLenum type) {
         auto src=read(root,file);
@@ -112,10 +121,11 @@ int main(int argc,char** argv) try {
     };
     auto draw=pair("ball.vsh","ball.fsh");
     auto resolve=pair("resolve.vsh","resolve.fsh");
+    GLuint composite{},carriers[2]{};
     if(std::filesystem::exists(root/"composite.vsh")) {
-        pair("composite.vsh","composite.fsh");
-        pair("gbuffers_textured.vsh","gbuffers_textured.fsh");
-        pair("gbuffers_textured_lit.vsh","gbuffers_textured_lit.fsh");
+        composite=pair("composite.vsh","composite.fsh");
+        carriers[0]=pair("gbuffers_textured.vsh","gbuffers_textured.fsh");
+        carriers[1]=pair("gbuffers_textured_lit.vsh","gbuffers_textured_lit.fsh");
         std::cout<<"Three expanded Overworld programs linked\n";
     }
     constexpr int n=64;
@@ -202,6 +212,154 @@ int main(int argc,char** argv) try {
         std::ofstream output(root/"filtered.bin",std::ios::binary);
         output.write(reinterpret_cast<char*>(raw.data()),n*n*4);
         ensure(output.good(),"filtered field");
+    }
+    if(composite) {
+        // Send a sheet of real markers through the pack's particle programs,
+        // then shade it with the pack's composite. Synthetic daylight, no terrain.
+        float const a=1.7f,nearZ=.05f,farZ=256.f;
+        float const c=-(farZ+nearZ)/(farZ-nearZ),d=-2*farZ*nearZ/(farZ-nearZ);
+        float const proj[]={a,0,0,0, 0,a,0,0, 0,0,c,-1, 0,0,d,0};
+        float const inverse[]={1/a,0,0,0, 0,1/a,0,0, 0,0,0,1/d, 0,0,-1,c/d};
+        float const identity[]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+        auto texture=[&](std::vector<float> const& data,int size) {
+            GLuint id{};
+            glGenTextures(1,&id);
+            glBindTexture(GL_TEXTURE_2D,id);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            glTexImage2D(GL_TEXTURE_2D,0,0x8814,size,size,0,GL_RGBA,GL_FLOAT,data.data());
+            return id;
+        };
+        auto flat=[&](float r,float g,float b,float w,int size=64) {
+            std::vector<float> data;
+            for(int i=0;i<size*size;++i) data.insert(data.end(),{r,g,b,w});
+            return texture(data,size);
+        };
+        auto const black=flat(0,0,0,0),sky=flat(20,20,20,1,256),base=flat(.02f,.03f,.04f,.25f),mask=flat(0,0,0,.5f);
+        std::vector<float> header(4*n*n);
+        header[0]=512;
+        header[16]=2;header[17]=512;header[18]=1;header[19]=-4096;
+        auto const horizon=texture(header,n);
+        GLuint outputs[2]{flat(0,0,0,0),flat(0,0,0,0)},fbo{};
+        glGenFramebuffers(1,&fbo);
+        glBindFramebuffer(0x8d40,fbo);
+        for(int i=0;i<2;++i) glFramebufferTexture2D(0x8d40,GLenum(0x8ce0+i),GL_TEXTURE_2D,outputs[i],0);
+        GLenum const targets[]{0x8ce0,0x8ce1};
+        glDrawBuffers(2,targets);
+        ensure(glCheckFramebufferStatus(0x8d40)==0x8cd5,"composite targets");
+        auto bind=[&](GLuint p,float depth,bool active) {
+            auto const scene=flat(depth,depth,depth,1);
+            glUseProgram(p);
+            GLint count{},units=0,images=1;
+            glGetProgramiv(p,0x8b86,&count);
+            for(int i=0;i<count;++i) {
+                char name[256]{};
+                GLint size{};
+                GLenum type{};
+                glGetActiveUniform(p,i,sizeof name,nullptr,&size,&type,name);
+                std::string const key=name;
+                auto const at=glGetUniformLocation(p,name);
+                if(at<0) continue;
+                if(type>=0x904c && type<=0x906c) {
+                    glUniform1i(at,key=="fppLiquidDepth"?0:images++);
+                    continue;
+                }
+                bool const sampler=(type>=0x8b5d && type<=0x8b64) || (type>=0x8dc0 && type<=0x8dd8);
+                if(!sampler) continue;
+                glUniform1i(at,units);
+                glActiveTexture(GLenum(0x84c0+units++));
+                if(type!=0x8b5e) continue;
+                auto id=black;
+                if(key=="depthtex0" || key=="depthtex1") id=scene;
+                else if(key=="colortex4") id=sky;
+                else if(key=="colortex2") id=base;
+                else if(key=="colortex7") id=mask;
+                else if(active && (key=="colortex17" || key=="colortex18")) id=horizon;
+                glBindTexture(GL_TEXTURE_2D,id);
+            }
+            glActiveTexture(0x84c0);
+            auto matrix=[&](char const* name,float const* value) {
+                glUniformMatrix4fv(glGetUniformLocation(p,name),1,GL_FALSE,value);
+            };
+            for(auto name:{"gbufferModelView","gbufferModelViewInverse","gbufferPreviousModelView",
+                           "shadowModelView","shadowProjection"}) matrix(name,identity);
+            matrix("gbufferProjection",proj);
+            matrix("gbufferPreviousProjection",proj);
+            matrix("gbufferProjectionInverse",inverse);
+            glUniform2f(glGetUniformLocation(p,"texelSize"),1.f/n,1.f/n);
+            glUniform1f(glGetUniformLocation(p,"near"),nearZ);
+            glUniform1f(glGetUniformLocation(p,"far"),farZ);
+            glUniform1f(glGetUniformLocation(p,"sunElevation"),.5f);
+            glUniform3f(glGetUniformLocation(p,"sunPosition"),30,80,40);
+            glUniform3f(glGetUniformLocation(p,"cameraPosition"),0,70,0);
+            glUniform3f(glGetUniformLocation(p,"previousCameraPosition"),0,70,0);
+        };
+        float weakest=1;
+        for(int variant=0;variant<4;++variant) {
+            bool const active=variant&1;
+            std::fill(raw.begin(),raw.end(),0);
+            glBindTexture(GL_TEXTURE_2D,image);
+            glTexImage2D(GL_TEXTURE_2D,0,0x8235,n,n,0,0x8d94,GL_INT,raw.data());
+            glBindImageTexture(0,image,0,GL_FALSE,0,0x88ba,0x8235);
+            bind(carriers[variant/2],1,active);
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(proj);
+            glMatrixMode(GL_MODELVIEW);
+            glLoadIdentity();
+            glBegin(GL_QUADS);
+            glColor4ub(106,177,219,64);
+            float const r=249.f/2048;
+            for(int j=-3;j<=3;++j) for(int i=-3;i<=3;++i) for(int k=0;k<4;++k) {
+                int const x=(k==1 || k==2),y=k>=2;
+                glTexCoord2f(float(498+x)/2048.f,float(1728+y)/2048.f);
+                glVertex3f(.05f*i+(x?r:-r),.05f*j+(y?r:-r),-1.2f);
+            }
+            glEnd();
+            glMemoryBarrier(0xffffffffu);
+            glBindTexture(GL_TEXTURE_2D,image);
+            glGetTexImage(GL_TEXTURE_2D,0,0x8d94,GL_INT,raw.data());
+            ensure(!glGetError() && raw[n/2*n+n/2] && !raw[0],"particle program lost the marker");
+            auto shade=[&](float depth) {
+                bind(composite,depth,active);
+                glMatrixMode(GL_PROJECTION);
+                glLoadIdentity();
+                glBegin(GL_QUADS);
+                for(int k=0;k<4;++k) {
+                    int const x=(k==1 || k==2),y=k>=2;
+                    glTexCoord2f(float(x),float(y));
+                    glVertex3f(x?1.f:-1.f,y?1.f:-1.f,0);
+                }
+                glEnd();
+                ensure(!glGetError(),"composite draw");
+                std::vector<float> color(4*n*n);
+                glReadBuffer(0x8ce0);
+                glReadPixels(0,0,n,n,GL_RGBA,GL_FLOAT,color.data());
+                ensure(!glGetError(),"composite readback");
+                return color;
+            };
+            auto const open=shade(1);
+            auto const hidden=shade(.5f); // terrain at about 0.1 blocks
+            float const source[]{.02f,.03f,.04f,.25f};
+            int touched=0;
+            for(int i=0;i<n*n;++i) {
+                bool const liquidPixel=raw[i]!=0;
+                touched+=liquidPixel;
+                for(int k=0;k<4;++k) {
+                    ensure(hidden[4*i+k]==source[k],"liquid leaked through terrain");
+                    ensure(std::isfinite(open[4*i+k]),"finite color");
+                    if(!liquidPixel) ensure(open[4*i+k]==source[k],"pixel without liquid changed");
+                }
+                // Coverage added over the existing translucent layer.
+                if(liquidPixel) weakest=std::min(weakest,1-(1-open[4*i+3])/.75f);
+            }
+            auto const* center=&open[4*(n/2*n+n/2)];
+            std::cout<<"carrier "<<variant/2<<" horizon "<<active<<" pixels "<<touched<<" center "
+                     <<center[0]<<" "<<center[1]<<" "<<center[2]<<" "<<center[3]
+                     <<" coverage "<<1-(1-center[3])/.75f<<'\n';
+            if(weakest>=.4f) ensure(center[2]>center[0],"water tint");
+        }
+        std::cout<<"weakest liquid coverage "<<weakest<<std::endl;
+        ensure(weakest>=.4f,"liquid surface is nearly transparent");
     }
     return 0;
 } catch(std::exception const& e) {

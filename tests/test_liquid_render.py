@@ -13,6 +13,7 @@ from zipfile import ZipFile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
+import export_debris as debris
 import export_liquid as liquid
 
 
@@ -105,6 +106,38 @@ void main(){
     print(f"4096 bilateral filter samples passed, peak absolute reciprocal-depth error {peak:.7g}")
 
 
+def rejects(*args,**kw):
+    try:
+        liquid.export(*args,**kw)
+    except ValueError:
+        return True
+    return False
+
+
+def update_test(current,folder):
+    """Older adapted packs change in one file. Current and edited ones are refused."""
+    def variant(name,change):
+        path=folder/name
+        with ZipFile(current) as src, ZipFile(path,"w") as out:
+            out.comment=b"FPP-tris-v2"+src.comment
+            for key in src.namelist():
+                data=src.read(key)
+                out.writestr(key,change(data) if key==liquid.WATER else data)
+        return path
+    clear,tinted=liquid.CLEAR.encode(),liquid.TINTED.encode()
+    old=variant("old.zip",lambda data:data.replace(tinted,clear))
+    edited=variant("edited.zip",lambda data:data.replace(tinted,clear)+b"\n// custom\n")
+    fixed=folder/"fixed.zip"
+    liquid.export(old,fixed,update=True)
+    with ZipFile(old) as before, ZipFile(fixed) as after, ZipFile(current) as target:
+        assert before.comment==after.comment and before.namelist()==after.namelist()
+        assert [k for k in after.namelist() if before.read(k)!=after.read(k)]==[liquid.WATER]
+        assert after.read(liquid.WATER)==target.read(liquid.WATER)
+    assert rejects(fixed,folder/"twice.zip",update=True) and rejects(edited,folder/"twice.zip",update=True)
+    assert rejects(old,folder/"twice.zip",filtered=True,update=True) and rejects(old,old,update=True)
+    assert not (folder/"twice.zip").exists()
+
+
 def check(source,gpu,full):
     root=ROOT/"build"
     root.mkdir(exist_ok=True)
@@ -129,12 +162,19 @@ def check(source,gpu,full):
             for suffix in ("vsh","fsh"):
                 for variant in ("textured","textured_lit"):
                     assert b"FPP_LIQUID_" in z.read("shaders/world0/gbuffers_"+variant+"."+suffix)
+            assert lighting.count(liquid.TINTED.encode())==2 and liquid.CLEAR.encode() not in lighting
+            assert z.read(liquid.BLISS).count(liquid.CLEAR.encode())==2
+        update_test(out,folder)
         smooth=folder/"smooth.zip"
         liquid.export(source,smooth,filtered=True)
         with ZipFile(smooth) as z:
             assert all(key in z.namelist() for key in liquid.FILTER)
             assert z.read(liquid.PROPERTIES).count(b"image.fppLiquidTemp")==1
-            if gpu:
+        if gpu:
+            # Installed packs add triangle decoding after the liquid stage.
+            final=folder/"final.zip"
+            debris.export(smooth,final)
+            with ZipFile(final) as z:
                 gpu_test(z,folder,gpu,full)
         for src,dst in ((source,source),(source,out),(out,folder/"again.zip"),(source,folder/"bad.txt")):
             try:

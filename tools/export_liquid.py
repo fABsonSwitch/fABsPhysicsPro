@@ -13,6 +13,8 @@ SURFACE = "shaders/lib/fpp_liquid_surface.glsl"
 BLISS = "shaders/include/horizon/bliss_water.glsl"
 WATER = "shaders/include/horizon/fpp_liquid_water.glsl"
 COMPOSITE = "shaders/world0/composite.fsh"
+CLEAR = "if (iswater){"
+TINTED = "if (iswater && !fppLiquidPixel){"
 FILTER = ("shaders/world0/composite.csh","shaders/world0/composite_a.csh")
 
 
@@ -39,6 +41,9 @@ def shade(text):
     text=replace(text,"void hbShadeWater() {","bool fppLiquidPixel;\nvoid hbShadeWater() {")
     text=replace(text,"if(iswater && abs(normals.y) > 0.0)",
                  "if(!fppLiquidPixel && iswater && abs(normals.y) > 0.0)",2)
+    # Bliss makes its water black at 1/255 alpha and relies on the depth buffer
+    # for absorption. Streams have no scene depth, so keep their own tint.
+    text=replace(text,CLEAR,TINTED,2)
     text=replace(text,"void main() {",'#include "/lib/fpp_liquid_surface.glsl"\nvoid main() {')
     text=replace(text,"    hbVisibleLayers(p,bed,front);","""    hbVisibleLayers(p,bed,front);
     vec3 liquidView,liquidNormal;
@@ -118,15 +123,31 @@ void main() {{
     return changed
 
 
-def export(source,destination,filtered=False,radius=.075):
+def refresh(src):
+    """Update only the liquid shading of a pack that already has this stage."""
+    names=src.namelist()
+    if (PREFIX not in src.comment[:32] or len({name.casefold() for name in names})!=len(names)
+            or any(names.count(k)!=1 for k in (BLISS,WATER,PARTICLE,SURFACE,COMPOSITE))
+            or any(PurePosixPath(k).is_absolute() or ".." in PurePosixPath(k).parts or "\\" in k
+                   or ":" in k for k in names)):
+        raise ValueError("Expected a generated 3LR ZIP with the liquid stage")
+    new=shade(src.read(BLISS).decode("utf-8"))
+    if src.read(WATER).decode("utf-8")!=new.replace(TINTED,CLEAR):
+        raise ValueError("Liquid shading is current or was edited")
+    return {WATER:new}
+
+
+def export(source,destination,filtered=False,radius=.075,update=False):
     source,destination=Path(source),Path(destination)
+    if update and (filtered or radius!=.075):
+        raise ValueError("An update keeps the existing smoothing")
     if destination.exists() or destination.suffix.lower()!=".zip" or source.resolve()==destination.resolve():
         raise ValueError("Choose a new local ZIP path")
     buf=BytesIO()
     with ZipFile(source) as src:
-        changed=adapt(src,filtered,radius)
+        changed=refresh(src) if update else adapt(src,filtered,radius)
         with ZipFile(buf,"w",compression=ZIP_DEFLATED) as out:
-            out.comment=PREFIX+src.comment
+            out.comment=src.comment if update else PREFIX+src.comment
             for name in src.namelist():
                 out.writestr(name,changed.pop(name) if name in changed else src.read(name))
             for name,value in changed.items():
@@ -144,4 +165,5 @@ if __name__=="__main__":
     parser.add_argument("destination",type=Path)
     parser.add_argument("--filter",dest="filtered",action="store_true",help="Add two optional depth-smoothing passes")
     parser.add_argument("--radius",type=float,default=.075,help="Configured solver particle radius for smoothing")
+    parser.add_argument("--update",action="store_true",help="Fix the liquid shading of an already adapted ZIP")
     print(export(**vars(parser.parse_args())))
