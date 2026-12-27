@@ -10,7 +10,7 @@ from zipfile import BadZipFile
 import shader_cache as cache
 
 
-def prepare(packs, output, settings, foam_jar=None):
+def prepare(packs, output, settings, foam_jar=None, *, ripple_size=512):
     """Build outside the game. Publish the index only after every match validates."""
     packs = Path(packs).resolve(strict=True)
     output = Path(output).absolute()
@@ -18,6 +18,8 @@ def prepare(packs, output, settings, foam_jar=None):
         raise ValueError("Choose a new directory outside shaderpacks")
     if settings.mode != "fft":
         raise ValueError("Automatic water uses FFT")
+    if ripple_size not in (256, 512, 1024, 2048):
+        raise ValueError("Unsupported ripple grid")
     settings.normalized(foam_jar)
     reports, entries = [], {}
     with TemporaryDirectory(dir=output.parent) as temp:
@@ -37,7 +39,7 @@ def prepare(packs, output, settings, foam_jar=None):
                 continue
             cfg = settings
             if profile["family"] == "bliss-2.1.2-3lr":
-                cfg = replace(settings, ripple_size=512, wind=True, sky=True, liquid="filtered", debris=True)
+                cfg = replace(settings, ripple_size=ripple_size, wind=True, sky=True, liquid="filtered", debris=True)
             report = cache.prepare(file, cfg, foam_jar=foam_jar)
             source = sha256(raw).hexdigest()
             if report["status"] not in ("hit", "created") or report["source_sha256"] != source:
@@ -66,10 +68,12 @@ if __name__ == "__main__":
     parser.add_argument("--resolution", type=int, choices=(64, 128, 256), default=256,
                         help="FFT grid side per cascade (default 256 at full ocean detail)")
     parser.add_argument("--heading", type=float, default=122.)
+    parser.add_argument("--ripple-size", type=int, choices=(256, 512, 1024, 2048), default=512,
+                        help="Bliss 3LR ripple grid side. 2048 matches the Java grid and requires 144 MiB for three layers.")
     parser.add_argument("--foam-jar", type=Path)
     cache.export_bliss.foam_options(parser)
     args = parser.parse_args()
     cfg = cache.Settings(mode="fft", origin=args.origin, resolution=args.resolution, heading=args.heading,
                          foam_amount=args.foam_amount, foam_opacity=args.foam_opacity)
-    for name, status in prepare(args.packs, args.output, cfg, args.foam_jar):
+    for name, status in prepare(args.packs, args.output, cfg, args.foam_jar, ripple_size=args.ripple_size):
         print(name, status)
