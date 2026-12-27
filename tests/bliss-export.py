@@ -19,6 +19,9 @@ def check(source, fabric, forge):
                 assert not pack.testzip()
                 assert len(set(pack.namelist())) == len(pack.namelist())
                 assert pack.comment.endswith(b"fABsPhysicsPro/Bliss-depth-v2")
+                assert b"entity.19782=bamboo_raft bamboo_chest_raft" in pack.read("shaders/entity.properties")
+                assert b"fppHullHides(hull," in pack.read(PROGRAM+"fsh")
+                assert b"fppHullTravel(lmtexcoord.xy" in pack.read(PROGRAM.replace("all_translucent","all_solid")+"fsh")
                 for ext in ("vsh", "fsh"):
                     assert pack.read(ENTRY + ext).count(b"#define FPP_FOAM") == bool(jar)
                 assert pack.read("shaders/shaders.properties").count(b"texture.gbuffers.fppNoise =") == bool(jar)

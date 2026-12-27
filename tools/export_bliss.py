@@ -179,20 +179,23 @@ uniform float thunderStrength;
 
 def add_hull_mask(src, changed, count):
     # Reserve a separate floating-point buffer in the Overworld entity pass.
-    # Store visible hull height relative to the camera. Unlike a screen-space
-    # silhouette alone this preserves water between the viewer and a deep boat.
+    # Store how far water may cover each visible inner surface before it leaves
+    # the hull. Outer faces hide nothing, so waves in front of a boat stay.
     for path in src.namelist():
         if path.endswith((".glsl", ".vsh", ".fsh", ".properties")) and b"colortex23" in src.read(path):
             raise ValueError("Bliss color target 23 is already used")
     ids = "shaders/entity.properties"
     props = src.read(ids).decode()
-    if "entity.19781=" in props:
+    if "entity.19781=" in props or "entity.19782=" in props:
         raise ValueError("Boat entity mapping already in use")
     woods = "oak spruce birch jungle acacia dark_oak mangrove cherry pale_oak".split()
-    names = ["boat", "chest_boat", "minecraft:boat", "minecraft:chest_boat",
-             "bamboo_raft", "bamboo_chest_raft"]
+    names = ["boat", "chest_boat", "minecraft:boat", "minecraft:chest_boat"]
     names.extend(wood + tail for wood in woods for tail in ("_boat", "_chest_boat"))
     changed[ids] = props + "\nentity.19781=" + " ".join(names) + "\n"
+    # Rafts have no interior and another texture layout.
+    changed[ids] += "entity.19782=bamboo_raft bamboo_chest_raft\n"
+    travel, hides = ((ROOT / "shaders" / name).read_text(encoding="utf-8")
+                     for name in ("hull_mask.glsl", "hull_water.glsl"))
     for stage in ("vsh", "fsh"):
         entry = "shaders/world0/gbuffers_entities." + stage
         changed[entry] = insert_after(src.read(entry).decode(), "#define ENTITIES",
@@ -204,13 +207,16 @@ def add_hull_mask(src, changed, count):
         text = text.replace("void main()", """
 #ifdef FPP_HULL
 varying float fppHull;
+varying vec3 fppHullView;
+""" + (travel if stage == "fsh" else "") + """
 #endif
 void main()""")
         if stage == "vsh":
             point = text.rindex("}")
             text = text[:point] + """
 #ifdef FPP_HULL
-    fppHull = entityId == 19781 ? 1.0 : 0.0;
+    fppHull = entityId == 19781 ? 1.0 : (entityId == 19782 ? 0.5 : 0.0);
+    fppHullView = (gl_ModelViewMatrix * gl_Vertex).xyz;
 #endif
 """ + text[point:]
         else:
@@ -232,28 +238,29 @@ void main()""")
 #ifdef FPP_HULL
     vec3 hullView = toScreenSpace(gl_FragCoord.xyz*vec3(texelSize/RENDER_SCALE,1.0)
                                   - vec3(vec2(tempOffset)*texelSize*0.5,0.0));
-    gl_FragData[4] = vec4(fppHull, (gbufferModelViewInverse * vec4(hullView, 1.0)).y,
-                          length(hullView), 1.0);
+    vec2 hullMark = vec2(fppHull, 0.0);
+    // Derivatives stay outside the branch.
+    vec3 hullPx = dFdx(fppHullView), hullPy = dFdy(fppHullView);
+    vec2 hullTx = dFdx(lmtexcoord.xy), hullTy = dFdy(lmtexcoord.xy);
+    if (fppHull > 0.75) hullMark = fppHullTravel(lmtexcoord.xy, fppHullView,
+        vec3(gbufferModelViewInverse[0].y, gbufferModelViewInverse[1].y, gbufferModelViewInverse[2].y),
+        hullPx, hullPy, hullTx, hullTy);
+    if (hullMark.x > 0.25 && hullMark.x < 0.75)
+        hullMark.y = (gbufferModelViewInverse * vec4(hullView, 1.0)).y;
+    gl_FragData[4] = vec4(hullMark, length(hullView), 1.0);
 #endif
 """, 1)
         changed[path] = text
     path = PROGRAM + "fsh"
     text = changed[path].replace("uniform sampler2D colortex22;",
-                                 "uniform sampler2D colortex22;\nuniform sampler2D colortex23;")
+                                 "uniform sampler2D colortex22;\nuniform sampler2D colortex23;\n"
+                                 "#ifdef FPP_CLASSIC_SURFACE\n" + hides + "#endif\n")
     changed[path] = insert_after(text, r"bool isWater = MATERIALS > 0\.99;", """
 #ifdef FPP_CLASSIC_SURFACE
     if (isWater && isEyeInWater == 0) {
         vec4 hull = texelFetch2D(colortex23, ivec2(gl_FragCoord.xy), 0);
-        if (hull.x > 0.99) {
-            vec3 ray = mat3(gbufferModelViewInverse) * viewPos;
-            float gap = ray.y + gbufferModelViewInverse[3].y - hull.y;
-            float travel = hull.z - length(viewPos);
-            // Include the overhead chase camera. At grazing angles retain
-            // the vertical limit so water in front of a boat stays visible.
-            bool above = hull.z < 7.0 && ray.y < -0.4 * length(ray);
-            if (travel >= -0.02 && travel <= 1.75 && gap >= -0.02
-                && (above || gap <= 0.5625)) discard;
-        }
+        vec3 ray = mat3(gbufferModelViewInverse) * viewPos;
+        if (fppHullHides(hull, length(viewPos), ray, ray.y + gbufferModelViewInverse[3].y)) discard;
     }
 #endif
 """, count)
