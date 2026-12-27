@@ -17,6 +17,19 @@ inline bool finiteSplashVector(Vector v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
+// Client interpolation advances unoccupied boats even when the reported
+// horizontal velocity is zero. Never use a teleport as a spray impulse.
+inline void recoverRemoteMotion(WakeInput& boat) {
+    if (boat.velocity.x != 0. || boat.velocity.z != 0.) return;
+    double const x=boat.position.x-boat.previous.x, z=boat.position.z-boat.previous.z;
+    if (!std::isfinite(x) || !std::isfinite(z) || x*x+z*z>4.) {
+        boat.previous=boat.position;
+        return;
+    }
+    boat.velocity.x=x;
+    boat.velocity.z=z;
+}
+
 // OceanSplashParticle and SmallOceanSplashParticle, v190b. Renderer-neutral
 // parameters, with a separate random stream from the emission decisions.
 struct SplashStyle {

@@ -1,0 +1,40 @@
+{
+  "format_version": "1.10.0",
+  "particle_effect": {
+    "description": {
+      "identifier": "fabsphysicspro:ocean_splash",
+      "basic_render_parameters": {
+        "material": "particles_blend",
+        "texture": "textures/ui/white"
+      }
+    },
+    "components": {
+      "minecraft:emitter_local_space": { "position": true, "rotation": true },
+      "minecraft:emitter_rate_instant": { "num_particles": 1 },
+      "minecraft:emitter_lifetime_once": { "active_time": 0.05 },
+      "minecraft:emitter_shape_point": {},
+      "minecraft:particle_lifetime_expression": { "max_lifetime": "v.fpp_life" },
+      "minecraft:particle_initial_speed": 0,
+      "minecraft:particle_initialization": {
+        "per_render_expression": "v.fpp_t=math.clamp(v.particle_age/v.particle_lifetime,0,1);v.fpp_s=v.fpp_size*(0.78+0.3*math.hermite_blend(math.clamp(v.fpp_t/0.35,0,1)))*(1-0.25*math.hermite_blend(math.clamp((v.fpp_t-0.6)/0.4,0,1)));"
+      },
+      "minecraft:particle_motion_parametric": {
+        "relative_position": [
+          "t.n=20*v.particle_age;t.k=math.floor(t.n);t.f=math.pow(0.96,t.k);return v.fpp_vx*((1-t.f)*25+(t.n-t.k)*t.f);",
+          "t.n=20*v.particle_age;t.k=math.floor(t.n);t.f=math.pow(0.96,t.k);t.d=(1-t.f)*25+(t.n-t.k)*t.f;return v.fpp_vy*t.d-v.fpp_gravity*(t.n-0.96*t.d);",
+          "t.n=20*v.particle_age;t.k=math.floor(t.n);t.f=math.pow(0.96,t.k);return v.fpp_vz*((1-t.f)*25+(t.n-t.k)*t.f);"
+        ],
+        "rotation": "v.fpp_roll+v.fpp_spin*math.max(0,20*v.particle_age-1)"
+      },
+      "minecraft:particle_appearance_billboard": {
+        "size": ["v.fpp_s","v.fpp_s"],
+        "facing_camera_mode": "rotate_xyz",
+        "uv": {"texture_width": 1, "texture_height": 1, "uv": [0,0], "uv_size": [1,1]}
+      },
+      "minecraft:particle_appearance_tinting": {
+        "color": [0.92,0.97,1.0,"v.fpp_alpha*math.hermite_blend(math.clamp(v.fpp_t/0.08,0,1))*(1-math.hermite_blend(math.clamp((v.fpp_t-0.18)/0.82,0,1)))"]
+      },
+      "minecraft:particle_appearance_lighting": {}
+    }
+  }
+}

@@ -56,7 +56,8 @@ public:
     int liveCount() const { return int(live.size()); }
 
     template<class Random>
-    bool launch(Precipitation kind, Vector p, Vector v, SurfaceConfig const& config, Random&& unit) {
+    bool launch(Precipitation kind, Vector p, Vector v, SurfaceConfig const& config, Random&& unit,
+                PrecipitationBirth* birth=nullptr) {
         if(!dimension || kind==Precipitation::None || live.size()>=FPP_MAX_WEATHER_V1 ||
            !finite(p) || !finite(v) || !validSurface(config)) return false;
         bool const rain=kind==Precipitation::Rain, dust=kind==Precipitation::Dust;
@@ -68,6 +69,7 @@ public:
         auto const color=alpha<<24 | shade<<16 | shade<<8 | shade;
         Vector const q{p.x+v.x,p.y+v.y,p.z+v.z};
         live.push_back({{q.x,q.y,q.z,p.x,p.y,p.z,rain?0.23f:0.14f,color,uint32_t(kind),0},v,p,life});
+        if(birth) *birth={live.back().data,v,life};
         return true;
     }
 

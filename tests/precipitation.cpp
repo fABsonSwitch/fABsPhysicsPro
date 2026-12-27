@@ -1,4 +1,5 @@
 #include "Precipitation.h"
+#include "WeatherScene.h"
 #include <cassert>
 #include <iostream>
 using namespace physics_pro;
@@ -77,5 +78,29 @@ int main() {
         assert(near(std::abs(a.x*d.x+a.y*d.y+a.z*d.z)/size,1.,2e-6));
         assert(near(n.x*n.x+n.y*n.y+n.z*n.z,1.,3e-6));
     }
-    std::cout<<"Climate, launch, drift, camera facing and 4096 rain rotations passed\n";
+    WeatherScene scene;
+    scene.begin(1);
+    SurfaceConfig style;
+    style.particleRainOpacity=0.5f;
+    style.particleSnowOpacity=0.f;
+    style.particleDustOpacity=0.8f;
+    PrecipitationBirth birth{};
+    auto unit=[](){return 0.5f;};
+    assert(scene.launch(Precipitation::Rain,{},{0,-0.6,0},style,unit,&birth));
+    assert(birth.lifetime==300 && birth.particle.argb==0x61FFFFFFu);
+    auto const streak=weatherSprite(birth,{},0.f);
+    assert(streak.vx==0 && streak.vy==-12.f && streak.vz==0 && near(streak.life,1.15));
+    assert(near(streak.width,0.23*15/16) && near(streak.height,0.23/16));
+    assert(near(streak.alpha,97./255*0.737));
+    assert(near(weatherSprite(birth,{},0.99999f).width,0.23*10/16));
+    assert(scene.launch(Precipitation::Snow,{},{0.2,-0.05,-0.1},style,unit,&birth));
+    auto const flake=weatherSprite(birth,{},0.35f);
+    assert(flake.vx==4.f && flake.vy==-1.f && flake.vz==-2.f);
+    assert(flake.alpha==0.f && flake.atlasU==32 && near(flake.width,0.084));
+    assert(scene.launch(Precipitation::Dust,{},{0.3,-0.05,0},style,unit,&birth));
+    auto const dust=weatherSprite(birth,{},0.f);
+    assert(dust.vx==6.f && near(dust.width,0.0175) && dust.width==dust.height);
+    assert(near(dust.alpha,0.8) && near(dust.shade,216./255));
+    assert(dust.life>0 && dust.life<birth.lifetime*0.05f);
+    std::cout<<"Climate, drift, 4096 rain rotations and RP launch mapping passed\n";
 }

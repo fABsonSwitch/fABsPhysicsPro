@@ -8,6 +8,15 @@
 #include "client/WaterPick.h"
 #include "client/BoatRender.h"
 #include "ll/api/mod/NativeMod.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/game/IMinecraftGame.h"
+#include "mc/client/particlesystem/particle/ParticleEffectGroup.h"
+#include "mc/util/MolangVariableMap.h"
+#include "mc/util/MolangScriptArg.h"
+#include "mc/deps/audio/ServerSoundHandle.h"
+#include "mc/client/sound/SoundEngine.h"
+#include <deque>
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/client/ClientExitLevelEvent.h"
 #include "ll/api/event/world/ClientLevelTickEvent.h"
@@ -30,6 +39,9 @@ WaterContacts contacts;
 BoatWater ocean;
 ClientEffects settings{};
 bool pickAttempted{};
+struct PendingSplash { SplashCue cue; int ticks; };
+std::deque<PendingSplash> sounds;
+std::uintptr_t soundDimension{};
 WeatherBudget weatherBudget;
 WeatherScene weatherScene;
 WindDomain field;
@@ -40,6 +52,34 @@ Vec3 native(Vector v) { return {float(v.x), float(v.y), float(v.z)}; }
 float unit() {
     static thread_local std::minstd_rand random{std::random_device{}()};
     return std::generate_canonical<float, 24>(random);
+}
+
+void playSplash(SplashCue const& cue) {
+    if (auto client=ll::service::getClientInstance()) {
+        auto engine=client->getSoundEngine();
+        engine->play("fabsphysicspro.water.splash",native(cue.position),cue.volume,cue.pitch,std::nullopt);
+    }
+}
+
+void scheduleSplash(ImpactKind kind,Impact impact,Vector feet,double lift,Vector eye) {
+    if (!settings.water.localSplashPack || !impact.count) return;
+    auto cue=splashCue(kind,impact,feet,lift,settings.water.oceanSplashVolumeNew,unit());
+    if (!cue) return;
+    auto p=cue->position;
+    double distance=std::hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z);
+    if (!(distance<=16.*std::max(1.f,cue->volume)) || distance>INT32_MAX) return;
+    if (distance<=10.) playSplash(*cue);
+    else if (sounds.size()<256) sounds.push_back({*cue,int(distance/2.)});
+}
+
+void advanceSplashAudio(std::uintptr_t key) {
+    if (!key || key!=soundDimension) sounds.clear();
+    soundDimension=key;
+    for (auto i=sounds.begin();i!=sounds.end();) {
+        if (--i->ticks>0) { ++i; continue; }
+        playSplash(i->cue);
+        i=sounds.erase(i);
+    }
 }
 
 struct BedrockWater {
@@ -110,6 +150,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     }
     if(settings.pack.tickClock) updateBoatMasks();
     auto* dimensionHere=camera ? &camera->getDimension() : nullptr;
+    advanceSplashAudio(reinterpret_cast<std::uintptr_t>(dimensionHere));
     if(weatherScene.begin(reinterpret_cast<uintptr_t>(dimensionHere))) weatherBudget={};
     Vector const eye = camera ? vector(camera->getEyePos()) : Vector{};
     auto* snowDimension = snowEnabled && camera ? &camera->getDimension() : nullptr;
@@ -125,9 +166,52 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if(camera) publishSurface(weatherScene); else clearSurface();
         return;
     }
+    static HashedString const spray("fabsphysicspro:ocean_splash");
+    static HashedString const sprites[]={
+        HashedString("fabsphysicspro:ocean_splash_0"),HashedString("fabsphysicspro:ocean_splash_1"),
+        HashedString("fabsphysicspro:ocean_splash_2"),HashedString("fabsphysicspro:ocean_splash_3")
+    };
+    bool textured=false;
+    std::optional<bool> packAvailable;
     auto emit = [&](Splash const& splash) {
-        level.addParticle(ParticleType::WaterSplash, native(splash.position),
-                          native(splash.velocity), 0, nullptr, false);
+        if (settings.water.oceanParticleAlpha<=0.f) return;
+        if (!packAvailable.has_value()) {
+            auto client=ll::service::getClientInstance();
+            packAvailable=camera && client && client->getMinecraftGame_DEPRECATED()
+                .getParticleEffectGroup().getParticleEffectInfo(spray)!=nullptr;
+            if (*packAvailable) {
+                auto& group=client->getMinecraftGame_DEPRECATED().getParticleEffectGroup();
+                textured=std::all_of(std::begin(sprites),std::end(sprites),
+                    [&](auto const& name){return group.getParticleEffectInfo(name)!=nullptr;});
+            }
+        }
+        if (!*packAvailable) {
+            level.addParticle(ParticleType::WaterSplash,native(splash.position),
+                              native(splash.velocity),0,nullptr,false);
+            return;
+        }
+        static thread_local std::minstd_rand visual{std::random_device{}()};
+        auto style=splashStyle(splash.kind,settings.water.oceanParticleAlpha,
+            [](){return std::generate_canonical<float,24>(visual);},
+            [](int n){return std::uniform_int_distribution<int>(0,n-1)(visual);});
+        // A client level can route the legacy particle through its effect
+        // system and return nullptr. Select one path before spawning anything.
+        auto& vars=*camera->mMolangVariables;
+        auto set=[&](char const* name,float value){
+            vars.setMolangVariable(HashedString(name),::MolangScriptArg(value));
+        };
+        constexpr float degrees=180.f/std::numbers::pi_v<float>;
+        set("variable.fpp_size",style.size);
+        set("variable.fpp_life",.05f*style.lifetime);
+        set("variable.fpp_alpha",style.baseAlpha);
+        set("variable.fpp_gravity",style.gravity);
+        set("variable.fpp_roll",style.roll*degrees);
+        set("variable.fpp_spin",style.spin*degrees);
+        set("variable.fpp_vx",float(splash.velocity.x));
+        set("variable.fpp_vy",float(splash.velocity.y));
+        set("variable.fpp_vz",float(splash.velocity.z));
+        auto const& effect=textured?sprites[std::uniform_int_distribution<int>(0,3)(visual)]:spray;
+        level.addParticleEffect(effect,native(splash.position),vars);
     };
     contacts.begin(reinterpret_cast<std::uintptr_t>(&level));
     // Advance the visible dimension once per level tick, even between boats.
@@ -162,10 +246,14 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             sprintDebris(level,*actor,eye,settings.debris,unit);
         if (!settings.oceanPhysics) continue;
         bool const ripples=settings.surface.oceanRipples && dimensionHere && &actor->getDimension()==dimensionHere;
-        if ((particlesEnabled || ripples) && contacts.observe(actor->getRuntimeID().rawID, wet, actor->isUnderLiquid(SharedTypes::v1_26_20::MaterialType::Water))) {
-            if(particlesEnabled) {
-                emitEntry(vector(actor->getFeetPos()),actor->getPosDelta().y,unit,emit,entityLift(*actor,1.f));
-            }
+        if ((particlesEnabled || ripples || settings.water.localSplashPack) &&
+            &actor->getDimension()==dimensionHere &&
+            contacts.observe(actor->getRuntimeID().rawID, wet, actor->isUnderLiquid(SharedTypes::v1_26_20::MaterialType::Water))) {
+            auto feet=vector(actor->getFeetPos());
+            double const lift=entityLift(*actor,1.f);
+            auto impact=waterImpact(actor->getPosDelta().y,lift);
+            scheduleSplash(ImpactKind::Entry,impact,feet,lift,eye);
+            if(particlesEnabled) emitImpact(feet,impact,.25,{},unit,emit);
             if(ripples) {
                 auto const& box=actor->getAABB();
                 weatherScene.entry(vector(actor->getFeetPos()),actor->getPosDelta().y,box.max.x-box.min.x);
@@ -187,6 +275,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         // Unsupported or unloaded water columns retain the base wake.
         WakeInput input{vector(actor->getPosition()), vector(actor->getInterpolatedPosition(0.0f)),
                         vector(actor->getPosDelta()), forward, rotation.y, 0., true, false};
+        recoverRemoteMotion(input);
         auto& dimension = actor->getDimension();
         if (active == &dimension && std::isfinite(input.position.x) && std::isfinite(input.position.y)
             && std::isfinite(input.position.z) && std::abs(input.position.x) < INT32_MAX/2
@@ -198,7 +287,10 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             if (blocks.hasChunksAt(BlockPos{x,y,z}, 0, false)) {
                 if (read.block(x,y,z) != Cell::StillWater) --y;
                 if (read.block(x,y,z) == Cell::StillWater && read.block(x,y+1,z) == Cell::Air) {
-                    auto impact = ocean.update(actor->getRuntimeID().rawID, input, y, read);
+                    double lift{};
+                    auto impact = ocean.update(actor->getRuntimeID().rawID, input, y, read,
+                                               &lift,settings.oceanStickyEntities);
+                    scheduleSplash(ImpactKind::BoatLanding,impact,input.position,lift,eye);
                     if (particlesEnabled)
                         emitImpact(input.position, impact, 1., {input.velocity.x*0.4,0.,input.velocity.z*0.4}, unit, emit);
                 }
@@ -221,6 +313,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 void resetScene() {
     std::lock_guard lock(sceneGuard);
     pickAttempted=false;
+    advanceSplashAudio(0);
     contacts = {};
     weatherBudget = {};
     weatherScene = {};

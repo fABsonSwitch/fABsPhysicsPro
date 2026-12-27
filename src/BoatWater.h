@@ -151,7 +151,8 @@ public:
     }
 
     template<class Reader>
-    Impact update(uint64_t id, WakeInput& boat, int layer, Reader&& read) {
+    Impact update(uint64_t id, WakeInput& boat, int layer, Reader&& read,
+                  double* lift=nullptr, bool sticky=false) {
         if (!api || !id) return {};
         auto const& p = boat.position;
         auto const& f = boat.forward;
@@ -187,7 +188,10 @@ public:
         hull.seen = true;
         hull.pose.id = id;
         hull.pose.previous = hull.pose.current;
-        auto impact = hull.heave.step(center);
+        Impact impact{};
+        if (sticky) hull.heave = BoatHeave{center,0.,false};
+        else impact = hull.heave.step(center);
+        if (lift) *lift = hull.heave.offset;
         impact.surfaceOffset=center;
         boat.inPhysicsAir = hull.heave.airborne;
         double const bow = height(p.x+f.x,p.y,p.z+f.z);

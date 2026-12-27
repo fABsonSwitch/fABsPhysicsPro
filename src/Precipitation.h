@@ -32,6 +32,52 @@ inline void advancePrecipitation(FppPrecipitationV1& d,Vector& velocity) {
     }
 }
 
+struct PrecipitationBirth {
+    FppPrecipitationV1 particle;
+    Vector velocity;
+    uint32_t lifetime;
+};
+
+struct WeatherSprite {
+    float vx,vy,vz; // blocks per second
+    float life,width,height,alpha,shade;
+    int atlasU;
+};
+
+// A one-shot Bedrock emitter cannot be recalled through Level. Predict the
+// source's radius cutoff for a stationary observer. Terrain expires it sooner.
+inline WeatherSprite weatherSprite(PrecipitationBirth const& birth,Vector eye,float variant) {
+    auto d=birth.particle;
+    auto v=birth.velocity;
+    uint32_t ticks=1;
+    while(ticks<=birth.lifetime) {
+        advancePrecipitation(d,v);
+        float const x=float(d.x-eye.x),y=float(d.y-eye.y),z=float(d.z-eye.z);
+        if(x*x+y*y+z*z>196.f) break;
+        ++ticks;
+    }
+    auto const size=d.quad_size/16.f;
+    WeatherSprite sprite{float(birth.velocity.x*20.),float(birth.velocity.y*20.),float(birth.velocity.z*20.),
+        float(ticks)*0.05f,size*2,size*2,float(d.argb>>24)/255.f,float(d.argb&255u)/255.f,0};
+    if(!(variant>=0.f && variant<1.f)) variant=0.f;
+    if(d.kind==FPP_RAIN) {
+        // Match visible dimensions and average coverage on a solid white quad.
+        constexpr float lengths[]{15,7,5,9,10};
+        constexpr float coverage[]{0.737f,0.226f,0.316f,0.243f,0.606f};
+        int const index=int(variant*5.f);
+        sprite.width=size*lengths[index];
+        sprite.height=size;
+        sprite.alpha*=coverage[index];
+    } else if(d.kind==FPP_SNOW) {
+        // Vanilla atlas row 11 has small centered white dots and crosses.
+        constexpr int u[]{0,32,24,48};
+        int const index=int(variant*4.f);
+        sprite.atlasU=u[index];
+        sprite.width=sprite.height=index==0 ? size*16.f : size*(index==2 ? 16.f : 9.6f);
+    }
+    return sprite;
+}
+
 struct WeatherRotation {
     float x=0,y=0,z=0,w=1;
 };

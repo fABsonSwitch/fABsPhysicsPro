@@ -125,6 +125,17 @@ void checkAppearance() {
 }
 
 int main() {
+    physics_pro::WakeInput remote{};
+    remote.position={1.,0.,-.25};
+    physics_pro::recoverRemoteMotion(remote);
+    assert(remote.velocity.x==1. && remote.velocity.z==-.25);
+    remote.previous={.5,0.,-.25};
+    physics_pro::recoverRemoteMotion(remote);
+    assert(remote.velocity.x==1.);
+    remote.velocity={};
+    remote.position.x=12.;
+    physics_pro::recoverRemoteMotion(remote);
+    assert(remote.velocity.x==0. && remote.previous.x==12.);
     checkContacts();
     checkWake();
     checkImpact();

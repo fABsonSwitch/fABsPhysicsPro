@@ -7,6 +7,12 @@
 class Level;
 class Actor;
 namespace physics_pro {
+struct WaterEffects {
+    int version = 1;
+    float oceanParticleAlpha = 0.5f;
+    float oceanSplashVolumeNew = 1.f;
+    bool localSplashPack = false;
+};
 struct ClientEffects {
     bool oceanPhysics, oceanParticles;
     DebrisConfig debris;
@@ -16,6 +22,7 @@ struct ClientEffects {
     ExportedOcean pack{};
     bool oceanAdjustHitbox=false;
     bool oceanStickyEntities=false;
+    WaterEffects water{};
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();

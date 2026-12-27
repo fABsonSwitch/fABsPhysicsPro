@@ -2,15 +2,25 @@
 
 A physics mod for Minecraft Bedrock on Windows. The client adds water splashes, weather particles and debris while sprinting. The dedicated server exposes boat registration, wave sampling and wind data to other mods.
 
-**Development build 0.1.0-dev.22** · LeviLamina 26.60.14 · Windows x64
+**Development build 0.1.0-dev.25** · LeviLamina 26.60.14 · Windows x64
 
-The [experimental ocean exporter](reference/BLISS-OCEAN.md) adds moving waves to a separate local copy of Bliss 2.1.2 3LR. The client supplies sea-level water depth and overhead clearance to the selected pack. The DLL alone still uses the original water surface. The tick-clock export also moves boats and their passengers and adjusts the underwater view. Water can still appear inside a boat during a swell.
+The [experimental ocean exporter](reference/BLISS-OCEAN.md) adds moving waves to a separate local copy of Bliss 2.1.2 3LR. The client supplies sea-level water depth and overhead clearance to the selected pack. The DLL alone still uses the original water surface. The tick-clock export also moves boats and their passengers and adjusts the underwater view. Use `--hull` to keep nearby boat interiors visible in the water pass. This option has been checked with regular and chest oak boats.
 
 [Integration guide](reference/INTEGRATION.md) · [Feature coverage](reference/COVERAGE.md) · [Java reference run](reference/FABRIC-RUN.md) · [Build instructions](#native-builds)
 
 ## Trying the development build
 
 Use an isolated instance. Build the target you need, close Minecraft and extract the matching archive under `mods`. The installed folder should be `mods/fABsPhysicsPro`. Client and server DLLs have different targets. Use only one per installation.
+
+For custom spray, rain, snow and dust, import `PhysicsPro-Effects.mcpack` from the client folder and enable it in the test world’s resource packs. The DLL falls back to built-in effects when a definition is missing. Set `oceanParticleAlpha` in `water-effects.json` to control spray opacity. The default is 0.5.
+
+If you have a compatible v190b archive, you can build a local version of the effects pack with the original spray textures. Use this in place of the standard effects pack. Keep it private.
+
+```powershell
+python tools/export_effects.py "PhysicsPro-Local.mcpack" --local-jar "path/to/your.jar"
+```
+
+For the optional [splash audio pack](reference/WATER-AUDIO.md), enable the separate pack and set `localSplashPack` to `true` in `water-effects.json`. The volume multiplier is `oceanSplashVolumeNew`. Audio can play with spray turned off.
 
 ## Client effects and mod integrations
 

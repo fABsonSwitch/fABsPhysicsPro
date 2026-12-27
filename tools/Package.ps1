@@ -1,4 +1,5 @@
 # Run after building both x64 targets. Requires llvm-readobj on PATH.
+param([string]$Python = "python")
 $ErrorActionPreference = 'Stop'
 Push-Location "$PSScriptRoot/.."
 try {
@@ -28,13 +29,23 @@ try {
             ($dump -match 'getInterpolatedPosition@Actor') -ne ($side -eq 'client') -or
             ($dump -match 'getDimension@Actor') -ne ($side -eq 'client') -or
             ($dump -match 'getFeetPos@Actor') -ne ($side -eq 'client') -or
-            ($dump -match 'isPrecipitatingAt@Weather') -ne ($side -eq 'client') -or
+            ($dump -match 'getTemperature@Biome') -ne ($side -eq 'client') -or
+            ($dump -match 'getParticleEffectInfo@ParticleEffectGroup') -ne ($side -eq 'client') -or
             ($dump -match 'isRainingAt@Weather') -ne ($side -eq 'client') -or
             ($dump -match 'getClientInstance@bedrock') -ne ($side -eq 'client') -or
             ($dump -match 'getTypeName@BlockType') -ne ($side -eq 'client')) {
             throw "Wrong DLL for $side"
         }
         $files = @("manifest.json","$id.dll")
+        if ($side -eq "client") {
+            # Regenerate from the public definitions, never from an installed or local pack.
+            $effects = "PhysicsPro-Effects.mcpack"
+            $staged = Join-Path $folder "$effects.$([guid]::NewGuid()).tmp"
+            & $Python -B tools/export_effects.py $staged
+            if ($LASTEXITCODE) { throw "Effect pack export failed" }
+            Move-Item -LiteralPath $staged -Destination "$folder/$effects" -Force
+            $files += $effects
+        }
         $name = "$id-$version-$side-windows-x64.zip"
         $temp = Join-Path $out.FullName "$name.$([guid]::NewGuid()).tmp"
         $archive = [IO.Compression.ZipFile]::Open($temp,'Create')

@@ -25,7 +25,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.22");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.25");
         return true;
     }
     bool enable() {
@@ -43,6 +43,7 @@ public:
             int version = 1;
             bool oceanStickyEntities = false;
         } buoyancy;
+        WaterEffects water;
         DebrisConfig debris;
         WeatherConfig weather;
         SnowConfig snow;
@@ -61,6 +62,12 @@ public:
             }
             if (!ll::config::loadConfig(buoyancy, mod.getConfigDir() / "buoyancy.json")) {
                 mod.getLogger().error("Cannot read version 1 buoyancy settings. File left unchanged.");
+                return false;
+            }
+            if (!ll::config::loadConfig(water, mod.getConfigDir() / "water-effects.json") ||
+                !(water.oceanParticleAlpha >= 0 && water.oceanParticleAlpha <= 1) ||
+                !(water.oceanSplashVolumeNew >= 0 && std::isfinite(water.oceanSplashVolumeNew))) {
+                mod.getLogger().error("Invalid version 1 water effect settings. File left unchanged.");
                 return false;
             }
             if (!ll::config::loadConfig(debris, mod.getConfigDir() / "debris.json") ||
@@ -95,7 +102,7 @@ public:
         }
         if ((config.oceanPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics ||
              (snow.snowPhysics && snow.snowTracks)) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities})) {
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();

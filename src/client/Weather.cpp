@@ -2,6 +2,12 @@
 #include "WeatherField.h"
 #include "WeatherScene.h"
 #include "WindDomain.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/game/IMinecraftGame.h"
+#include "mc/client/particlesystem/particle/ParticleEffectGroup.h"
+#include "mc/util/MolangScriptArg.h"
+#include "mc/util/MolangVariableMap.h"
 #include "mc/world/phys/HitResult.h"
 #include "mc/world/actor/Actor.h"
 #include "mc/world/level/BlockSource.h"
@@ -26,6 +32,42 @@ ParticleType nativeWeather(Precipitation kind) {
     if (kind == Precipitation::Dust) return ParticleType::DustPlume;
     return ParticleType::DripWater;
 }
+
+// Re-query each used effect once per tick so partial packs and reloads fall
+// back independently. addParticleEffect has no success return for retrying.
+struct WeatherEffects {
+    std::array<std::optional<bool>,3> available{};
+    HashedString const* lookup(Precipitation kind) {
+        static HashedString const names[]{"fabsphysicspro:rain_streak","fabsphysicspro:snow_flake",
+                                          "fabsphysicspro:desert_dust"};
+        auto const index=size_t(kind)-1;
+        if(index>=available.size()) return nullptr;
+        auto& known=available[index];
+        if(!known) {
+            auto client=ll::service::getClientInstance();
+            known=client && client->getMinecraftGame_DEPRECATED().getParticleEffectGroup()
+                               .getParticleEffectInfo(names[index])!=nullptr;
+        }
+        return *known ? &names[index] : nullptr;
+    }
+    static void emit(Level& level,Actor& camera,HashedString const& effect,Vec3 pos,WeatherSprite const& s) {
+        if(s.alpha<=0.f) return;
+        auto& vars=*camera.mMolangVariables;
+        auto set=[&](char const* name,float value) {
+            vars.setMolangVariable(HashedString(name),::MolangScriptArg(value));
+        };
+        set("variable.fpp_wx",s.vx);
+        set("variable.fpp_wy",s.vy);
+        set("variable.fpp_wz",s.vz);
+        set("variable.fpp_wlife",s.life);
+        set("variable.fpp_ww",s.width);
+        set("variable.fpp_wh",s.height);
+        set("variable.fpp_wa",s.alpha);
+        set("variable.fpp_wshade",s.shade);
+        set("variable.fpp_wu",float(s.atlasU));
+        level.addParticleEffect(effect,pos,vars);
+    }
+};
 }
 
 void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,
@@ -101,6 +143,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     if (!left) return;
     // Limit failed probes so a tiny opening cannot block a frame.
     int const attempts = left*4;
+    WeatherEffects effects;
     for (int attempt=0; attempt<attempts && left; ++attempt) {
         double const dx = 2.*unit()-1., dy = 2.*unit()-1., dz = 2.*unit()-1.;
         if (dx*dx+dy*dy+dz*dz > 1.) continue;
@@ -120,9 +163,15 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         Vector const wind=field.direction(px,py,pz);
         auto const v = launchWeather(kind,wind,strength,unit);
         Vec3 const pos{float(px)+unit(),float(py)+unit(),float(pz)+unit()};
-        if(scene.liveCount()<target) scene.launch(kind,{pos.x,pos.y,pos.z},v,settings.surface,unit);
-        if(settings.surface.nativePrecipitation)
+        auto const* effect=settings.surface.nativePrecipitation ? effects.lookup(kind) : nullptr;
+        PrecipitationBirth birth{};
+        bool const launched=scene.liveCount()<target &&
+            scene.launch(kind,{pos.x,pos.y,pos.z},v,settings.surface,unit,effect ? &birth : nullptr);
+        if(effect) {
+            if(launched) effects.emit(level,camera,*effect,pos,weatherSprite(birth,eye,unit()));
+        } else if(settings.surface.nativePrecipitation) {
             level.addParticle(nativeWeather(kind), pos, Vec3{float(v.x),float(v.y),float(v.z)}, 0, nullptr, false);
+        }
         --left;
     }
 }
