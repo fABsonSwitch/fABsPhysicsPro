@@ -10,7 +10,9 @@ BIND = "customTexture.fppFoamLevels = texture/fpp-foam-levels.png\n"
 
 
 def reduce_rows(top, bottom):
-    return bytes((a+b+c+d+2)//4 for a,b,c,d in zip(top[::2],top[1::2],bottom[::2],bottom[1::2]))
+    # Round half-way samples down. Repeated upward ties brighten distant
+    # levels compared with the R8 hardware mip chain on the reference GPU.
+    return bytes((a+b+c+d+1)//4 for a,b,c,d in zip(top[::2],top[1::2],bottom[::2],bottom[1::2]))
 
 
 def chunk(tag, data):

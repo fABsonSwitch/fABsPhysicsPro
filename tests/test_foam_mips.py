@@ -19,6 +19,7 @@ def verify(jar):
     assert len(raw)==2069*1027
     rows = [raw[i+1:i+1027] for i in range(0,len(raw),1027)]
     assert m.reduce_rows(bytes(range(0,8)),bytes(8))==bytes([0,1,2,3])
+    assert m.reduce_rows(bytes([2,0,3,0,6,0,7,0]),bytes(8)) == bytes([0,1,1,2])
     previous = None
     for level in range(1,12):
         n = 2048 >> level
@@ -31,9 +32,10 @@ def verify(jar):
             if previous:
                 for x,value in enumerate(line):
                     total = sum(sum(r[2*x:2*x+2]) for r in previous[2*i:2*i+2])
-                    assert value == (total+2)//4
+                    assert value == (total+1)//4
         previous = body
     assert y+n+2 == len(rows)
+    assert previous == [bytes([144])]
     print("11 levels passed, terminal lookup",previous[0][0])
 
 
