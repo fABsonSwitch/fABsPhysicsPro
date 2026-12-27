@@ -165,7 +165,7 @@ public:
     // Consume synchronously with the matching Dynamics instance. No renderer
     // resources are owned here. Each callback receives a temporary triangle.
     template<class Emit> bool draw(Dynamics const& state,double alpha,Emit&& emit,double scale=1.) const {
-        if(!(scale>0. && scale<=1.) || sections.empty() || !std::isfinite(alpha) || state.pose(sections.size()) ||
+        if(!(scale>0. && scale<=2.) || sections.empty() || !std::isfinite(alpha) || state.pose(sections.size()) ||
            !state.pose(sections.size()-1)) return false;
         for(size_t source=0;source<sections.size();++source) {
             auto const pose=state.pose(source,alpha,scale);

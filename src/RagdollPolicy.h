@@ -11,7 +11,12 @@ struct Animation {
         return speed>=0.f && std::isfinite(speed) && unsigned(type)<=2;
     }
 };
-struct Appearance {float scale{},alpha{};};
+struct Appearance {
+    float scale{},alpha{};
+    // Particle colors use byte alpha. Skip quantized zero and vanishing
+    // geometry before building an unstable zero-area orientation.
+    bool drawable() const {return scale>=.00001f && alpha>=.5f/255.f;}
+};
 struct Resolved {Settings settings;Animation animation;};
 struct MobRule {
     unsigned type=5; // Java MAIN_RULE

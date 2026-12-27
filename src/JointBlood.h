@@ -124,7 +124,7 @@ public:
             if(!pose) return false;
             auto const fade=policy::appearance(drop.remaining,animation);
             double const half=drop.seed.size.x*fade.scale*.5;
-            if(half<=1.e-10 || fade.alpha<=0.f) continue;
+            if(!fade.drawable()) continue;
             Vec axis[3];
             for(int k=0;k<3;++k) axis[k]=pose->rotation.apply(dynamics::xyz[k]);
             for(int k=0;k<3;++k) for(double sign:{-1.,1.}) {

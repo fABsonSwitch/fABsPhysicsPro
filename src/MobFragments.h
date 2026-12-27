@@ -357,12 +357,17 @@ public:
         return std::none_of(pieces.begin(),pieces.end(),[](auto const& p){return p.remaining>0.f;});
     }
     template<class Emit> bool draw(Dynamics const& state,double alpha,Emit&& emit,policy::Animation animation={}) const {
+        return drawAnimated(state,alpha,emit,animation,[](float t){return t;});
+    }
+    template<class Emit,class Curve>
+    bool drawAnimated(Dynamics const& state,double alpha,Emit&& emit,policy::Animation animation,Curve curve) const {
         if(pieces.empty() || !std::isfinite(alpha) || !animation.valid() ||
            state.pose(pieces.size()) || !state.pose(pieces.size()-1)) return false;
         for(size_t i=0;i<pieces.size();++i) {
             auto const& part=pieces[i];
             if(part.remaining<=0.f) continue;
-            auto const fade=policy::appearance(part.remaining,animation);
+            auto const fade=policy::appearance(part.remaining,animation,curve);
+            if(!fade.drawable()) continue;
             auto const pose=state.pose(i,alpha);
             if(!pose) return false;
             for(size_t k=part.begin;k<part.end;++k) {

@@ -1,6 +1,8 @@
 #include "RagdollCapture.h"
 #include "RagdollRoles.h"
 #include "RagdollPolicy.h"
+#include "MobRules.h"
+#include "BlockDebrisConfig.h"
 #include "MobFragments.h"
 #include "JointBlood.h"
 #include "BlockDebrisSprites.h"
@@ -54,16 +56,17 @@ struct Pose {
     Vec position;
     std::shared_ptr<::ActorResourceDefinition> definition;
     Vec velocity;
+    rules::Choice choice;
     std::vector<std::shared_ptr<mce::TexturePtr const>> textures;
     std::vector<Segment> parts;
 };
 struct Request {uint64_t id;Actor* actor;};
 std::atomic_bool enabled{};
-Settings defaults;
+rules::Book ruleset;
 fragments::Patterns patterns;
 int configuredMode{};
 bool trianglePack{},worldTriangles{};
-std::atomic_uint64_t originalCubes{},loosePieces{},fracturedFrames{},drawFailures{};
+std::atomic_uint64_t faded{},originalCubes{},loosePieces{},fracturedFrames{},drawFailures{};
 bool hooked{},replacement{};
 std::atomic_uint busy{};
 std::atomic_uint64_t submissions{},dying{},captured{},invalid{};
@@ -190,7 +193,7 @@ bool collect(Actor& actor,Pose& pose,float alpha) {
                 auto const& o=*cube.mOrigin;auto const& size=*cube.mSize;
                 // v190b discards incomplete cuboids in loose modes. Keep
                 // the remaining part geometry and all articulated faces.
-                if(configuredMode>=1 && configuredMode<=3) {
+                if(pose.choice.loose() || !pose.choice.family) {
                     bool complete=true;
                     for(unsigned side=0;side<6;++side) complete&=(*cube.mFaceData)[side].mFaceValid;
                     if(!complete) continue;
@@ -231,6 +234,7 @@ struct Body {
     Dynamics simulation;
     std::optional<fragments::Model> fragmentsModel;
     bool fractured{};
+    rules::Choice choice;
     std::vector<std::shared_ptr<mce::TexturePtr const>> textures;
     float time{};
     uint64_t lastDraw{};
@@ -247,13 +251,15 @@ uintptr_t dimensionId{};
 std::atomic_uint64_t separated{},visible{},submitted{},hidden{},steps{},contacts{},failed{},accepted{};
 uint64_t clockTick{};
 debris::native::Terrain terrain;
-std::shared_ptr<Body> bindPose(Pose const& pose,std::string_view type) {
+std::shared_ptr<Body> bindPose(Pose const& pose) {
     if(pose.textures.empty() || std::any_of(pose.textures.begin(),pose.textures.end(),[](auto const& t){return !t;})) return {};
     std::vector<std::vector<mesh::Face>> faces;
     faces.reserve(pose.parts.size());
     std::vector<mesh::Source> sources;
     std::vector<fragments::Cuboid> cubes;
-    bool const independent=configuredMode>=1 && configuredMode<=3;
+    auto const& choice=pose.choice;
+    auto const mode=choice.effectiveType(choice.family.has_value());
+    bool const independent=mode>=1 && mode<=3;
     for(auto const& part:pose.parts) {
         auto& section=faces.emplace_back();
         section.reserve(part.faces.size());
@@ -271,7 +277,8 @@ std::shared_ptr<Body> bindPose(Pose const& pose,std::string_view type) {
         } else sources.push_back({part.name,part.pivot,section});
     }
     auto body=std::make_shared<Body>();
-    auto const settings=defaults;
+    auto const& settings=choice.settings;
+    body->choice=choice;
     body->id=pose.actor;
     body->textures=pose.textures;
     body->definition=pose.definition;
@@ -279,7 +286,7 @@ std::shared_ptr<Body> bindPose(Pose const& pose,std::string_view type) {
     auto unit=[&](){return std::generate_canonical<float,24>(random);};
     if(independent) {
         auto& model=body->fragmentsModel.emplace();
-        if(!model.bind(fragments::Mode(configuredMode),cubes,settings,.5f,unit,&patterns) ||
+        if(!model.bind(fragments::Mode(mode),cubes,settings,choice.animation.speed,unit,&patterns) ||
            !body->simulation.initialize(model.rig(),model.seeds(pose.position))) return {};
         auto const pieces=model.parts();
         body->fractured=std::adjacent_find(pieces.begin(),pieces.end(),[](auto const& a,auto const& b) {
@@ -289,10 +296,10 @@ std::shared_ptr<Body> bindPose(Pose const& pose,std::string_view type) {
         loosePieces+=model.parts().size();
         return body;
     }
-    auto mapping=roles::map(type,sources);
+    auto mapping=roles::map(*choice.family,sources);
     if(!mapping || !mapping->bind(body->model,settings) || body->model.triangleCount()>4096) return {};
     auto seeds=body->model.seeds(pose.position);
-    body->time=sampleLifetime(settings,unit(),.5).value_or(0.f);
+    body->time=choice.duration(unit()).value_or(0.f);
     if(!policy::applyLaunch(body->model.rig(),seeds,pose.velocity,unit)) return {};
     if(!body->simulation.initialize(body->model.rig(),seeds)) return {};
     return body;
@@ -339,13 +346,20 @@ LL_TYPE_INSTANCE_HOOK(
     for(unsigned i=0;i<count;++i) {
         auto const [id,actor]=requests[i];
         Pose pose;pose.actor=id;
+        std::string key(actor->getTypeName());
+        if(key.find(':')==key.npos) key.insert(0,"minecraft:");
+        pose.choice=ruleset.lookup(key);
+        if(!pose.choice.enabled()) continue;
         if(!collect(*actor,pose,data.mContext->mFrameAlpha)) {++invalid;continue;}
         std::lock_guard lock(guard);
         if(std::find(recent.begin(),recent.end(),id)!=recent.end()) continue;
         recent[cursor++%recent.size()]=id;
         ++captured;
-        auto body=bindPose(pose,actor->getTypeName());
-        if(!body || !current || active.size()>=16) continue;
+        auto body=bindPose(pose);
+        if(!body || !current || active.size()>=std::max<size_t>(64,2*ruleset.limit)) continue;
+        if(accepted.load()<32) ll::mod::NativeMod::current()->getLogger().info(
+            "Death rule {} type {} lifetime {} variance {} speed {} animation {}",key,pose.choice.type,
+            pose.choice.settings.lifetime,pose.choice.settings.variance,pose.choice.animation.speed,unsigned(pose.choice.animation.type));
         active.push_back(std::move(body));
         ++accepted;
         visible=active.size();
@@ -400,13 +414,13 @@ void tick(::Dimension* dimension,uintptr_t level) {
         steps+=stats.steps;
         contacts+=stats.contacts;
         if(!stats.invalid && !stats.overflow && !stats.unavailable) {
-            if(stats.broken && defaults.mode==Mode::BreakableBlood && available) {
+            if(stats.broken && body->choice.settings.mode==Mode::BreakableBlood && available) {
                 std::minstd_rand rng(unsigned(body->id ^ (clockTick*0x9e3779b9u)));
                 auto unit=[&]{return std::generate_canonical<float,24>(rng);};
                 Spray spray{body->definition,{}};
                 blood::Limits limits;
                 limits.maxParticles=available;
-                if(spray.drops.spawn(body->simulation.breaks(),defaults,unit,limits)) {
+                if(spray.drops.spawn(body->simulation.breaks(),body->choice.settings,unit,limits)) {
                     auto const count=spray.drops.particles().size();
                     bloodPieces+=count;
                     available-=count;
@@ -417,6 +431,9 @@ void tick(::Dimension* dimension,uintptr_t level) {
         }
         ++failed;
         return true;
+    });
+    faded+=rules::fadeExcess(active,ruleset.limit,[](auto& body) {
+        return rules::Resident{body->fragmentsModel?nullptr:&body->time,body->choice.animation};
     });
     visible=active.size()+sprays.size();
 }
@@ -443,11 +460,14 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
                 batch.vertices.push_back({v.position,v.normal,tint*light,{v.u,v.v},opacity});
             }
         };
+        auto const fade=body->choice.appearance(body->time);
+        if(!body->fragmentsModel && !fade.drawable()) continue;
         bool ok=body->fragmentsModel ?
-            body->fragmentsModel->draw(body->simulation,partial,emit) :
+            body->fragmentsModel->drawAnimated(body->simulation,partial,emit,body->choice.animation,
+                [&](float t){return debris::progress(body->choice.curve,t);}) :
             body->model.draw(body->simulation,partial,[&](auto const& triangle) {
-                emit(triangle,{1,1,1},1.f);
-            },policy::appearance(body->time).scale);
+                emit(triangle,{1,1,1},fade.alpha);
+            },fade.scale);
         lock.unlock();
         bool drew=false;
         for(auto const& batch:batches) if(!batch.vertices.empty()) {
@@ -482,13 +502,44 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
 bool start(bool breakable,float threshold,int mode,bool tagged,float intensity) {
     if(!std::isfinite(threshold) || !std::isfinite(intensity)) return false;
     if(mode==-1) mode=breakable?6:0;
-    if(mode==4) return true;
     if(mode<0 || mode>7 || mode==5) return false;
-    configuredMode=mode;
+    rules::Book next;
+    next.main.type=unsigned(mode);
+    next.breakForce=threshold;
+    next.jointBlood=intensity;
+    auto& owner=*ll::mod::NativeMod::current();
+    auto const file=owner.getConfigDir()/"mob-rules.json";
+    bool overrides=false;
+    try {
+        if(std::filesystem::exists(file)) {
+            auto const data=debris::config::read(file);
+            if(data.at("format")!="fABsPhysicsPro/mob-rules-v1") return false;
+            auto book=rules::fromJava(data.at("client"),data.at("mobs"),data.at("animations"));
+            if(!book) return false;
+            if(data.contains("families")) {
+                auto const& names=data.at("families");
+                if(!names.is_object()) return false;
+                for(auto const& [id,value]:names.items()) {
+                    static constexpr std::string_view labels[]={"humanoid","player","quadruped","creeper","spider"};
+                    auto name=value.get<std::string>();
+                    auto it=std::find(std::begin(labels),std::end(labels),name);
+                    if(it==std::end(labels) || !book->setFamily(id,roles::Family(it-labels))) return false;
+                }
+            }
+            next=std::move(*book);
+            overrides=true;
+        }
+    } catch(std::exception const& error) {
+        owner.getLogger().error("Cannot read mob-rules.json: {}",error.what());
+        return false;
+    }
+    if(!next.valid()) return false;
+    if(next.main.type==4 && !overrides) return true;
+    ruleset=std::move(next);
+    configuredMode=int(ruleset.main.type);
+    owner.getLogger().info("Mob rules mode {} limit {} overrides {}",configuredMode,ruleset.limit,overrides);
     trianglePack=tagged;
-    defaults.mode=mode==7?Mode::BreakableBlood:mode==6?Mode::Breakable:Mode::Articulated;
-    defaults.jointBlood=intensity;
-    if(mode==2 || mode==3) {
+    if(overrides || configuredMode==2 || configuredMode==3) {
         auto& mod=*ll::mod::NativeMod::current();
         auto const dir=mod.getConfigDir()/"mob-fractures";
         patterns={};
@@ -503,7 +554,6 @@ bool start(bool breakable,float threshold,int mode,bool tagged,float intensity) 
         }
         mod.getLogger().info("Mob fracture patterns {} of 3 imported, triangle shader {}",imported,tagged);
     }
-    defaults.jointBreakForce=threshold;
     if(!hooked) hooked=Capture::hook()>=0;
     if(hooked && !replacement) replacement=Replace::hook()>=0;
     enabled=hooked && replacement;
@@ -517,6 +567,7 @@ bool stop() {
     hooked=false;
     if(busy.load()) return false;
     reset();
+    ll::mod::NativeMod::current()->getLogger().info("Mob rules faded {} over limit",faded.load());
     ll::mod::NativeMod::current()->getLogger().info("Joint particles {} draws {} failures {}",
         bloodPieces.load(),bloodDraws.load(),bloodFailures.load());
     ll::mod::NativeMod::current()->getLogger().info("Mob mode {} cubes {} parts {} fracture draws {} draw failures {}",
