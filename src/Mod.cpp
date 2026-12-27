@@ -3,6 +3,7 @@
 #ifdef LL_PLAT_C
 #include "client/Effects.h"
 #include "client/CameraWater.h"
+#include "client/BoatRender.h"
 #include "ll/api/Config.h"
 #endif
 
@@ -24,7 +25,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.16");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.17");
         return true;
     }
     bool enable() {
@@ -70,7 +71,8 @@ public:
         ExportedOcean pack{};
         if (config.oceanPhysics && enableOceanTerrain(mod.getModDir(),pack)) {
             mod.getLogger().info("Classic water enabled for the selected Arke pack");
-            if(pack.tickClock && !enableWaterCamera()) {
+            if(pack.tickClock && (!enableWaterCamera() || !enableBoatRender(BoatRenderMode::Tilt))) {
+                disableWaterCamera();
                 disableOceanTerrain();
                 return false;
             }
@@ -78,6 +80,7 @@ public:
         if ((config.oceanPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics ||
              (snow.snowPhysics && snow.snowTracks)) &&
             !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack})) {
+            disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();
             return false;
@@ -88,6 +91,7 @@ public:
     }
     bool disable() {
 #ifdef LL_PLAT_C
+        if (!disableBoatRender()) return false;
         if (!disableWaterCamera()) return false;
         if (!disableOceanTerrain()) return false;
         if (!stopEffects()) return false;

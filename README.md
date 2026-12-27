@@ -2,7 +2,7 @@
 
 A physics mod for Minecraft Bedrock on Windows. The client adds water splashes, weather particles and debris while sprinting. The dedicated server exposes boat registration, wave sampling and wind data to other mods.
 
-**Development build 0.1.0-dev.16** · LeviLamina 26.60.14 · Windows x64
+**Development build 0.1.0-dev.17** · LeviLamina 26.60.14 · Windows x64
 
 The [experimental ocean exporter](reference/BLISS-OCEAN.md) adds moving waves to a separate local copy of Bliss 2.1.2 3LR. The client supplies sea-level water depth and overhead clearance to the selected pack. The DLL alone still uses the original water surface. Shorelines, boat motion and the underwater camera are under development.
 
