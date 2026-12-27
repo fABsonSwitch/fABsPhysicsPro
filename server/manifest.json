@@ -5,6 +5,6 @@
     "type": "native",
     "platform": "${modPlatform}",
     "author": "fABsonSwitch",
-    "modmenu": { "name": "fABs’ Physics Pro" },
+    "modmenu": { "name": "fABs’ Physics Pro", "icon": "icon.png" },
     "description": "Boat registration, ocean wave sampling and wind sampling for fABs’ Physics Pro."
 }

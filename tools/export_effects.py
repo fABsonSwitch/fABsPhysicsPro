@@ -51,6 +51,7 @@ def export(destination, jar=None, signals=False):
     from splash_contact import contact_files
     from weather_atlas import ASSET as weather_atlas
     files = effects(jar)
+    files["pack_icon.png"] = (PACK.parents[1] / "icon.png").read_bytes()
     files.update(contact_files(files))
     from blast_effects import blast_files
     files.update(blast_files(files))

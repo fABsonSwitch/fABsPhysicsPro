@@ -11,7 +11,8 @@ try {
         $folder = (Resolve-Path "$side/bin/$id").Path
         $manifest = Get-Content "$folder/manifest.json" -Raw -Encoding utf8 | ConvertFrom-Json
         if ($manifest.name -cne $id -or $manifest.entry -cne "$id.dll" -or $manifest.version -cne $version -or
-            $manifest.type -cne 'native' -or $manifest.platform -cne $side -or $manifest.modmenu.name -cne "fABs’ Physics Pro") {
+            $manifest.type -cne 'native' -or $manifest.platform -cne $side -or $manifest.modmenu.name -cne "fABs’ Physics Pro" -or
+            $manifest.modmenu.icon -cne 'icon.png') {
             throw "Wrong manifest for $side"
         }
         $dump = (& llvm-readobj --coff-exports --coff-imports "$folder/$id.dll") -join [Environment]::NewLine
@@ -37,7 +38,7 @@ try {
             $dump -notmatch 'destroyBlock@GameMode') {
             throw "Wrong DLL for $side"
         }
-        $files = [ordered]@{ "manifest.json" = "$folder/manifest.json"; "$id.dll" = "$folder/$id.dll" }
+        $files = [ordered]@{ "manifest.json" = "$folder/manifest.json"; "$id.dll" = "$folder/$id.dll"; "icon.png" = (Resolve-Path icon.png).Path }
         if ($side -eq "client") {
             # A mod resource directory is discovered by LeviLamina. Never bundle a private pack.
             $pack = Join-Path $out.FullName "effects-$([guid]::NewGuid().ToString('N')).tmp"
@@ -59,6 +60,10 @@ try {
                     } finally { $buffer.Dispose(); $stream.Dispose() }
                 }
                 $rp = [Text.Encoding]::UTF8.GetString($files[$prefix + 'manifest.json']) | ConvertFrom-Json
+                if (!$files.Contains($prefix + 'pack_icon.png') -or
+                    ![System.Linq.Enumerable]::SequenceEqual([byte[]]$files[$prefix + 'pack_icon.png'], [IO.File]::ReadAllBytes($files['icon.png']))) {
+                    throw 'Effects pack icon must match the mod icon'
+                }
                 if ($rp.header.uuid -ne 'ac9581cb-a1cb-4ec9-b68b-8a75eb7f73c3' -or
                     $rp.modules[0].type -ne 'resources' -or !$files.Contains($prefix + 'particles/ocean_splash.json')) {
                     throw 'Missing Physics Pro resource pack'
