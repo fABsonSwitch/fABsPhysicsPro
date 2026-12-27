@@ -41,7 +41,7 @@ struct ClientEffects {
     float windVolume=0.f;
     bool replaceStockPrecipitation=false;
     bool renderSnow=false;
-    bool oceanTessellation=false;
+    bool oceanTessellation=true;
     int oceanTessellationDistance=64;
     liquid::Settings liquidSettings{};
     std::shared_ptr<debris::RuleBook> blocks;

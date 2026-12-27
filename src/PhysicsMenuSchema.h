@@ -106,7 +106,7 @@ inline constexpr Option options[]={
     {"Ocean","water-effects.json","/oceanParticleAlpha","Splash opacity",slider(.5),"Requires the effects pack."},
     {"Ocean","buoyancy.json","/oceanStickyEntities","Stick to the surface",toggle(false),"Follow waves directly, without inertia."},
     {"Ocean","targeting.json","/oceanAdjustHitbox","Adjust block targeting",toggle(false),"Moves the local targeting ray with the waves."},
-    {"Ocean","ocean-detail.json","/oceanTessellation","Ocean tessellation",toggle(false),"Subdivide nearby water for smoother waves."},
+    {"Ocean","ocean-detail.json","/oceanTessellation","Ocean tessellation",toggle(true),"Subdivide nearby water for smoother waves."},
     {"Ocean","ocean-detail.json","/oceanTessellationDistance","Tessellation distance (blocks)",integer(64,16,512)},
     {"Ocean","surface.json","/oceanRipples","Water ripples",toggle(true)},
     {"Ocean","surface.json","/oceanRainPuddleAmount","Rain ripple probability",slider(.5),"Requires weather particles and water ripples."},

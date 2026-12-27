@@ -40,7 +40,7 @@ public:
     }
     bool load() {
         auto& mod=*ll::mod::NativeMod::current();
-        constexpr auto version="0.1.0-dev.157";
+        constexpr auto version="0.1.0-dev.158";
         mod.getLogger().info("fABs’ Physics Pro | Boat API v1 | {}",version);
 #ifdef LL_PLAT_C
         try {
@@ -70,7 +70,7 @@ public:
         } mobs;
         struct Detail {
             int version = 1;
-            bool oceanTessellation = false;
+            bool oceanTessellation = true;
             int oceanTessellationDistance = 64;
         } detail;
         struct Targeting {
