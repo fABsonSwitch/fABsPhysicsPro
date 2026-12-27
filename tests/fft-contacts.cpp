@@ -1,0 +1,62 @@
+#include "FftContacts.h"
+#include "OceanTag.h"
+#include <cassert>
+#include <chrono>
+#include <iostream>
+#include <sstream>
+using namespace physics_pro;
+static std::string tag(uint32_t side,float degrees=122.f) {
+    std::string s="FPP-ripples";
+    auto append=[&](auto v){s.append(reinterpret_cast<char*>(&v),sizeof(v));};
+    append(int32_t(608));append(int32_t(-3552));append(degrees);append(side);
+    return s+"fABsPhysicsPro/Bliss-fft-v1";
+}
+static bool check(std::string const& s,ExportedOcean& output) {
+    std::istringstream stream(s);
+    return readOceanTag(stream,output);
+}
+int main() {
+    using namespace std::chrono_literals;
+    ExportedOcean pack;
+    assert(!check("",pack) && !check(tag(63),pack) && !check(tag(128,NAN),pack));
+    assert(!check(tag(64,-1),pack) && !check(tag(512),pack));
+    assert(check(tag(128),pack) && pack.originX==608 && pack.originZ==-3552 &&
+        pack.fftSide==128 && pack.ripples && pack.heading==122.f);
+    assert(check(tag(256).substr(11),pack) && !pack.ripples);
+    assert(check(std::string(8,0)+"fABsPhysicsPro/Bliss-depth-v2",pack) && pack.tickClock &&
+        !pack.fftSide && !pack.ripples);
+    auto const classic=std::string("FPP-ripples")+std::string(8,0)+"fABsPhysicsPro/Bliss-depth-v2";
+    assert(check(classic,pack) && pack.ripples && !pack.fftSide);
+    assert(check("fABsPhysicsPro/Bliss-depth-v1",pack) && !pack.tickClock);
+    fft::Settings settings;
+    settings.resolution=64;
+    fft::Frame retained{};
+    FppWavePointV1 point{615.,63.,-3551.,608,-3552,62,.9375f};
+    {
+        fft::Contacts worker(settings);
+        auto current=[&](int tick,uint64_t serial) {
+            auto frame=worker.advance(tick,.75f,1.f);
+            assert(frame.active && std::isfinite(frame.height(point)));
+            for(int i=0;i<1000 && frame.serial<serial;++i) {
+                std::this_thread::sleep_for(1ms);
+                frame=worker.advance(tick,.75f,1.f);
+            }
+            assert(!worker.unavailable() && frame.serial==serial);
+            return frame;
+        };
+        retained=current(23999,1);
+        auto const original=retained.height(point);
+        fft::Ocean reference(settings);
+        assert(reference.update(float(retained.clock.seconds)));
+        assert(std::abs(original-reference.contact(7,1,.9375f,retained.clock.amplitude()).y)<1.e-7);
+        for(int i=0;i<9;i++) {
+            auto view=current(i,i+2);
+            assert(view.clock.seconds>retained.clock.seconds);
+            assert(retained.height(point)==original);
+            assert(reference.update(float(view.clock.seconds)));
+            assert(std::abs(view.height(point)-reference.contact(7,1,.9375f,view.clock.amplitude()).y)<1.e-7);
+        }
+    }
+    assert(std::isfinite(retained.height(point)));
+    std::cout<<"FFT tags, contact worker, midnight wrap, retained grids and teardown passed\n";
+}

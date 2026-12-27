@@ -54,7 +54,7 @@ class BridgeTests(unittest.TestCase):
                 with ZipFile(output) as result:
                     self.assertIsNone(result.testzip())
                     self.assertEqual(len(result.namelist()), len(set(result.namelist())))
-                    self.assertEqual(result.comment, struct.pack("<ii", -24, 35)+b"fABsPhysicsPro/Bliss-depth-v2")
+                    self.assertEqual(result.comment, b"FPP-ripples"+struct.pack("<ii", -24, 35)+b"fABsPhysicsPro/Bliss-depth-v2")
                     read = lambda key: result.read(key).decode()
                     self.assertIn("fppRippleInbox", read(bridge.PROPERTIES))
                     self.assertIn("fppReceiveRipple()", read(bridge.PARTICLES))

@@ -1,5 +1,6 @@
 #include "OceanTile.h"
-#include "SurfaceClock.h"
+#include "OceanQuadProbe.h"
+#include "OceanTag.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/renderer/block/BlockTessellator.h"
 #include "mc/client/renderer/Tessellator.h"
@@ -19,7 +20,6 @@ namespace {
 // Arke owns the selection. Never write its configuration or change the pack.
 bool selected(std::filesystem::path const& directory,ExportedOcean& ocean) {
     namespace fs = std::filesystem;
-    constexpr std::string_view signature="fABsPhysicsPro/Bliss-depth-v1";
     try {
         auto const arke = directory.parent_path() / "arke";
         std::ifstream config(arke/"config.json");
@@ -30,17 +30,7 @@ bool selected(std::filesystem::path const& directory,ExportedOcean& ocean) {
         auto const name = fs::path(std::u8string(encoded.begin(),encoded.end()));
         if (name.has_parent_path() || name.extension()!=".zip") return false;
         std::ifstream pack(arke/"shaderpacks"/name, std::ios::binary);
-        if (!pack.seekg(-std::streamoff(signature.size()),std::ios::end)) return false;
-        std::string tail(signature.size(),'\0');
-        if (!pack.read(tail.data(),std::streamsize(tail.size()))) return false;
-        if (tail==signature) return true;
-        if (tail!="fABsPhysicsPro/Bliss-depth-v2") return false;
-        std::int32_t coords[2]{};
-        if (!pack.seekg(-std::streamoff(tail.size()+sizeof(coords)),std::ios::end) ||
-            !pack.read(reinterpret_cast<char*>(coords),sizeof(coords))) return false;
-        for (auto c:coords) if (c < -30000000 || c > 30000000) return false;
-        ocean={true,coords[0],coords[1]};
-        return true;
+        return readOceanTag(pack,ocean);
     } catch (std::exception const&) {
         return false;
     }
@@ -103,6 +93,7 @@ LL_TYPE_INSTANCE_HOOK(
         auto& color=(*data.mColors)[i];
         color=(color&0x00ffffffu)|((128u+unsigned(depth))<<24);
     }
+    observeOceanQuads(tess,count,pos);
     return result;
 }
 }

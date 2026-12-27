@@ -7,6 +7,9 @@ namespace physics_pro {
 struct ExportedOcean {
     bool tickClock{};
     int32_t originX{},originZ{};
+    float heading{};
+    uint32_t fftSide{};
+    bool ripples{};
 };
 
 // The Arke worldTime uniform is the time of day. Counting relative changes

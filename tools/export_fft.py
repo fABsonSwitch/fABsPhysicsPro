@@ -1,0 +1,197 @@
+"""Build a private four-cascade FFT variant from the supplied unmodified Bliss 3LR ZIP."""
+import argparse
+import hashlib
+from io import BytesIO
+import math
+from pathlib import Path
+import re
+import struct
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
+
+import export_bliss as base
+import export_ripples as ripples
+
+SIGNATURE = b"fABsPhysicsPro/Bliss-fft-v1"
+SHADERS = base.ROOT / "shaders"
+FOAM = "assets/physicsmod/textures/ocean/foam.png"
+FOAM_HASH = "bfbd35bee79b2d5ecd4eae6b0092fcd89949b6ec7f173742e9cff0491c461ad6"
+WATER = "shaders/lib/fpp_fft_water.glsl"
+MATERIAL = "shaders/lib/fpp_fft_foam.glsl"
+PROPS = "shaders/shaders.properties"
+
+
+def normalized(degrees):
+    if not math.isfinite(degrees):
+        raise ValueError("Expected finite wind heading")
+    return struct.unpack("<f", struct.pack("<f", degrees % 360.0))[0] % 360.0
+
+
+def expand(name, n, heading, row=0):
+    if n not in (64, 128, 256):
+        raise ValueError("Expected 64, 128 or 256 FFT cells")
+    angle = math.radians(normalized(heading))
+    constants = dict(N=n, ROW=row, SHIFT=33-n.bit_length(), LINES=n*4,
+                     GROUPS=n//16, ROWS=n//4, SPEED=1., HEIGHT=1., AREA=1.,
+                     COS=math.cos(angle), SIN=math.sin(angle),
+                     FOAM_STRENGTH=.35, FOAM_AMOUNT=.8, FOAM_OPACITY=.5)
+    source = (SHADERS / ("fft_" + name)).read_text(encoding="utf-8")
+    return re.sub(r"@([A-Z_]+)@", lambda m: str(constants[m[1]]), source)
+
+
+def sub(text, before, after, count=2):
+    if text.count(before) != count:
+        raise ValueError("Unexpected water anchor " + before[:45])
+    return text.replace(before, after)
+
+
+def water(text, vertex, waves, foam):
+    # Remove the Classic kernel and both wrappers inside the same pass guard.
+    begin = text.index("vec3 fppSpectrum(")
+    end = text.index("\n}", text.index("vec3 fppOpenWater(vec2 absoluteXZ, int bands)")) + 2
+    shader = '#include "/lib/fpp_fft_water.glsl"'
+    if foam:
+        shader += "\nvarying vec3 fppFftLight;\n"
+        shader += "uniform sampler2D lightmap;\n" if vertex else '#include "/lib/fpp_fft_foam.glsl"\n'
+    text = text[:begin] + shader + text[end:]
+    if vertex:
+        text = sub(text, "fppDepth = 0.0;", "fppDepth = 0.0;\n        fppFftPoint=vec2(0.0);")
+        text = sub(text, "position += gbufferModelView[1].xyz * fppOpenWater(fppWorld.xz, 13).y;", """
+            fppFftPoint=fppWorld.xz-FPP_ORIGIN;
+            vec3 fppShift=fppFftVertex(fppFftPoint,fppDepth);
+            position+=mat3(gbufferModelView)*fppShift;""")
+        if waves:
+            text = sub(text, "fppRippleHeight(fppWorld.xz-cameraPosition.xz)",
+                       "fppRippleHeight(fppWorld.xz-cameraPosition.xz+fppShift.xz)")
+        if foam:
+            text = sub(text, "lmtexcoord.zw = lmcoord;", """lmtexcoord.zw = lmcoord;
+#ifdef FPP_FFT_FOAM
+    fppFftLight=texture2DLod(lightmap,clamp(lmcoord,0.0,1.0),0.0).rgb;
+#endif""")
+    else:
+        pattern = r"vec2 advected;\s+float weight;\s+vec3 slope = fppOpenWater.*?normal = worldToView\(n\);"
+        normal = """float weight=fppDepth;
+            float fppHistory;
+            vec3 n=fppFftNormal(fppFftPoint,weight,fppHistory);
+"""
+        if waves:
+            normal += "            if(fppRippleLayer>0.999 && weight>=0.0) n=fppRippleNormal(fppWorld.xz-cameraPosition.xz,n);\n"
+        if foam:
+            normal += "            fppCoverage=fppFftCoverage(fppFftPoint,fppHistory,weight);\n"
+        text, count = re.subn(pattern, normal + "            normal = worldToView(n);", text, flags=re.S)
+        if count != 2:
+            raise ValueError("Expected both 3LR normal paths")
+        if foam:
+            text = base.insert_after(text, r"void main\(\)\s*\{", """
+#ifdef FPP_FFT_FOAM
+    float fppCoverage=0.0;
+#endif
+""", 1)
+            text = base.insert_after(text, r"gl_FragData\[3\]\.a = clamp\(lightmap.y,0.0,1.0\);", """
+#ifdef FPP_FFT_FOAM
+    if(fppCoverage>0.0) {
+        vec4 fppTint=vec4(fppFftLight,1.0);
+        gl_FragData[0]=mix(gl_FragData[0],fppTint,fppCoverage);
+        gl_FragData[1]=mix(gl_FragData[1],fppTint,fppCoverage);
+    }
+#endif
+""", 2)
+    return text
+
+
+def adapt(src, n, heading, waves=False, foam_jar=None):
+    names = src.namelist()
+    if len(set(names)) != len(names) or not src.comment.endswith(b"fABsPhysicsPro/Bliss-depth-v2"):
+        raise ValueError("Expected an unambiguous depth-enabled base")
+    if "shaders/include/horizon/bliss_water.glsl" not in names:
+        raise ValueError("Expected Bliss 3LR")
+    props = src.read(PROPS).decode()
+    if "CUSTOM_IMAGES" not in props or "fppFft" in props or ("fppRippleA" in props) != waves:
+        raise ValueError("Unexpected custom image declarations")
+    def render(name, row=0):
+        return expand(name, n, heading, row)
+    changed = {"shaders/world0/deferred4.fsh": render("clock.fsh")}
+    def add(path, content):
+        if path in names or path in changed:
+            raise ValueError(f"Conflicting FFT shader resource {path}")
+        changed[path] = content
+    for k, program in enumerate((render("transform.csh", 1), render("transform.csh"), render("surface.csh")),
+                                12 if waves else 5):
+        stem = f"shaders/world0/deferred{k}."
+        if any(name.startswith(stem) for name in names):
+            raise ValueError(f"Conflicting deferred pass {k}")
+        add(stem+"csh", program)
+    props += f"""
+image.fppFftXZ = none RGBA RGBA32F FLOAT false false {n} {4*n}
+image.fppFftY = none RG RG32F FLOAT false false {n} {4*n}
+image.fppFftPosition = fppFftOffsets RGBA RGBA16F HALF_FLOAT false false {n+2} {4*(n+2)}
+image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4*(n+2)}
+"""
+    add(WATER, render("water.glsl"))
+    if foam_jar:
+        with ZipFile(foam_jar) as archive:
+            if archive.namelist().count(FOAM) != 1 or archive.getinfo(FOAM).file_size != 3820194:
+                raise ValueError("Expected the supplied v190b FFT foam texture")
+            image = archive.read(FOAM)
+            if hashlib.sha256(image).hexdigest() != FOAM_HASH:
+                raise ValueError("Unexpected FFT foam image")
+        add("shaders/texture/fpp-fft-foam.png", image)
+        add(MATERIAL, render("foam.glsl"))
+        props += "texture.gbuffers.fppFftFoam = texture/fpp-fft-foam.png\n"
+    changed[PROPS] = props
+    for stage in ("vsh", "fsh"):
+        vertex = stage == "vsh"
+        entry, program = base.ENTRY + stage, base.PROGRAM + stage
+        defines = "\n#define FPP_FFT_VERTEX" if vertex else ""
+        if foam_jar:
+            defines += "\n#define FPP_FFT_FOAM"
+        changed[entry] = sub(src.read(entry).decode(), "#define FPP_DEPTH", "#define FPP_DEPTH"+defines, 1)
+        changed[program] = water(src.read(program).decode(), vertex, waves, bool(foam_jar))
+    return changed
+
+
+def export(source, destination, origin=(0, 0), heading=122., resolution=256,
+           foam_jar=None, ripple_size=None, layer=62):
+    destination = Path(destination)
+    heading = normalized(heading)
+    if destination.suffix.lower() != ".zip" or destination.exists():
+        raise ValueError("Choose an unused ZIP path")
+    if len(origin) != 2 or any(type(v) is not int or abs(v) > 30000000 for v in origin):
+        raise ValueError("Invalid wave origin")
+    if type(resolution) is not int or resolution not in (64,128,256):
+        raise ValueError("Unsupported FFT side")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as folder:
+        tmp = Path(folder)/"base.zip"
+        if ripple_size is not None:
+            ripples.export(source, tmp, origin, simulation=True, size=ripple_size, layer=layer)
+        else:
+            base.export(Path(source), tmp, origin, depth=True, hull=True)
+        result = BytesIO()
+        with ZipFile(tmp) as src:
+            changed = adapt(src, resolution, heading, ripple_size is not None, foam_jar)
+            with ZipFile(result, "w", compression=ZIP_DEFLATED) as out:
+                marker = b"FPP-ripples" if ripple_size is not None else b""
+                out.comment = marker + struct.pack("<iifI", *origin, heading, resolution) + SIGNATURE
+                for path in src.namelist():
+                    out.writestr(path, changed.pop(path) if path in changed else src.read(path))
+                for path, data in changed.items():
+                    out.writestr(path, data)
+    data = result.getvalue()
+    with destination.open("xb") as output:
+        output.write(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--origin", type=int, nargs=2, default=(0,0))
+    parser.add_argument("--heading", type=float, default=122.)
+    parser.add_argument("--resolution", type=int, choices=(64,128,256), default=256)
+    parser.add_argument("--foam-jar", type=Path, help="User's local v190b JAR, private export only")
+    parser.add_argument("--ripple-size", type=int, choices=(256,512,1024,2048))
+    parser.add_argument("--layer", type=int, default=62)
+    args = parser.parse_args()
+    print(export(**vars(args)))

@@ -21,6 +21,7 @@ using namespace waterline;
 struct Surface {
     classic::OceanMask mask;
     FppWaveStateV1 wave{};
+    fft::Frame spectral{};
     ExportedOcean pack{};
     std::uintptr_t dimension{};
     int x{},z{},refresh{};
@@ -38,7 +39,7 @@ Result immersion(Dimension* dim,Vec3 const& camera) {
        !surface.mask.ready()) return {};
     auto const column=surface.mask.column(int(std::floor(camera.x)),int(std::floor(camera.z)));
     return sampleLayer({camera.x,camera.y,camera.z},surface.mask,column,
-        fABsPhysicsPro_GetWaveApi(1),surface.wave,surface.pack.originX,surface.pack.originZ);
+        fABsPhysicsPro_GetWaveApi(1),surface.wave,surface.pack.originX,surface.pack.originZ,surface.spectral);
 }
 
 LL_TYPE_INSTANCE_HOOK(
@@ -107,7 +108,7 @@ void clearWaterCamera() {
 }
 
 void updateWaterCamera(Dimension& dim,double x,double y,double z,
-                       ExportedOcean const& pack,FppWaveStateV1 const& wave) {
+                       ExportedOcean const& pack,FppWaveStateV1 const& wave,fft::Frame const& spectral) {
     if(!pack.tickClock || !installed) return;
     if(!(std::abs(x)<30000001. && std::abs(z)<30000001. && std::abs(y)<4096.))
         return clearWaterCamera();
@@ -146,6 +147,7 @@ void updateWaterCamera(Dimension& dim,double x,double y,double z,
     surface.x=ix; surface.z=iz;
     surface.pack=pack;
     surface.wave=wave;
+    surface.spectral=spectral;
     auto& mask=surface.mask;
     if(mask.ready()) {
         // Refresh the local obstruction field without scanning the entire

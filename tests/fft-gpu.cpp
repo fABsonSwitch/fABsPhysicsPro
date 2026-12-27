@@ -1,0 +1,224 @@
+// Windows only, isolated offscreen OpenGL check. No Minecraft or Arke calls.
+#include "FftOcean.h"
+#include <Windows.h>
+#include <gl/GL.h>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#pragma comment(lib,"opengl32.lib")
+#pragma comment(lib,"user32.lib")
+#pragma comment(lib,"gdi32.lib")
+using namespace physics_pro::fft;
+static void ensure(bool condition,char const* message) {
+    if(!condition) throw std::runtime_error(message);
+}
+struct Context {
+    HWND window=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
+    HDC dc=window ? GetDC(window) : nullptr;
+    HGLRC context=nullptr;
+    Context() {
+        ensure(dc!=nullptr,"Offscreen WGL unavailable");
+        PIXELFORMATDESCRIPTOR format{};
+        format.nSize=sizeof(format);
+        format.nVersion=1;
+        format.dwFlags=PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL;
+        format.iPixelType=PFD_TYPE_RGBA;
+        format.cColorBits=32;
+        int index=ChoosePixelFormat(dc,&format);
+        ensure(index && SetPixelFormat(dc,index,&format),"pixel format");
+        context=wglCreateContext(dc);
+        ensure(context && wglMakeCurrent(dc,context),"WGL context");
+        std::cout<<glGetString(GL_VERSION)<<" "<<glGetString(GL_RENDERER)<<'\n';
+    }
+    ~Context() {
+        wglMakeCurrent(nullptr,nullptr);
+        wglDeleteContext(context);
+        ReleaseDC(window,dc);
+        DestroyWindow(window);
+    }
+};
+#define API(ret,name,...) auto name=reinterpret_cast<ret (APIENTRY *)(__VA_ARGS__)>(wglGetProcAddress(#name));ensure(name!=nullptr,#name)
+static std::string read(std::filesystem::path const& dir,char const* file) {
+    std::ifstream input(dir/file,std::ios::binary);
+    ensure(input.good(),file);
+    std::ostringstream text;
+    text<<input.rdbuf();
+    return text.str();
+}
+int main(int argc,char** argv) try {
+    ensure(argc==4,"Usage fft-gpu ROOT SIDE HEADING");
+    std::filesystem::path root=argv[1];
+    Settings cfg;
+    int const n=cfg.resolution=std::stoi(argv[2]);
+    cfg.heading(std::stof(argv[3]));
+    Ocean ref(cfg);
+    Context context;
+#pragma warning(push)
+#pragma warning(disable:4191)
+    API(GLuint,glCreateShader,GLenum);
+    API(void,glShaderSource,GLuint,GLsizei,char const* const*,GLint const*);
+    API(void,glCompileShader,GLuint);
+    API(void,glGetShaderiv,GLuint,GLenum,GLint*);
+    API(void,glGetShaderInfoLog,GLuint,GLsizei,GLsizei*,char*);
+    API(GLuint,glCreateProgram);
+    API(void,glAttachShader,GLuint,GLuint);
+    API(void,glLinkProgram,GLuint);
+    API(void,glGetProgramiv,GLuint,GLenum,GLint*);
+    API(void,glGetProgramInfoLog,GLuint,GLsizei,GLsizei*,char*);
+    API(void,glUseProgram,GLuint);
+    API(int,glGetUniformLocation,GLuint,char const*);
+    API(void,glUniform1i,GLint,GLint);
+    API(void,glUniform1f,GLint,GLfloat);
+    API(void,glGenFramebuffers,GLsizei,GLuint*);
+    API(void,glBindFramebuffer,GLenum,GLuint);
+    API(void,glFramebufferTexture2D,GLenum,GLenum,GLenum,GLuint,GLint);
+    API(void,glBindImageTexture,GLuint,GLuint,GLint,GLboolean,GLint,GLenum,GLenum);
+    API(void,glDispatchCompute,GLuint,GLuint,GLuint);
+    API(void,glMemoryBarrier,GLbitfield);
+#pragma warning(pop)
+    auto compile=[&](char const* file,GLenum type) {
+        auto src=read(root,file);
+        auto shader=glCreateShader(type);
+        char const* source=src.c_str();
+        glShaderSource(shader,1,&source,nullptr);
+        glCompileShader(shader);
+        int ok=0;
+        glGetShaderiv(shader,0x8b81,&ok);
+        if(!ok) {
+            char message[4096]{};
+            glGetShaderInfoLog(shader,sizeof(message),nullptr,message);
+            std::cerr<<file<<" "<<message<<"\n";
+            throw std::runtime_error("GLSL compile failed");
+        }
+        return shader;
+    };
+    auto program=[&](std::initializer_list<GLuint> shaders) {
+        auto p=glCreateProgram();
+        for(auto s:shaders) glAttachShader(p,s);
+        glLinkProgram(p);
+        int ok=0;
+        glGetProgramiv(p,0x8b82,&ok);
+        if(!ok) {
+            char message[4096]{};
+            glGetProgramInfoLog(p,sizeof(message),nullptr,message);
+            std::cerr<<message<<"\n";
+            throw std::runtime_error("GLSL link failed");
+        }
+        return p;
+    };
+    auto clockShader=program({compile("clock.vsh",0x8b31),compile("clock.fsh",0x8b30)});
+    program({compile("water.vsh",0x8b31),compile("water.fsh",0x8b30)});
+    {
+        GLuint framebuffer{},history[2]{};
+        glGenFramebuffers(1,&framebuffer);
+        glBindFramebuffer(0x8d40,framebuffer);
+        glGenTextures(2,history);
+        float values[8]{};
+        for(auto tex:history) {
+            glBindTexture(GL_TEXTURE_2D,tex);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            glTexImage2D(GL_TEXTURE_2D,0,0x8814,2,1,0,GL_RGBA,GL_FLOAT,values);
+        }
+        glViewport(0,0,2,1);
+        glUseProgram(clockShader);
+        glUniform1i(glGetUniformLocation(clockShader,"colortex22"),0);
+        glUniform1f(glGetUniformLocation(clockShader,"frameTime"),.01f);
+        Clock clock;
+        int previous=-1;
+        for(int frame=0;frame<160;++frame) {
+            int const now=frame<2?0:frame<100?(23997+frame/2)%24000:6000+frame/2;
+            float const rain=frame>18?.6f:0.f,thunder=frame>30?.4f:0.f;
+            int elapsed=(now-previous+24000)%24000;
+            if(elapsed>20) elapsed=1;
+            if(frame==0 || frame==2) {
+                clock={};
+                clock.seconds=now*.0385;
+            } else if(elapsed) clock.advance(.05,.75f*rain+.25f*thunder);
+            previous=now;
+            glUniform1i(glGetUniformLocation(clockShader,"worldTime"),now);
+            glUniform1f(glGetUniformLocation(clockShader,"rainStrength"),rain);
+            glUniform1f(glGetUniformLocation(clockShader,"thunderStrength"),rain*thunder);
+            glBindTexture(GL_TEXTURE_2D,history[frame&1]);
+            glFramebufferTexture2D(0x8d40,0x8ce0,GL_TEXTURE_2D,history[1-(frame&1)],0);
+            glRectf(-1,-1,1,1);
+            glReadPixels(0,0,2,1,GL_RGBA,GL_FLOAT,values);
+            ensure(glGetError()==0,"Clock FBO");
+            ensure(values[3]==619.f && int(values[4])==now &&
+               std::abs(clock.seconds-values[0])<.0001 && std::abs(clock.speed-values[1])<.00001f &&
+               std::abs(clock.scale-values[2])<.00001f,"Clock drift");
+        }
+        glBindFramebuffer(0x8d40,0);
+    }
+    GLuint programs[3]{};
+    char const* names[]={"rows.csh","columns.csh","surface.csh"};
+    for(int i=0;i<3;++i) programs[i]=program({compile(names[i],0x91b9)});
+    GLuint texture[5]{};
+    GLenum const format[]{0x8814,0x8230,0x881a,0x881a,0x8814};
+    char const* images[]={"fppFftXZ","fppFftY","fppFftPosition","fppFftSurface"};
+    glGenTextures(5,texture);
+    int const stride=n+2;
+    std::vector<float> atlas(16*stride*stride);
+    for(int i=0;i<5;++i) {
+        int width=i<2?n:i<4?stride:2, height=i<2?4*n:i<4?4*stride:1;
+        glBindTexture(GL_TEXTURE_2D,texture[i]);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexImage2D(GL_TEXTURE_2D,0,format[i],width,height,0,GL_RGBA,GL_FLOAT,atlas.data());
+        if(i<4) glBindImageTexture(i,texture[i],0,GL_FALSE,0,0x88ba,format[i]);
+    }
+    ensure(glGetError()==0,"Texture allocation");
+    int frame=0;
+    for(float seconds:{0.f,1.75f,43.25f,900.f}) {
+        ensure(ref.update(seconds),"reference");
+        float const state[]={seconds,1.f,2.5f,619.f,0,0,0,437.f};
+        glBindTexture(GL_TEXTURE_2D,texture[4]);
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,2,1,GL_RGBA,GL_FLOAT,state);
+        for(int k=0;k<3;++k) {
+            auto p=programs[k];
+            glUseProgram(p);
+            for(int i=0;i<4;++i) glUniform1i(glGetUniformLocation(p,images[i]),i);
+            glUniform1i(glGetUniformLocation(p,"frameCounter"),frame);
+            glUniform1i(glGetUniformLocation(p,"colortex22"),0);
+            if(k<2) glDispatchCompute(n*4,1,1);
+            else glDispatchCompute(n/16,n/4,1);
+            glMemoryBarrier(0xffffffff);
+            ensure(glGetError()==0,"Compute dispatch");
+        }
+        ++frame;
+        std::cout<<n<<" side, "<<seconds<<" s";
+        for(int type:{2,3}) {
+            glBindTexture(GL_TEXTURE_2D,texture[type]);
+            glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,atlas.data());
+            ensure(glGetError()==0,"GPU readback");
+            double total=0;
+            float peak=0;
+            for(int l=0;l<4;++l) {
+                auto grid=type==2 ? ref.positions(l) : ref.normalAndFoam(l);
+                for(int z=0;z<stride;++z) for(int x=0;x<stride;++x) {
+                    int i=((l*stride+z)*stride+x)*4;
+                    int index=((z+n-1)%n)*n+((x+n-1)%n);
+                    int j=((l*stride+index/n+1)*stride+index%n+1)*4;
+                    V refValue=grid[index];
+                    float target[]={refValue.x,refValue.y,refValue.z};
+                    for(int c=0;c<3;++c) {
+                        ensure(std::isfinite(atlas[i+c]) && atlas[i+c]==atlas[j+c],"Nonfinite result or atlas seam");
+                        float e=std::abs(atlas[i+c]-target[c]);
+                        total+=e*e;
+                        peak=std::max(peak,e);
+                    }
+                }
+            }
+            double rms=std::sqrt(total/(12.*stride*stride));
+            std::cout<<(type==2 ? " XYZ " : " normal/foam ")<<rms<<" RMS "<<peak<<" peak";
+            ensure(rms<(type==2?.001:.004),"GPU mismatch");
+        }
+        std::cout<<"\n";
+    }
+    return 0;
+} catch(std::exception const& e) {
+    std::cerr<<e.what()<<"\n";
+    return 1;
+}

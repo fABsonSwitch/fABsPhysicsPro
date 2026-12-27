@@ -259,7 +259,7 @@ public:
         initialize();
         return true;
     }
-    bool update(float fftSeconds) {
+    bool update(float fftSeconds,bool shading=true) {
         float const time=fftSeconds*1.5f;
         if(!std::isfinite(time) || !std::isfinite(time*64.f)) return false;
         for(int l=0;l<4;++l) {
@@ -272,7 +272,7 @@ public:
                 float const sign=((x+z)&1)?-1.f:1.f;
                 displacement[l*area+k]={sign*p.x.r,sign*p.y.r*vertical[l],sign*p.z.r};
             }
-            surface(l);
+            if(shading) surface(l);
         }
         ready=true;
         return true;

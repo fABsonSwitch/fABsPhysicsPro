@@ -124,7 +124,7 @@ def export(source, destination, origin=(0, 0), detail=1., foam_jar=None, simulat
         with ZipFile(classic) as src:
             changed = adapt(src, simulation, size, layer)
             with ZipFile(result, "w", compression=ZIP_DEFLATED) as out:
-                out.comment = src.comment
+                out.comment = b"FPP-ripples" + src.comment
                 for path in src.namelist():
                     out.writestr(path, changed.pop(path) if path in changed else src.read(path))
                 for path, data in changed.items():

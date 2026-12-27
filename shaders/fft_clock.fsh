@@ -1,0 +1,38 @@
+#version 400 compatibility
+/* RENDERTARGETS: 22 */
+/*
+const int colortex22Format = RGBA32F;
+const bool colortex22Clear = false;
+*/
+uniform sampler2D colortex22;
+uniform float rainStrength;
+uniform float thunderStrength;
+uniform float frameTime;
+uniform int worldTime;
+layout(location = 0) out vec4 fppState;
+void main() {
+    vec4 s=texelFetch(colortex22,ivec2(0),0);
+    vec4 t=texelFetch(colortex22,ivec2(1,0),0);
+    int now=(worldTime%24000+24000)%24000;
+    bool fresh=s.w!=619.0 || !(t.w>=438.0 && t.w<=441.0) || !(s.x>=0.0);
+    if(fresh || (t.w<441.0 && t.x<4.0 && now>20)) {
+        s=vec4(float(now)*0.0385,1.0,2.5,619.0);
+        t=vec4(float(now),0.0,0.0,fresh ? 438.0 : t.w+1.0);
+    }
+    int elapsed=(now-int(t.x)+24000)%24000;
+    if(elapsed>20) elapsed=1;
+    t.w=min(441.0,t.w+float(elapsed));
+    float lightning=rainStrength>0.0001 ? clamp(thunderStrength/rainStrength,0.0,1.0) : 0.0;
+    float weather=max(0.0,0.75*rainStrength+0.25*lightning);
+    vec2 goal=vec2(0.98+0.12*weather,1.45+0.35*(3.0+weather));
+    for(int i=0;i<elapsed;++i) {
+        s.yz+=(goal-s.yz)*(1.0-exp(-0.2));
+        float change=s.y*(0.0385*@SPEED@)-t.y;
+        precise float advance=s.x+change;
+        t.y=(advance-s.x)-change;
+        s.x=advance;
+    }
+    t.x=float(now);
+    t.z=elapsed==0 ? min(0.05,t.z+max(0.0,frameTime)) : 0.0;
+    fppState=gl_FragCoord.x<1.0 ? s : t;
+}

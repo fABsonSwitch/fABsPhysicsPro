@@ -25,7 +25,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.30");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.31");
         return true;
     }
     bool enable() {
@@ -118,7 +118,7 @@ public:
         }
         ExportedOcean pack{};
         if (config.oceanPhysics && enableOceanTerrain(mod.getModDir(),pack)) {
-            mod.getLogger().info("Classic water enabled for the selected Arke pack");
+            mod.getLogger().info("{} water enabled for the selected Arke pack, ripple events {}",pack.fftSide ? "FFT" : "Classic",pack.ripples);
             if(pack.tickClock && (!enableWaterCamera() || !enableBoatRender(BoatRenderMode::Tilt))) {
                 disableWaterCamera();
                 disableOceanTerrain();

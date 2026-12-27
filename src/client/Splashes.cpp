@@ -1,5 +1,6 @@
 #include "BoatRegistry.h"
 #include "BoatWater.h"
+#include "OceanQuadProbe.h"
 #include "SnowTracks.h"
 #include "WeatherScene.h"
 #include "RippleBridge.h"
@@ -63,7 +64,7 @@ uint64_t markerSequence{},sentMarkers{};
 void emitRippleSignals(Level& level,Actor& camera) {
     ++markerSequence;
     auto const& events=weatherScene.ripples();
-    if(!settings.pack.tickClock || !settings.surface.oceanRipples || events.empty()) return;
+    if(!settings.pack.ripples || !settings.surface.oceanRipples || events.empty()) return;
     static HashedString const signal(ripple::markerEffect);
     auto client=ll::service::getClientInstance();
     if(!client || !client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(signal))
@@ -281,7 +282,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1),
                     rain, thunder, settings.pack, level.getTime());
         if (!settings.pack.tickClock) ocean.anchorAt(eye.x, eye.z);
-        else updateWaterCamera(*active,eye.x,eye.y,eye.z,settings.pack,ocean.waveState());
+        else updateWaterCamera(*active,eye.x,eye.y,eye.z,settings.pack,ocean.waveState(),ocean.spectrum());
     }
     bool const heave=active && settings.pack.tickClock;
     beginWaterActors(heave?active:nullptr,settings.oceanStickyEntities);
@@ -391,6 +392,15 @@ void resetScene() {
             s.seen,s.replaced,s.layoutSkipped,s.shapeSkipped,s.dataSkipped,s.regions,
             s.mode,s.positions,s.count,s.indices,s.metadata);
     }
+    if(settings.pack.tickClock) {
+        auto const q=oceanQuadStats();
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Ocean geometry samples {} supported {} faces {} up {} down {} mode {} begin {} positions {} count {} limit {} indices {} metadata {} channels {} flags {} lastFace {} order {} facing {} twoSided {}",
+            q.samples,q.supported,q.faces,q.up,q.down,q.mode,q.begin,q.positions,q.count,q.limit,q.indices,
+            q.metadata,q.channels,q.flags,q.lastFace,q.order,q.facing,q.twoSided);
+    }
+    if(settings.pack.fftSide) ll::mod::NativeMod::current()->getLogger().info(
+        "FFT contacts side {} active {} serial {}",settings.pack.fftSide,ocean.spectrum().active,ocean.spectrum().serial);
     if(sentMarkers) ll::mod::NativeMod::current()->getLogger().info("Ripple signals issued {}",sentMarkers);
     sentMarkers=markerSequence=0;
     pickAttempted=false;

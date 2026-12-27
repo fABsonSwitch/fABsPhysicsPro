@@ -3,6 +3,7 @@
 #include "WaveApi.h"
 #include "BoatPose.h"
 #include "SurfaceClock.h"
+#include "FftContacts.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -114,11 +115,14 @@ class BoatWater {
     std::uintptr_t dimension{};
     FppWaveStateV1 state{};
     SurfaceClock clock;
+    std::unique_ptr<fft::Contacts> contacts;
+    fft::Frame spectral{};
     FppWaveApiV1 const* api{};
     int anchorX{}, anchorZ{};
     bool anchored{};
     std::vector<PoseFrame> frames;
 public:
+    fft::Frame const& spectrum() const { return spectral; }
     FppWaveStateV1 const& waveState() const { return state; }
 
     void anchorAt(double x, double z) {
@@ -146,6 +150,15 @@ public:
             anchorX=pack.originX; anchorZ=pack.originZ;
             anchored=true;
             clock.update(state,*api,gameTime,rain,thunder);
+            if(pack.fftSide) {
+                if(!contacts) {
+                    fft::Settings profile;
+                    profile.resolution=int(pack.fftSide);
+                    profile.heading(pack.heading);
+                    contacts=std::make_unique<fft::Contacts>(profile);
+                }
+                spectral=contacts->advance(gameTime,rain,thunder);
+            }
         } else api->advance(&state, 1./20., rain, thunder);
         if (cache) cache->beginTick();
     }
@@ -181,7 +194,8 @@ public:
             float const weight = surfaceWeight(x,z,depth,texel);
             FppWavePointV1 point{x,y,z,anchorX,anchorZ,layer,weight};
             FppWaveSampleV1 value{};
-            return weight && api->sample(&state, &point, &value) ? value.offset : 0.;
+            float const amplitude=13.f*state.height_multiplier*state.height_factor;
+            return weight && fft::contact(spectral,point,amplitude,*api,state,value) ? value.offset : 0.;
         };
         double const center = height(p.x,p.y,p.z);
         auto& hull = hulls[id];
