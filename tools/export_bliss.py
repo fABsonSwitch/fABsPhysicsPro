@@ -136,7 +136,89 @@ uniform float thunderStrength;
                         r"void main\(\)\s*\{", pattern, 1)
 
 
-def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False, depth=False):
+def add_hull_mask(src, changed, count):
+    # Reserve a separate floating-point buffer in the Overworld entity pass.
+    # Store visible hull height relative to the camera. Unlike a screen-space
+    # silhouette alone this preserves water between the viewer and a deep boat.
+    for path in src.namelist():
+        if path.endswith((".glsl", ".vsh", ".fsh", ".properties")) and b"colortex23" in src.read(path):
+            raise ValueError("Bliss color target 23 is already used")
+    ids = "shaders/entity.properties"
+    props = src.read(ids).decode()
+    if "entity.19781=" in props:
+        raise ValueError("Boat entity mapping already in use")
+    woods = "oak spruce birch jungle acacia dark_oak mangrove cherry pale_oak".split()
+    names = ["boat", "chest_boat", "minecraft:boat", "minecraft:chest_boat",
+             "bamboo_raft", "bamboo_chest_raft"]
+    names.extend(wood + tail for wood in woods for tail in ("_boat", "_chest_boat"))
+    changed[ids] = props + "\nentity.19781=" + " ".join(names) + "\n"
+    for stage in ("vsh", "fsh"):
+        entry = "shaders/world0/gbuffers_entities." + stage
+        changed[entry] = insert_after(src.read(entry).decode(), "#define ENTITIES",
+                                      "\n#define FPP_HULL", 1)
+        path = "shaders/dimensions/all_solid." + stage
+        text = src.read(path).decode()
+        if text.count("void main()") != 1:
+            raise ValueError("Unexpected entity shader")
+        text = text.replace("void main()", """
+#ifdef FPP_HULL
+varying float fppHull;
+#endif
+void main()""")
+        if stage == "vsh":
+            point = text.rindex("}")
+            text = text[:point] + """
+#ifdef FPP_HULL
+    fppHull = entityId == 19781 ? 1.0 : 0.0;
+#endif
+""" + text[point:]
+        else:
+            targets = "/* RENDERTARGETS:1,8,15,2 */"
+            if text.count(targets) != 1:
+                raise ValueError("Unexpected entity render targets")
+            text = text.replace(targets, """
+#ifdef FPP_HULL
+    /* RENDERTARGETS:1,8,15,2,23 */
+    /*
+    const int colortex23Format = RGBA16F;
+    const bool colortex23Clear = true;
+    const vec4 colortex23ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+    */
+#else
+    /* RENDERTARGETS:1,8,15,2 */
+#endif""")
+            text = insert_after(text, r"gl_FragData\[2\] = vec4\(FlatNormals [^;]+;", """
+#ifdef FPP_HULL
+    vec3 hullView = toScreenSpace(gl_FragCoord.xyz*vec3(texelSize/RENDER_SCALE,1.0)
+                                  - vec3(vec2(tempOffset)*texelSize*0.5,0.0));
+    gl_FragData[4] = vec4(fppHull, (gbufferModelViewInverse * vec4(hullView, 1.0)).y,
+                          length(hullView), 1.0);
+#endif
+""", 1)
+        changed[path] = text
+    path = PROGRAM + "fsh"
+    text = changed[path].replace("uniform sampler2D colortex22;",
+                                 "uniform sampler2D colortex22;\nuniform sampler2D colortex23;")
+    changed[path] = insert_after(text, r"bool isWater = MATERIALS > 0\.99;", """
+#ifdef FPP_CLASSIC_SURFACE
+    if (isWater && isEyeInWater == 0) {
+        vec4 hull = texelFetch2D(colortex23, ivec2(gl_FragCoord.xy), 0);
+        if (hull.x > 0.99) {
+            vec3 ray = mat3(gbufferModelViewInverse) * viewPos;
+            float gap = ray.y + gbufferModelViewInverse[3].y - hull.y;
+            float travel = hull.z - length(viewPos);
+            // Include the overhead chase camera. At grazing angles retain
+            // the vertical limit so water in front of a boat stays visible.
+            bool above = hull.z < 7.0 && ray.y < -0.4 * length(ray);
+            if (travel >= -0.02 && travel <= 1.75 && gap >= -0.02
+                && (above || gap <= 0.5625)) discard;
+        }
+    }
+#endif
+""", count)
+
+
+def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False, depth=False, hull=False):
     if output_path.exists() or output_path.resolve() == input_path.resolve():
         raise FileExistsError("Choose an unused destination. Existing packs are preserved.")
     if not 0 <= detail <= 1:
@@ -184,6 +266,8 @@ void main() {
                 raise ValueError("Expected an unmodified Bliss water program")
             changed[ENTRY + stage] = insert_after(entry, r"#define OVERWORLD_SHADER", defines, 1)
             changed[PROGRAM + stage] = adapt(src.read(PROGRAM + stage).decode("utf-8"), stage, count, kernel)
+        if hull:
+            add_hull_mask(src, changed, count)
         with ZipFile(output_path, "x", compression=ZIP_DEFLATED) as dst:
             if depth:
                 dst.comment = struct.pack("<ii", *origin) + b"fABsPhysicsPro/Bliss-depth-v2"
@@ -202,5 +286,6 @@ if __name__ == "__main__":
     parser.add_argument("--detail", type=float, default=1.0)
     parser.add_argument("--probe", action="store_true", help="Instrument the final pass for a local QA capture")
     parser.add_argument("--depth", action="store_true", help="Read the native QA surface depth channel")
+    parser.add_argument("--hull", action="store_true", help="Use an entity mask for nearby boat interiors")
     args = parser.parse_args()
-    print(*export(args.source, args.destination, args.origin, args.detail, args.probe, args.depth), sep="\n")
+    print(*export(args.source, args.destination, args.origin, args.detail, args.probe, args.depth, args.hull), sep="\n")

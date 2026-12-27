@@ -7,12 +7,14 @@ This experimental exporter creates a separate shader pack for local testing. The
 From the project root, run the exporter with Python 3. Use the paths to your own pack and an unused destination. Place the output ZIP in Arke’s shaderpacks folder, refresh the list, select the new pack and apply. Select the original to restore its water.
 
 ```powershell
-python tools/export_bliss.py "Bliss-v2.1.2-3LR.zip" "Bliss-Classic.zip" --depth
+python tools/export_bliss.py "Bliss-v2.1.2-3LR.zip" "Bliss-Classic.zip" --depth --hull
 ```
 
 Install the dev.15 client or newer and keep `oceanPhysics` enabled. Restart Minecraft after selecting the generated ZIP or switching back to another pack. The client checks for the exporter's ZIP comment during startup. The startup log should include `Classic water enabled for the selected Arke pack`.
 
 Use `--origin X Z` for a fixed reference chunk origin. Default coordinates are 0 0. The optional `--detail` setting accepts 0 through 1. Geometry always uses 13 bands. Shading uses 13 through 48. The exporter refuses conflicting shader resources and an existing destination. Omitting `--depth` produces the older shader-only experiment with constant deep-water strength.
+
+The optional `--hull` argument adds a [boat mask](HULL-MASK.md) to the Overworld. It reserves color target 23 and entity mapping 19781. The mask is specific to this Bliss layout. Omit it on unsupported versions.
 
 ## What works
 
