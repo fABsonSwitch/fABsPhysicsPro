@@ -132,26 +132,30 @@ bool collect(Corners& out,Frame const& frame,BlockSource& world,BlockPos pos,
     halo.begin(reinterpret_cast<uintptr_t>(&world),haloEpoch.load(std::memory_order_acquire),
                frame.generation,frame.revision);
     unsigned reads=0,misses=0;
+    bool nearTrack=false;
     auto read=[&](st::Cell p)->std::optional<st::Input>{
         if(p[1]<low || p[1]>=high) return st::Input{};
         ++reads;
-        return halo.read(p,[&](st::Cell key) {
+        auto input=halo.read(p,[&](st::Cell key) {
             ++misses;
             BlockPos const at{key[0],key[1],key[2]};
             int const n=key==block ? layers : st::readSnow(world,at,world.getBlock(at),frame.style.snowyGround).layers;
             return st::Input{n,n?frame.tracks.find(key):nullptr};
         });
+        nearTrack|=input.track!=nullptr;
+        return input;
     };
     auto emit=[&](st::Quad const& q) {
-        // Preserve the game's face culling. A face absent from the stock block
-        // has no trustworthy atlas, lighting or occlusion template.
-        auto const* side=faces.select(q);
+        unsigned wall=3;
+        auto const* side=faces.select(q,nearTrack ? &wall : nullptr);
         if(!side) return;
         for(unsigned j=0;j<4;++j) {
             auto const& v=q[side->flip ? (4-j)%4 : j];
             auto p=v.position;
             for(int i=0;i<3;++i) p[i]-=block[i];
-            auto const w=side->weights(p,frame.style.resolution());
+            auto uv=p;
+            if(wall<3) uv[wall]=p[1];
+            auto const w=side->weights(uv,frame.style.resolution());
             auto const near=size_t(std::max_element(w.begin(),w.end())-w.begin());
             out.push_back({local+glm::vec3{p[0],p[1],p[2]},
                            glm::vec3{v.normal[0],v.normal[1],v.normal[2]},w,side->source,side->source+near});

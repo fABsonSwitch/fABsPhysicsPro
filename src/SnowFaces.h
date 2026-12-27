@@ -92,7 +92,11 @@ struct SnowFaces {
         return side.set(face,unsigned(constant),positive?1:-1,first,lo,hi);
     }
 
-    FaceProjection const* select(Quad const& q) const {
+    // A track can expose a wall that was culled between two snow blocks.
+    // Reuse the snow top's atlas and winding, projecting height onto its
+    // missing axis. Ordinary floor and ceiling culling is unchanged.
+    FaceProjection const* select(Quad const& q, unsigned* wall=nullptr) const {
+        if(wall) *wall=3;
         Face f;
         for(unsigned i=0;i<4;++i) f.position[i]=q[i].position;
         auto const d=f.direction();
@@ -101,7 +105,12 @@ struct SnowFaces {
         if(std::abs(d[2])>std::abs(d[axis])) axis=2;
         if(!(std::abs(d[axis])>1.e-10)) return nullptr;
         auto const& side=sides[2*axis+unsigned(d[axis]>0.)];
-        return side.valid ? &side : nullptr;
+        if(side.valid) return &side;
+        if(wall && axis!=1 && sides[3].valid) {
+            *wall=axis;
+            return &sides[3];
+        }
+        return nullptr;
     }
 };
 }

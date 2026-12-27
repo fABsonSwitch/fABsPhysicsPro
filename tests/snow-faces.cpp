@@ -65,6 +65,29 @@ int main() {
             ++surfaces;
         }
     }
+    // Internal sides are absent from the stock mesh of a continuous lane.
+    for(bool reverse:{true,false}) {
+        st::SnowFaces lane;
+        assert(lane.add(plane(1,true,.125,reverse),0));
+        for(unsigned axis:{0u,1u,2u}) for(bool positive:{true,false}) {
+            st::Quad cut{};
+            auto f=plane(axis,positive,.5,!positive);
+            for(int i=0;i<4;++i) cut[i].position=f.position[i];
+            unsigned wall=3;
+            auto projection=lane.select(cut,&wall);
+            if(axis==1) {
+                assert(bool(projection)==positive && wall==3);
+            } else {
+                assert(!lane.select(cut));
+                assert(projection && wall==axis && projection->flip==reverse);
+                auto p=cut[0].position;
+                p[axis]=0.;
+                auto base=projection->weights(p);
+                p[axis]=.5;
+                assert(projection->weights(p)!=base);
+            }
+        }
+    }
     st::SnowFaces invalid;
     auto face=plane(1,true,1.,false);
     face.position[1][1]=0.5;
