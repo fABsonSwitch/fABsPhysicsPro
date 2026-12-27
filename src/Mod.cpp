@@ -2,6 +2,7 @@
 #include "ll/api/mod/RegisterHelper.h"
 #ifdef LL_PLAT_C
 #include "client/Effects.h"
+#include "client/WaterLibrary.h"
 namespace physics_pro::dropped {bool start();bool stop();}
 #include "client/RagdollCapture.h"
 #include "client/ItemEffects.h"
@@ -38,7 +39,17 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.155");
+        auto& mod=*ll::mod::NativeMod::current();
+        constexpr auto version="0.1.0-dev.156";
+        mod.getLogger().info("fABs’ Physics Pro | Boat API v1 | {}",version);
+#ifdef LL_PLAT_C
+        try {
+            auto result=water_library::selectPack(mod.getModDir(),version);
+            if(!result.empty()) mod.getLogger().info("Water library: {}",result);
+        } catch(std::exception const& e) {
+            mod.getLogger().warn("Water library skipped: {}",e.what());
+        }
+#endif
         return true;
     }
     bool enable() {

@@ -1,4 +1,21 @@
-# Offline shader cache
+# Advanced water library
+
+On Windows with Arke 0.1.9, the client can select an adapted shader on startup. This is optional. A fresh installation leaves Arke alone until a local library is installed.
+
+1. Close Minecraft. From this checkout, prepare a new library with Python 3.12 or newer. The input folder contains your own shader packs. The optional local v190b JAR supplies textured foam.
+2. Place the generated `water-library` folder inside `mods/fABsPhysicsPro` next to the matching DLL. Keep the original ZIPs in Arke's shaderpacks folder.
+3. Select an original shader in Arke. On the next launch the client matches its file contents and selects `fABsPhysicsPro-Water.zip`. This single managed entry is reused. Changes to the selected original require a restart.
+4. To return to the original, set `enabled` to `false` in `water-library/index.json` and restart with the mod installed. Before uninstalling, check the original is selected.
+
+```powershell
+python -B tools/prepare_water.py "C:/local/arke/shaderpacks" "C:/local/water-library" --foam-jar "C:/local/physics-mod-pro-v190b.jar"
+```
+
+The library stores private exports and an index keyed by SHA-256. Rebuild it after updating Physics Pro or replacing shader files. Unknown sources stay unmodified. The client checks the selected original, generated data and existing managed entry before switching. Keep `water-selection.json` with the mod to identify the original. The managed entry uses its own Arke settings. Do not distribute generated packs.
+
+The native startup test used Bliss 3LR. Check each other profile in game. See [foam coverage measurements](FftCoverage.md) for the offscreen comparison.
+
+## Offline shader cache
 
 [shader_cache.py](../tools/shader_cache.py) prepares a separate shader ZIP under `build/shader-cache/` in this checkout. The CLI only reads the selected input pack and optional foam JAR. It does not install, select or reload shaders. It does not alter Arke, launch the game, run the supplied JAR or contact a network service. Keep generated archives private.
 

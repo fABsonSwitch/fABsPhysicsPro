@@ -45,7 +45,8 @@ float fppFftCoverage(vec2 point,float history,float depth) {
     vec2 uv=point*0.05;
     vec2 dx=dFdx(uv),dy=dFdy(uv);
     if(depth<=0.0 || history<=0.0) return 0.0;
-    float seconds=texelFetch2D(colortex22,ivec2(0),0).x;
+    vec4 clockState=texelFetch2D(colortex22,ivec2(0),0);
+    float seconds=clockState.x+clockState.y*texelFetch2D(colortex22,ivec2(1,0),0).z*(0.77*@SPEED@);
     float a=fppFftNoise(point*0.026+0.06*seconds);
     float b=fppFftNoise(point*0.024-0.07*seconds-40.0);
     float clear=1.0-clamp(0.75*max(a,b),0.0,1.0);
