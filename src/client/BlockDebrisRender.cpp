@@ -1,5 +1,6 @@
 #include "BlockDebrisRender.h"
 #include "RagdollCapture.h"
+#include "MobDraw.h"
 #include "BlockDebrisDraw.h"
 #include "BlockDebrisMining.h"
 #include "BlockDebrisParticles.h"
@@ -188,8 +189,17 @@ struct MobView {ScreenContext& screen;Vec3 const& target;Vec3 const& camera;};
 bool drawMob(void* context,ragdoll::native::Batch const& batch) {
     auto const& view=*static_cast<MobView*>(context);
     auto const& v=batch.vertices;
-    if(v.empty() || v.size()%6) return false;
     particles::Build built;
+    if(batch.triangulated) {
+        std::vector<particles::Build> chunks;
+        if(!particles::mob::batches(chunks,v,batch.tagged)) return false;
+        for(auto const& chunk:chunks) {
+            if(particles::submit(view.screen,view.target,view.camera,*batch.texture,batch.definition,chunk).result!=
+               particles::Result::Submitted) return false;
+        }
+        return true;
+    }
+    if(v.empty() || v.size()%6) return false;
     built.faces.reserve(v.size()/6);
     for(size_t i=0;i<v.size();i+=6) {
         // Native model cubes emit two ordered triangles per face: ABC, ACD.
@@ -201,7 +211,7 @@ bool drawMob(void* context,ragdoll::native::Batch const& batch) {
         auto right=x.unit(),normal=x.cross(y).unit(),up=normal.cross(right);
         if((a.position+c.position-b.position-d.position).sq()>1.e-9) return false;
         particles::Sprite face{(a.position+c.position)*.5,right,up,normal,a.color,
-            std::sqrt(x.sq()),y.dot(up),1.,a.uv,c.uv};
+            std::sqrt(x.sq()),y.dot(up),a.alpha,a.uv,c.uv};
         if(!particles::valid(face)) return false;
         built.faces.push_back(face);
     }

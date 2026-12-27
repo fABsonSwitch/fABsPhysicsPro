@@ -29,7 +29,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.74");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.80");
         return true;
     }
     bool enable() {
@@ -43,6 +43,8 @@ public:
             int version=1;
             bool ragdolls=false;
             bool breakable=false;
+            int mobPhysicsType=-1;
+            bool mobTriangleShader=false;
             float jointBreakForce=1.f;
         } mobs;
         struct Detail {
@@ -82,7 +84,21 @@ public:
         try {
             auto const path = mod.getConfigDir() / "config.json";
             std::filesystem::create_directories(path.parent_path());
-            if (!ll::config::loadConfig(config, path) || !ll::config::loadConfig(mobs, mod.getConfigDir() / "mobs.json")) {
+            // New v1 options are additive. Keep old files and user choices intact.
+            auto loadMobs=[&] {
+                using Json=nlohmann::ordered_json;
+                auto const file=mod.getConfigDir()/"mobs.json";
+                if(!std::filesystem::exists(file)) return ll::config::saveConfig(mobs,file);
+                auto content=ll::file_utils::readFile(file);
+                if(!content || content->empty()) return false;
+                auto data=ll::config::ParseType<Json>{}(*content);
+                if(!data.is_object() || data.value("version",0)!=1) return false;
+                auto merged=ll::reflection::serialize<Json>(mobs).value();
+                merged.update(data);
+                ll::reflection::deserialize(mobs,merged).value();
+                return true;
+            };
+            if (!ll::config::loadConfig(config, path) || !loadMobs()) {
                 mod.getLogger().error("Cannot read version 1 boat or mob settings. File left unchanged.");
                 return false;
             }
@@ -186,7 +202,7 @@ public:
 #endif
         if (!debris::collapse::enable()) {disable();return false;}
 #ifdef LL_PLAT_C
-        if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce))) {disable();return false;}
+        if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce,mobs.mobPhysicsType,mobs.mobTriangleShader && pack.tickClock && pack.triangles))) {disable();return false;}
 #endif
         enableBoats();
         return true;

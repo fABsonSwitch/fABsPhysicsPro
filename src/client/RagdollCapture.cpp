@@ -1,6 +1,8 @@
 #include "RagdollCapture.h"
 #include "RagdollRoles.h"
 #include "RagdollPolicy.h"
+#include "MobFragments.h"
+#include <fstream>
 #include "BlockDebrisClient.h"
 #include "mc/deps/minecraft_renderer/game/ShadowContext.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
@@ -43,6 +45,7 @@ struct Segment {
     Vec pivot;
     std::vector<Face> faces;
     unsigned surface;
+    std::vector<Vec> sizes;
 };
 struct Pose {
     uint64_t actor{};
@@ -55,6 +58,10 @@ struct Pose {
 struct Request {uint64_t id;Actor* actor;};
 std::atomic_bool enabled{};
 Settings defaults;
+fragments::Patterns patterns;
+int configuredMode{};
+bool trianglePack{},worldTriangles{};
+std::atomic_uint64_t originalCubes{},loosePieces{},fracturedFrames{},drawFailures{};
 bool hooked{},replacement{};
 std::atomic_uint busy{};
 std::atomic_uint64_t submissions{},dying{},captured{},invalid{};
@@ -175,10 +182,18 @@ bool collect(Actor& actor,Pose& pose,float alpha) {
                 auto const x=row(0)*axes.x,z=row(2)*axes.z;
                 return Vec{c*x+s*z,(24.-row(1))*axes.y,s*x-c*z}*unit;
             };
-            Segment segment{name,transform({}),{},layer};
+            Segment segment{name,transform({}),{},layer,{}};
             if(pose.parts.size()>=128 || part.mCubes->size()>128) return false;
             for(auto const& cube:*part.mCubes) {
                 auto const& o=*cube.mOrigin;auto const& size=*cube.mSize;
+                // v190b discards incomplete cuboids in loose modes. Keep
+                // the remaining part geometry and all articulated faces.
+                if(configuredMode>=1 && configuredMode<=3) {
+                    bool complete=true;
+                    for(unsigned side=0;side<6;++side) complete&=(*cube.mFaceData)[side].mFaceValid;
+                    if(!complete) continue;
+                    segment.sizes.push_back(Vec{size.x,size.y,size.z}*(1./16.));
+                }
                 auto const& cp=*cube.mCubePivot;auto const& r=*cube.mRotation;
                 Vec const center{cp.x-p.x,p.y-cp.y,cp.z-p.z};
                 std::array<Vec,8> points{};
@@ -212,6 +227,8 @@ struct Body {
     std::shared_ptr<::ActorResourceDefinition> definition;
     mesh::Mesh model;
     Dynamics simulation;
+    std::optional<fragments::Model> fragmentsModel;
+    bool fractured{};
     std::vector<std::shared_ptr<mce::TexturePtr const>> textures;
     float time{};
     uint64_t lastDraw{};
@@ -224,10 +241,14 @@ uint64_t clockTick{};
 debris::native::Terrain terrain;
 std::shared_ptr<Body> bindPose(Pose const& pose,std::string_view type) {
     if(pose.textures.empty() || std::any_of(pose.textures.begin(),pose.textures.end(),[](auto const& t){return !t;})) return {};
-    std::vector<std::vector<mesh::Face>> faces(pose.parts.size());
+    std::vector<std::vector<mesh::Face>> faces;
+    faces.reserve(pose.parts.size());
     std::vector<mesh::Source> sources;
+    std::vector<fragments::Cuboid> cubes;
+    bool const independent=configuredMode==1 || configuredMode==2;
     for(auto const& part:pose.parts) {
-        auto& section=faces[sources.size()];
+        auto& section=faces.emplace_back();
+        section.reserve(part.faces.size());
         for(auto const& f:part.faces) {
             mesh::Face face;
             face.texture=part.surface;
@@ -235,18 +256,34 @@ std::shared_ptr<Body> bindPose(Pose const& pose,std::string_view type) {
                 face.vertices[j]={f.points[j],{},f.u+((j==1 || j==2)?f.w:0),f.v+(j>=2?f.h:0)};
             section.push_back(face);
         }
-        sources.push_back({part.name,part.pivot,section});
+        if(independent) {
+            if(section.size()!=part.sizes.size()*6) return {};
+            for(size_t i=0;i<part.sizes.size();++i)
+                cubes.push_back({std::span<mesh::Face const>{section}.subspan(i*6,6),part.sizes[i]});
+        } else sources.push_back({part.name,part.pivot,section});
     }
     auto body=std::make_shared<Body>();
-    auto mapping=roles::map(type,sources);
     auto const settings=defaults;
-    if(!mapping || !mapping->bind(body->model,settings) || body->model.triangleCount()>4096) return {};
     body->id=pose.actor;
     body->textures=pose.textures;
     body->definition=pose.definition;
-    auto seeds=body->model.seeds(pose.position);
     std::minstd_rand random(unsigned(body->id^(body->id>>32))^0x610edab1u);
     auto unit=[&](){return std::generate_canonical<float,24>(random);};
+    if(independent) {
+        auto& model=body->fragmentsModel.emplace();
+        if(!model.bind(fragments::Mode(configuredMode),cubes,settings,.5f,unit,&patterns) ||
+           !body->simulation.initialize(model.rig(),model.seeds(pose.position))) return {};
+        auto const pieces=model.parts();
+        body->fractured=std::adjacent_find(pieces.begin(),pieces.end(),[](auto const& a,auto const& b) {
+            return a.cuboid==b.cuboid;
+        })!=pieces.end();
+        originalCubes+=cubes.size();
+        loosePieces+=model.parts().size();
+        return body;
+    }
+    auto mapping=roles::map(type,sources);
+    if(!mapping || !mapping->bind(body->model,settings) || body->model.triangleCount()>4096) return {};
+    auto seeds=body->model.seeds(pose.position);
     body->time=sampleLifetime(settings,unit(),.5).value_or(0.f);
     if(!policy::applyLaunch(body->model.rig(),seeds,pose.velocity,unit)) return {};
     if(!body->simulation.initialize(body->model.rig(),seeds)) return {};
@@ -329,12 +366,18 @@ void tick(::Dimension* dimension,uintptr_t level) {
     if(!dimension) return;
     current=level;
     dimensionId=id;
+    worldTriangles=trianglePack && int(dimension->getDimensionId())==0;
     ++clockTick;
     if(active.empty()) return;
     auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
     std::erase_if(active,[&](auto const& body) {
-        body->time=policy::tick(body->time,.05);
-        if(policy::expired(body->time)) return true;
+        if(auto& model=body->fragmentsModel) {
+            model->advanceTime(.05);
+            if(model->expired()) return true;
+        } else {
+            body->time=policy::tick(body->time,.05);
+            if(policy::expired(body->time)) return true;
+        }
         auto stats=body->simulation.advance(.05,scene,{},true);
         separated+=stats.broken;
         steps+=stats.steps;
@@ -359,14 +402,20 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
             batches[i].texture=body->textures[i];
             batches[i].definition=body->definition;
         }
-        auto const fade=policy::appearance(body->time);
-        bool ok=body->model.draw(body->simulation,partial,[&](mesh::Triangle const& triangle) {
-            auto& vertices=batches[triangle.texture].vertices;
+        auto emit=[&](mesh::Triangle const& triangle,Vec tint,float opacity) {
+            auto& batch=batches[triangle.texture];
+            batch.triangulated=body->fractured;
+            batch.tagged=worldTriangles;
             for(auto const& v:triangle.vertices) {
                 double const light=.72+.28*std::abs(v.normal.y);
-                vertices.push_back({v.position,v.normal,{light,light,light},{v.u,v.v},1.});
+                batch.vertices.push_back({v.position,v.normal,tint*light,{v.u,v.v},opacity});
             }
-        },fade.scale);
+        };
+        bool ok=body->fragmentsModel ?
+            body->fragmentsModel->draw(body->simulation,partial,emit) :
+            body->model.draw(body->simulation,partial,[&](auto const& triangle) {
+                emit(triangle,{1,1,1},1.f);
+            },policy::appearance(body->time).scale);
         lock.unlock();
         bool drew=false;
         for(auto const& batch:batches) if(!batch.vertices.empty()) {
@@ -375,12 +424,36 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
         }
         lock.lock();
         if(current!=level) break;
-        if(ok && drew) {body->lastDraw=now;++submitted;}
+        if(ok && drew) {
+            body->lastDraw=now;
+            ++submitted;
+            if(body->fractured) ++fracturedFrames;
+        } else if(!ok) ++drawFailures;
     }
 }
-bool start(bool breakable,float threshold) {
+bool start(bool breakable,float threshold,int mode,bool tagged) {
     if(!std::isfinite(threshold)) return false;
-    defaults.mode=breakable?Mode::Breakable:Mode::Articulated;
+    if(mode==-1) mode=breakable?6:0;
+    if(mode==4) return true;
+    if(mode!=0 && mode!=1 && mode!=2 && mode!=6) return false;
+    configuredMode=mode;
+    trianglePack=tagged;
+    defaults.mode=mode==6?Mode::Breakable:Mode::Articulated;
+    if(mode==2) {
+        auto& mod=*ll::mod::NativeMod::current();
+        auto const dir=mod.getConfigDir()/"mob-fractures";
+        patterns={};
+        unsigned imported=0;
+        for(unsigned i=0;i<3;++i) {
+            auto const file=dir/("physics_shattered_little_"+std::to_string(i+1)+".obj");
+            std::ifstream input(file,std::ios::binary|std::ios::ate);
+            if(!input || input.tellg()<=0 || input.tellg()>65536) continue;
+            std::string data(size_t(input.tellg()),' ');
+            input.seekg(0);
+            if(input.read(data.data(),std::streamsize(data.size())) && patterns.load(i,data)) ++imported;
+        }
+        mod.getLogger().info("Mob fracture patterns {} of 3 imported, triangle shader {}",imported,tagged);
+    }
     defaults.jointBreakForce=threshold;
     if(!hooked) hooked=Capture::hook()>=0;
     if(hooked && !replacement) replacement=Replace::hook()>=0;
@@ -395,6 +468,8 @@ bool stop() {
     hooked=false;
     if(busy.load()) return false;
     reset();
+    ll::mod::NativeMod::current()->getLogger().info("Mob mode {} cubes {} parts {} fracture draws {} draw failures {}",
+        configuredMode,originalCubes.load(),loosePieces.load(),fracturedFrames.load(),drawFailures.load());
     ll::mod::NativeMod::current()->getLogger().info("Death capture submitted {} dying {} captured {} invalid {} accepted {} draws {} hidden {} steps {} contacts {} dropped {} broken {}",
         submissions.load(),dying.load(),captured.load(),invalid.load(),accepted.load(),submitted.load(),hidden.load(),steps.load(),contacts.load(),failed.load(),separated.load());
     return true;

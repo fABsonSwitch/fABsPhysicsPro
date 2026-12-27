@@ -11,8 +11,9 @@ struct Batch {
     std::shared_ptr<::ActorResourceDefinition> definition;
     std::shared_ptr<mce::TexturePtr const> texture;
     std::vector<debris::draw::Vertex> vertices;
+    bool triangulated{},tagged{};
 };
-bool start(bool breakable,float threshold);
+bool start(bool breakable,float threshold,int mode,bool tagged);
 bool stop();
 void tick(::Dimension* dimension,uintptr_t level);
 void reset();
