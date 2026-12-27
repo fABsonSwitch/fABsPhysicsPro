@@ -1,6 +1,10 @@
 #include "BlockDebrisRender.h"
 #include "RagdollCapture.h"
 #include "MobDraw.h"
+#include "mc/client/game/IClientInstance.h"
+#include "mc/client/renderer/TextureGroup.h"
+#include "mc/deps/core/file/PathView.h"
+#include "mc/deps/core_graphics/TextureSetLayerType.h"
 #include "BlockDebrisDraw.h"
 #include "BlockDebrisMining.h"
 #include "BlockDebrisParticles.h"
@@ -185,7 +189,7 @@ void submit(ScreenContext& screen,mce::TexturePtr const& atlas,std::vector<draw:
     r.front=v.position.dot({forward.x,forward.y,forward.z});
 }
 
-struct MobView {ScreenContext& screen;Vec3 const& target;Vec3 const& camera;};
+struct MobView {ScreenContext& screen;Vec3 const& target;Vec3 const& camera;IClientInstance& client;};
 bool drawMob(void* context,ragdoll::native::Batch const& batch) {
     auto const& view=*static_cast<MobView*>(context);
     auto const& v=batch.vertices;
@@ -214,6 +218,15 @@ bool drawMob(void* context,ragdoll::native::Batch const& batch) {
             std::sqrt(x.sq()),y.dot(up),a.alpha,a.uv,c.uv};
         if(!particles::valid(face)) return false;
         built.faces.push_back(face);
+    }
+    if(batch.solid) {
+        auto group=view.client.getTextureGroup();
+        if(!group) return false;
+        auto white=group->getTexture(::ResourceLocation{::Core::PathView("textures/ui/white")},
+                                     false,{},cg::TextureSetLayerType::Color);
+        if(!white.mClientTexture || white.mClientTexture->mIsMissingTexture==IsMissingTexture::Yes) return false;
+        return particles::submit(view.screen,view.target,view.camera,white,batch.definition,built).result==
+            particles::Result::Submitted;
     }
     return particles::submit(view.screen,view.target,view.camera,*batch.texture,batch.definition,built).result==
         particles::Result::Submitted;
@@ -269,7 +282,7 @@ LL_TYPE_INSTANCE_HOOK(
             auto& stack=screen.camera.worldMatrixStack.get();
             if(!screen.tessellator.mTessellating && !stack.stack->empty() && *stack.top()._m==glm::mat4(1.f)) {
                 auto const& camera=ctx.mImpl->mCameraPosition.get();
-                MobView mobView{screen,ctx.mImpl->mCameraTargetPosition.get(),camera};
+                MobView mobView{screen,ctx.mImpl->mCameraTargetPosition.get(),camera,ctx.mClientInstance};
                 ragdoll::native::render(level,{camera.x,camera.y,camera.z},ctx.mFrameAlpha,&mobView,drawMob);
             }
             if(!hasBodies && weather_particles::levelKey()!=level) return;

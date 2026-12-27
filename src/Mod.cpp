@@ -29,7 +29,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.80");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.82");
         return true;
     }
     bool enable() {
@@ -46,6 +46,7 @@ public:
             int mobPhysicsType=-1;
             bool mobTriangleShader=false;
             float jointBreakForce=1.f;
+            float jointBlood=1.f;
         } mobs;
         struct Detail {
             int version = 1;
@@ -202,7 +203,7 @@ public:
 #endif
         if (!debris::collapse::enable()) {disable();return false;}
 #ifdef LL_PLAT_C
-        if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce,mobs.mobPhysicsType,mobs.mobTriangleShader && pack.tickClock && pack.triangles))) {disable();return false;}
+        if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce,mobs.mobPhysicsType,mobs.mobTriangleShader && pack.tickClock && pack.triangles,mobs.jointBlood))) {disable();return false;}
 #endif
         enableBoats();
         return true;

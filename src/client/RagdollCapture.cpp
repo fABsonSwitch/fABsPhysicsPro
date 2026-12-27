@@ -2,6 +2,8 @@
 #include "RagdollRoles.h"
 #include "RagdollPolicy.h"
 #include "MobFragments.h"
+#include "JointBlood.h"
+#include "BlockDebrisSprites.h"
 #include <fstream>
 #include "BlockDebrisClient.h"
 #include "mc/deps/minecraft_renderer/game/ShadowContext.h"
@@ -234,6 +236,12 @@ struct Body {
     uint64_t lastDraw{};
 };
 std::vector<std::shared_ptr<Body>> active;
+struct Spray {
+    std::shared_ptr<::ActorResourceDefinition> definition;
+    blood::Burst drops;
+};
+std::vector<Spray> sprays;
+std::atomic_uint64_t bloodPieces{},bloodDraws{},bloodFailures{};
 std::atomic_uintptr_t current{};
 uintptr_t dimensionId{};
 std::atomic_uint64_t separated{},visible{},submitted{},hidden{},steps{},contacts{},failed{},accepted{};
@@ -245,7 +253,7 @@ std::shared_ptr<Body> bindPose(Pose const& pose,std::string_view type) {
     faces.reserve(pose.parts.size());
     std::vector<mesh::Source> sources;
     std::vector<fragments::Cuboid> cubes;
-    bool const independent=configuredMode==1 || configuredMode==2;
+    bool const independent=configuredMode>=1 && configuredMode<=3;
     for(auto const& part:pose.parts) {
         auto& section=faces.emplace_back();
         section.reserve(part.faces.size());
@@ -346,6 +354,7 @@ LL_TYPE_INSTANCE_HOOK(
 }
 void clear() {
     active.clear();
+    sprays.clear();
     recent.fill(0);
     cursor=0;
     visible=0;
@@ -368,8 +377,16 @@ void tick(::Dimension* dimension,uintptr_t level) {
     dimensionId=id;
     worldTriangles=trianglePack && int(dimension->getDimensionId())==0;
     ++clockTick;
-    if(active.empty()) return;
+    if(active.empty() && sprays.empty()) return;
     auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
+    size_t available=partCap;
+    std::erase_if(sprays,[&](auto& spray) {
+        auto stats=spray.drops.advance(.05,scene);
+        if(stats.invalid || stats.overflow || stats.unavailable) {++bloodFailures;return true;}
+        if(spray.drops.expired()) return true;
+        available-=spray.drops.particles().size();
+        return false;
+    });
     std::erase_if(active,[&](auto const& body) {
         if(auto& model=body->fragmentsModel) {
             model->advanceTime(.05);
@@ -382,11 +399,26 @@ void tick(::Dimension* dimension,uintptr_t level) {
         separated+=stats.broken;
         steps+=stats.steps;
         contacts+=stats.contacts;
-        if(!stats.invalid && !stats.overflow && !stats.unavailable) return false;
+        if(!stats.invalid && !stats.overflow && !stats.unavailable) {
+            if(stats.broken && defaults.mode==Mode::BreakableBlood && available) {
+                std::minstd_rand rng(unsigned(body->id ^ (clockTick*0x9e3779b9u)));
+                auto unit=[&]{return std::generate_canonical<float,24>(rng);};
+                Spray spray{body->definition,{}};
+                blood::Limits limits;
+                limits.maxParticles=available;
+                if(spray.drops.spawn(body->simulation.breaks(),defaults,unit,limits)) {
+                    auto const count=spray.drops.particles().size();
+                    bloodPieces+=count;
+                    available-=count;
+                    sprays.push_back(std::move(spray));
+                }
+            }
+            return false;
+        }
         ++failed;
         return true;
     });
-    visible=active.size();
+    visible=active.size()+sprays.size();
 }
 void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw) {
     if(!enabled || !visible || !camera.valid() || !(partial>=0. && partial<=1.)) return;
@@ -430,16 +462,33 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
             if(body->fractured) ++fracturedFrames;
         } else if(!ok) ++drawFailures;
     }
+    if(current!=level || sprays.empty()) return;
+    Batch particles;
+    particles.definition=sprays.front().definition;
+    particles.solid=true;
+    for(auto const& spray:sprays) {
+        if(!spray.drops.draw(partial,[&](mesh::Triangle const& triangle,Vec tint,float opacity) {
+            for(auto const& v:triangle.vertices)
+                particles.vertices.push_back({v.position,v.normal,tint*debris::particles::directional(v.normal),
+                    {.49+.02*v.u,.49+.02*v.v},opacity});
+        })) {++bloodFailures;return;}
+    }
+    lock.unlock();
+    if(!particles.vertices.empty()) {
+        if(draw(context,particles)) ++bloodDraws;
+        else ++bloodFailures;
+    }
 }
-bool start(bool breakable,float threshold,int mode,bool tagged) {
-    if(!std::isfinite(threshold)) return false;
+bool start(bool breakable,float threshold,int mode,bool tagged,float intensity) {
+    if(!std::isfinite(threshold) || !std::isfinite(intensity)) return false;
     if(mode==-1) mode=breakable?6:0;
     if(mode==4) return true;
-    if(mode!=0 && mode!=1 && mode!=2 && mode!=6) return false;
+    if(mode<0 || mode>7 || mode==5) return false;
     configuredMode=mode;
     trianglePack=tagged;
-    defaults.mode=mode==6?Mode::Breakable:Mode::Articulated;
-    if(mode==2) {
+    defaults.mode=mode==7?Mode::BreakableBlood:mode==6?Mode::Breakable:Mode::Articulated;
+    defaults.jointBlood=intensity;
+    if(mode==2 || mode==3) {
         auto& mod=*ll::mod::NativeMod::current();
         auto const dir=mod.getConfigDir()/"mob-fractures";
         patterns={};
@@ -468,6 +517,8 @@ bool stop() {
     hooked=false;
     if(busy.load()) return false;
     reset();
+    ll::mod::NativeMod::current()->getLogger().info("Joint particles {} draws {} failures {}",
+        bloodPieces.load(),bloodDraws.load(),bloodFailures.load());
     ll::mod::NativeMod::current()->getLogger().info("Mob mode {} cubes {} parts {} fracture draws {} draw failures {}",
         configuredMode,originalCubes.load(),loosePieces.load(),fracturedFrames.load(),drawFailures.load());
     ll::mod::NativeMod::current()->getLogger().info("Death capture submitted {} dying {} captured {} invalid {} accepted {} draws {} hidden {} steps {} contacts {} dropped {} broken {}",
