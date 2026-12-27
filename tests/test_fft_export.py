@@ -16,6 +16,8 @@ import export_fft as fft
 def run_gpu(exe, folder, z, first, size, heading):
     for i, name in enumerate(("rows.csh", "columns.csh", "surface.csh")):
         (folder / name).write_bytes(z.read(f"shaders/world0/deferred{first+i}.csh"))
+    for suffix in ("a", "b"):
+        (folder / f"mip-{suffix}.csh").write_bytes(z.read(f"shaders/world0/deferred{first+2}_{suffix}.csh"))
     (folder / "clock.fsh").write_bytes(z.read("shaders/world0/deferred4.fsh"))
     (folder / "clock.vsh").write_bytes(z.read("shaders/world0/deferred4.vsh"))
     common = """#version 430 compatibility
@@ -70,7 +72,7 @@ def check(source, jars, gpu):
                 assert z.testzip() is None and len(z.namelist()) == len(set(z.namelist()))
                 assert z.read(fft.ripples.FINAL) == src.read(fft.ripples.FINAL)
                 props = z.read(fft.PROPS).decode()
-                assert props.count("image.fppFft") == 4
+                assert props.count("image.fppFft") == 5
                 assert f"false false {size+2} {4*(size+2)}" in props
                 assert ("image.fppRippleA" in props) == bool(i)
                 if i:

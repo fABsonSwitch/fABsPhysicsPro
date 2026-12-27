@@ -31,3 +31,5 @@ Inspect `debris::renderStats()` after breaking a stone block. The observer's not
 ## Client observations
 
 Dev.42 rendered whole, fractured, crumbled and fading particle bodies in the stock client. Textures appeared too dark at noon. With Bliss 3LR under Arke 0.1.9, the original draws were invisible. Dev.45 captures a terrain atlas view in the block pass, then submits after the modern particle renderer using its camera. Of 403 particle passes with live bodies, 401 submitted geometry. No additional debris was visible under Bliss. A vanilla destruction event still produced stock chips. The shader path and daylight lighting remain open. Keep this feature disabled for normal play.
+
+Dev.45p and dev.46 use the particle atlas path. Gold fragments were visible on Bliss 3LR with this path. The renderer still uses box faces for irregular fragments. The earlier stock test predates the material change.

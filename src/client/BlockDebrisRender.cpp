@@ -1,6 +1,7 @@
 #include "BlockDebrisRender.h"
 #include "BlockDebrisDraw.h"
 #include "BlockDebrisMining.h"
+#include "BlockDebrisParticles.h"
 #include "mc/client/particlesystem/particle/ParticleRenderData.h"
 #include "mc/client/particlesystem/particle/ParticleRenderer.h"
 #include "ll/api/memory/Hook.h"
@@ -45,7 +46,9 @@ enum Layer : size_t {Opaque,Cutout,Blend,LayerCount};
 constexpr char const* materials[LayerCount]={"particles_opaque","particles_alpha","particles_blend"};
 struct Key {std::string name;uint32_t data;bool white{};uint32_t color{};unsigned tint{};};
 struct Frame {
+    bool nether{};
     uintptr_t level{};
+    std::weak_ptr<::ActorResourceDefinition> resources;
     std::vector<draw::Instance> instances;
     std::vector<draw::Skin> skins;
     std::vector<Key> keys;
@@ -85,6 +88,9 @@ std::atomic_uint inFlight{};
 bool installed=false;
 struct Busy { Busy(){++inFlight;} ~Busy(){--inFlight;} };
 bool particleInstalled=false;
+std::array<uint64_t,7> spriteResults{};
+uint64_t spriteFaces{},spriteBodies{},spriteSkipped{},spriteApprox{},spriteErrors{},spritePlayer{},spriteOther{};
+std::atomic_uint64_t spriteInner{};
 
 draw::Skin resolveSkin(Key& key) {
     draw::Skin skin{};
@@ -233,6 +239,7 @@ LL_TYPE_INSTANCE_HOOK(
     ::Vec3 const& cameraPos,::ParticleRenderData const& data
 ) {
     Busy guard;
+    if(particles::drawing) {++spriteInner;origin(screen,target,cameraPos,data);return;}
     origin(screen,target,cameraPos,data);
     auto const state=mode.load();
     if(state!=RenderMode::Atlas && state!=RenderMode::Observe) return;
@@ -245,6 +252,25 @@ LL_TYPE_INSTANCE_HOOK(
     auto view=currentAtlas.exchange({});
     if(!view) {++noView;return;}
     if(view->client!=unsigned(screen.subClientId) || view->level!=frame->level) {++wrongView;return;}
+    if(state==RenderMode::Atlas) {
+        try {
+            ++passes;
+            auto result=particles::render(screen,target,cameraPos,view->texture,frame->resources.lock(),
+                                          frame->instances,frame->skins,view->partial,false,frame->nether);
+            if(result.result==particles::Result::Submitted) {++submitted;vertices+=result.count*4;}
+            else ++unavailable;
+            std::lock_guard lock(diagnosticLock);
+            ++spriteResults[size_t(result.result)];
+            spriteFaces+=result.count;spriteBodies+=result.bodies;
+            spriteSkipped+=result.skipped;spriteApprox+=result.approximated;
+
+        } catch(std::exception const&) {
+            ++rejected;
+            std::lock_guard lock(diagnosticLock);
+            ++spriteErrors;
+        }
+        return;
+    }
     try {drawFrame(screen,*view,cameraPos,*frame,state);} catch(std::exception const&) {++rejected;}
 }
 }
@@ -278,6 +304,11 @@ std::string renderDiagnostics() {
     std::ostringstream out;
     out.precision(4);
     std::lock_guard lock(diagnosticLock);
+    out<<" [spriteStatus";
+    for(auto n:spriteResults) out<<' '<<n;
+    out<<" inner="<<spriteInner.load()<<" player="<<spritePlayer<<" other="<<spriteOther
+       <<" bodies="<<spriteBodies<<" faces="<<spriteFaces<<" skipped="<<spriteSkipped
+       <<" approx="<<spriteApprox<<" errors="<<spriteErrors<<']';
     out<<" [atlasCaptures="<<captured.load()<<" modern="<<modern.load()<<" empty="<<emptyPasses.load()
        <<" noAtlas="<<noView.load()<<" differentView="<<wrongView.load()<<']';
     for(size_t i=0;i<records.size();++i) {
@@ -299,6 +330,24 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
     auto old=latest.load();
     auto frame=std::make_shared<Frame>();
     frame->level=reinterpret_cast<uintptr_t>(&player.getLevel());
+    frame->nether=int(player.getDimensionId())==1;
+    auto definition=particles::definition(player);
+    bool const fromPlayer=bool(definition);
+    if(!definition && old && old->level==frame->level) definition=old->resources.lock();
+    if(!definition) {
+        unsigned checked=0;
+        for(auto* actor:player.getLevel().getRuntimeActorList()) {
+            if(++checked>24) break;
+            if(!actor || actor==&player || !actor->isAlive() || &actor->getDimension()!=&player.getDimension()) continue;
+            definition=particles::definition(*actor);
+            if(definition) break;
+        }
+    }
+    if(definition) {
+        std::lock_guard lock(diagnosticLock);
+        if(fromPlayer) ++spritePlayer;else ++spriteOther;
+        frame->resources=definition;
+    }
     auto& keys=frame->keys;
     std::vector<Animation> animations;
     auto const eye=player.getEyePos();

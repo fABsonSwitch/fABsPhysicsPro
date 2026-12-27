@@ -26,18 +26,30 @@ vec3 fppFftVertex(vec2 p,float weight) {
 }
 #else
 uniform sampler2D fppFftNormals;
-vec3 fppFftTap(vec2 uv,float layer) {
-    return texture2DLod(fppFftNormals,fppFftTexel(uv,layer),0.0).xyz;
+uniform sampler2D fppFftMip;
+vec3 fppFftLod(vec2 uv,float layer,float level) {
+    if(level<.5) return texture2DLod(fppFftNormals,fppFftTexel(uv,layer),0.0).xyz;
+    float width=fppFftN*exp2(-level);
+    float span=fppFftN-1.0+2.0*@LAST@.0;
+    vec2 p=fract(uv)*width+1.0;
+    p.y+=layer*span+fppFftN-2.0*width+2.0*(level-1.0);
+    return texture2DLod(fppFftMip,p/vec2(fppFftN*.5+2.0,4.0*span),0.0).xyz;
 }
-vec3 fppFftCubic(vec2 uv,float layer) {
+vec3 fppFftTap(vec2 uv,float layer,float lod) {
+    float low=floor(lod);
+    vec3 first=fppFftLod(uv,layer,low);
+    if(lod==low) return first;
+    return mix(first,fppFftLod(uv,layer,low+1.0),lod-low);
+}
+vec3 fppFftCubic(vec2 uv,float layer,float lod) {
     vec2 q=fract(uv)*fppFftN-0.5;
     vec2 a=fract(q),b=1.0-a;
     vec2 l=b*b*b/6.0,r=a*a*a/6.0;
     vec2 left=l+(4.0-6.0*a*a+3.0*a*a*a)/6.0;
     vec2 low=(floor(q)+0.5-l/left)/fppFftN;
     vec2 high=(floor(q)+1.5+r/(1.0-left))/fppFftN;
-    vec3 bottom=mix(fppFftTap(vec2(high.x,low.y),layer),fppFftTap(low,layer),left.x);
-    vec3 top=mix(fppFftTap(high,layer),fppFftTap(vec2(low.x,high.y),layer),left.x);
+    vec3 bottom=mix(fppFftTap(vec2(high.x,low.y),layer,lod),fppFftTap(low,layer,lod),left.x);
+    vec3 top=mix(fppFftTap(high,layer,lod),fppFftTap(vec2(low.x,high.y),layer,lod),left.x);
     return mix(top,bottom,left.y);
 }
 vec3 fppFftNormal(vec2 p,float weight,out float crest) {
@@ -48,7 +60,9 @@ vec3 fppFftNormal(vec2 p,float weight,out float crest) {
     vec2 slope=vec2(0.0);
     for(int i=0;i<4;++i) {
         vec2 uv=p/fppFftDomains[i];
-        vec3 channel=(i==0 || i==3) ? fppFftCubic(uv,float(i)) : fppFftTap(uv,float(i));
+        vec2 dx=dFdx(uv)*fppFftN,dy=dFdy(uv)*fppFftN;
+        float lod=clamp(.5*log2(max(1.,max(dot(dx,dx),dot(dy,dy)))),0.,@LAST@.0);
+        vec3 channel=(i==0 || i==3) ? fppFftCubic(uv,float(i),lod) : fppFftTap(uv,float(i),lod);
         slope+=fade[i]*(channel.xz*2.0-1.0);
         crest+=channel.y;
     }

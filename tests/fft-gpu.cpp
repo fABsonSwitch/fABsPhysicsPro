@@ -3,6 +3,7 @@
 #include <Windows.h>
 #include <gl/GL.h>
 #include <filesystem>
+#include <bit>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -152,9 +153,9 @@ int main(int argc,char** argv) try {
         }
         glBindFramebuffer(0x8d40,0);
     }
-    GLuint programs[3]{};
-    char const* names[]={"rows.csh","columns.csh","surface.csh"};
-    for(int i=0;i<3;++i) programs[i]=program({compile(names[i],0x91b9)});
+    GLuint programs[5]{};
+    char const* names[]={"rows.csh","columns.csh","surface.csh","mip-a.csh","mip-b.csh"};
+    for(int i=0;i<5;++i) programs[i]=program({compile(names[i],0x91b9)});
     GLuint texture[5]{};
     GLenum const format[]{0x8814,0x8230,0x881a,0x881a,0x8814};
     char const* images[]={"fppFftXZ","fppFftY","fppFftPosition","fppFftSurface"};
@@ -170,19 +171,30 @@ int main(int argc,char** argv) try {
         if(i<4) glBindImageTexture(i,texture[i],0,GL_FALSE,0,0x88ba,format[i]);
     }
     ensure(glGetError()==0,"Texture allocation");
+    GLuint pyramid{};
+    int const levels=std::bit_width(unsigned(n))-1;
+    int const pitch=n/2+2,span=n-1+2*levels;
+    glGenTextures(1,&pyramid);
+    glBindTexture(GL_TEXTURE_2D,pyramid);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D,0,0x881a,pitch,4*span,0,GL_RGBA,GL_FLOAT,nullptr);
+    glBindImageTexture(4,pyramid,0,GL_FALSE,0,0x88ba,0x881a);
+    glBindTexture(GL_TEXTURE_2D,texture[4]);
     int frame=0;
     for(float seconds:{0.f,1.75f,43.25f,900.f}) {
         ensure(ref.update(seconds),"reference");
         float const state[]={seconds,1.f,2.5f,619.f,0,0,0,437.f};
         glBindTexture(GL_TEXTURE_2D,texture[4]);
         glTexSubImage2D(GL_TEXTURE_2D,0,0,0,2,1,GL_RGBA,GL_FLOAT,state);
-        for(int k=0;k<3;++k) {
+        for(int k=0;k<5;++k) {
             auto p=programs[k];
             glUseProgram(p);
             for(int i=0;i<4;++i) glUniform1i(glGetUniformLocation(p,images[i]),i);
             glUniform1i(glGetUniformLocation(p,"frameCounter"),frame);
             glUniform1i(glGetUniformLocation(p,"colortex22"),0);
-            if(k<2) glDispatchCompute(n*4,1,1);
+            glUniform1i(glGetUniformLocation(p,"fppFftPyramid"),4);
+            if(k==4) glDispatchCompute(1,4,1);
+            else if(k<2) glDispatchCompute(n*4,1,1);
             else glDispatchCompute(n/16,n/4,1);
             glMemoryBarrier(0xffffffff);
             ensure(glGetError()==0,"Compute dispatch");
@@ -215,7 +227,33 @@ int main(int argc,char** argv) try {
             std::cout<<(type==2 ? " XYZ " : " normal/foam ")<<rms<<" RMS "<<peak<<" peak";
             ensure(rms<(type==2?.001:.004),"GPU mismatch");
         }
-        std::cout<<"\n";
+        std::vector<float> mips(16*pitch*span);
+        glBindTexture(GL_TEXTURE_2D,pyramid);
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,mips.data());
+        ensure(!glGetError(),"Mip readback");
+        double peakMip=0;
+        for (int layer=0;layer<4;++layer) {
+            int base=layer*span;
+            for(int size=n/2;size>=1;size/=2) {
+                int scale=n/size;
+                for(int z=-1;z<=size;++z) for(int x=-1;x<=size;++x) {
+                    int i=((base+z+1)*pitch+x+1)*4;
+                    int u=(x+size)%size,v=(z+size)%size;
+                    int j=((base+v+1)*pitch+u+1)*4;
+                    ensure(mips[i+3]==1.f,"Untouched mip pixel");
+                    for(int c=0;c<3;++c) {
+                        ensure(mips[i+c]==mips[j+c],"Mip border mismatch");
+                        double mean=0;
+                        for(int y=0;y<scale;++y) for(int a=0;a<scale;++a)
+                            mean+=atlas[4*((layer*stride+1+v*scale+y)*stride+1+u*scale+a)+c];
+                        peakMip=std::max(peakMip,std::abs(mips[i+c]-mean/(scale*scale)));
+                    }
+                }
+                base+=size+2;
+            }
+        }
+        ensure(peakMip<.001,"Mip average mismatch");
+        std::cout<<" mip peak "<<peakMip<<"\n";
     }
     return 0;
 } catch(std::exception const& e) {

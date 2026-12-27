@@ -31,7 +31,8 @@ def expand(name, n, heading, row=0, controls=(.8, .5)):
     if n not in (64, 128, 256):
         raise ValueError("Expected 64, 128 or 256 FFT cells")
     angle = math.radians(normalized(heading))
-    constants = dict(N=n, ROW=row, SHIFT=33-n.bit_length(), LINES=n*4,
+    tiles = max(1, (n >> row)//16)
+    constants = dict(N=n, ROW=row, LAST=n.bit_length()-1, TILES=tiles, TILE_ROWS=tiles*4, SHIFT=33-n.bit_length(), LINES=n*4,
                      GROUPS=n//16, ROWS=n//4, SPEED=1., HEIGHT=1., AREA=1.,
                      COS=math.cos(angle), SIN=math.sin(angle),
                      FOAM_STRENGTH=round(controls[0]*.4375, 10), FOAM_AMOUNT=controls[0], FOAM_OPACITY=controls[1])
@@ -131,7 +132,12 @@ def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5)):
         if any(name.startswith(stem) for name in names):
             raise ValueError(f"Conflicting deferred pass {k}")
         add(stem+"csh", program)
+    tail = 14 if waves else 7
+    for suffix, start in (("a", 0), ("b", 4)):
+        add(f"shaders/world0/deferred{tail}_{suffix}.csh", render("mips.csh", start))
+    span = n - 1 + 2 * (n.bit_length() - 1)
     props += f"""
+image.fppFftPyramid = fppFftMip RGBA RGBA16F HALF_FLOAT false false {n//2+2} {4*span}
 image.fppFftXZ = none RGBA RGBA32F FLOAT false false {n} {4*n}
 image.fppFftY = none RG RG32F FLOAT false false {n} {4*n}
 image.fppFftPosition = fppFftOffsets RGBA RGBA16F HALF_FLOAT false false {n+2} {4*(n+2)}
