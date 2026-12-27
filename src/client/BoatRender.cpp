@@ -1,10 +1,15 @@
 #include "client/BoatRender.h"
 #ifdef LL_PLAT_C
 #include "BoatPoseApi.h"
+#include "RiderPose.h"
+#include "mc/entity/systems/VanillaOffsetSystem.h"
+#include <glm/gtc/type_ptr.hpp>
 #include "ll/api/memory/Hook.h"
 #include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
 #include "mc/client/renderer/actor/ActorRenderDispatcher.h"
+#include "mc/client/renderer/actor/v2/DataDrivenRendererV2.h"
+#include "mc/deps/minecraft_renderer/game/ShadowContext.h"
 #include "mc/deps/core/math/Vec2.h"
 #include "mc/deps/renderer/Camera.h"
 #include "mc/legacy/ActorRuntimeID.h"
@@ -20,10 +25,11 @@
 namespace physics_pro {
 namespace {
 std::mutex lifecycle;
-bool installed=false;
+bool drawLive{},cameraLive{},riderLive{};
 std::atomic_bool active{};
 std::atomic<BoatRenderMode> mode{BoatRenderMode::Observe};
 std::atomic_uint running{};
+std::atomic<std::uint64_t> riders{},riderTilts{},cameraLifts{};
 std::atomic<std::uint64_t> boats{},chests{},poses{},relative{},identities{},shifted{},tilted{};
 
 struct InFlight {
@@ -46,11 +52,16 @@ bool relativeOrigin(BaseActorRenderContext& ctx,Actor& actor,Vec3 const& target,
     Vec3 const& camera=ctx.mImpl->mCameraPosition;
     if(!finitePosition(world) || !finitePosition(camera)) return false;
     Vec3 const delta{world.x-camera.x,world.y-camera.y,world.z-camera.z};
-    // The first-person dispatcher can supply an unspecified target (three
-    // NaNs). In that case require an exact camera-relative draw origin.
+    // The world dispatcher can supply an unspecified target (three NaNs).
     bool const unspecified=std::isnan(target.x) && std::isnan(target.y) && std::isnan(target.z);
-    if(!finitePosition(delta) || (unspecified ? !same(pos,delta) :
-        (!same(target,camera) || (!same(pos,world) && !same(pos,delta))))) return false;
+    // Camera smoothing affects both hulls and passengers. Their actual draw
+    // positions share the same camera origin within this pass.
+    if(unspecified) {
+        if(!rider::seatDraw({pos.x,pos.y,pos.z},{delta.x,delta.y,delta.z})) return false;
+        origin={pos.x,pos.y,pos.z};
+        return true;
+    }
+    if(!finitePosition(delta) || !same(target,camera) || (!same(pos,world) && !same(pos,delta))) return false;
     origin={delta.x,delta.y,delta.z};
     return true;
 }
@@ -69,6 +80,47 @@ glm::mat4 hullTransform(glm::vec3 pivot,float yaw,FppBoatPoseV1 const& pose) {
 using RenderWithPosition=void (ActorRenderDispatcher::*)(
     BaseActorRenderContext&,Actor&,Vec3 const&,Vec3 const&,Vec2 const&,bool);
 
+bool hull(Actor const& actor) {
+    auto const type=actor.getEntityTypeId();
+    return type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable;
+}
+
+// Request Bedrock's per-actor draw path only when the mount has an active
+// render pose. The batched path does not see the rider's world transform.
+LL_TYPE_INSTANCE_HOOK(
+    SeatDraw,ll::memory::HookPriority::Normal,DataDrivenRendererV2,
+    &DataDrivenRendererV2::tryAddActor,bool,Actor& actor,
+    std::shared_ptr<ActorRenderer> const& renderer,ShadowContext shadow
+) {
+    InFlight guard;
+    if(active.load() && mode.load()!=BoatRenderMode::Observe && actor.isInWorld()) {
+        auto* vehicle=actor.getVehicle();
+        if(vehicle && vehicle->hasRuntimeID() && hull(*vehicle)) {
+            auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
+            FppBoatPoseV1 p{};
+            if(api && api->read(vehicle->getRuntimeID().rawID,1.f,&p)) return false;
+        }
+    }
+    return origin(actor,renderer,shadow);
+}
+
+LL_STATIC_HOOK(BoatCamera,ll::memory::HookPriority::Normal,&VanillaOffsetSystem::getCameraPosition,
+               ::Vec3,::Actor const& actor,float alpha) {
+    InFlight guard;
+    auto eye=origin(actor,alpha);
+    if(!active.load() || mode.load()==BoatRenderMode::Observe || !actor.isInWorld() ||
+       !(alpha>=0.f && alpha<=1.f)) return eye;
+    auto* vehicle=actor.getVehicle();
+    if(!vehicle || !vehicle->hasRuntimeID() || !hull(*vehicle)) return eye;
+    auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
+    FppBoatPoseV1 pose{};
+    if(api && api->read(vehicle->getRuntimeID().rawID,alpha,&pose) && std::isfinite(pose.y_offset)) {
+        eye.y+=float(pose.y_offset);
+        ++cameraLifts;
+    }
+    return eye;
+}
+
 LL_TYPE_INSTANCE_HOOK(
     BoatDraw,ll::memory::HookPriority::Normal,ActorRenderDispatcher,
     static_cast<RenderWithPosition>(&ActorRenderDispatcher::render),void,
@@ -78,16 +130,21 @@ LL_TYPE_INSTANCE_HOOK(
     auto draw=[&](Vec3 const& at){origin(ctx,actor,target,at,rot,ignoreLighting);};
     if(!active.load()) return draw(pos);
     auto const type=actor.getEntityTypeId();
+    Actor* vehicle=nullptr;
     if(type==ActorType::BoatRideable) ++boats;
     else if(type==ActorType::ChestBoatRideable) ++chests;
-    else return draw(pos);
+    else {
+        if(!actor.isInWorld() || !(vehicle=actor.getVehicle()) || !hull(*vehicle)) return draw(pos);
+        ++riders;
+    }
 
     if(!ctx.mIsOnScreen || ctx.mIsRenderingOnMap || !ctx.mImpl ||
        !actor.isInWorld() || !actor.getLevel().isClientSide() || !finitePosition(pos) ||
        !std::isfinite(rot.y) || !(ctx.mFrameAlpha>=0.f && ctx.mFrameAlpha<=1.f)) return draw(pos);
     auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
     FppBoatPoseV1 pose{};
-    if(!api || !api->read(actor.getRuntimeID().rawID,ctx.mFrameAlpha,&pose) ||
+    auto& source=vehicle?*vehicle:actor;
+    if(!api || !source.hasRuntimeID() || !api->read(source.getRuntimeID().rawID,ctx.mFrameAlpha,&pose) ||
        !std::isfinite(pose.y_offset) || !std::isfinite(pose.pitch) || !std::isfinite(pose.roll)) return draw(pos);
     ++poses;
     auto const selected=mode.load();
@@ -96,16 +153,31 @@ LL_TYPE_INSTANCE_HOOK(
     Vec3 const at{pos.x,pos.y+float(pose.y_offset),pos.z};
     if(!finitePosition(at)) return draw(pos);
     bool const observe=selected==BoatRenderMode::Observe;
-    if(!observe && at.y!=pos.y) ++shifted;
-    if(selected==BoatRenderMode::Heave) return draw(at);
+    if(vehicle && same(pos,Vec3{0,0,0}) && same(target,Vec3{0,0,0})) return draw(pos);
+    if(selected==BoatRenderMode::Heave) {if(at.y!=pos.y) ++shifted; return draw(at);}
     glm::vec3 anchor{};
-    if(!relativeOrigin(ctx,actor,target,pos,anchor)) return draw(observe?pos:at);
+    if(!relativeOrigin(ctx,actor,target,pos,anchor)) return draw(observe || vehicle?pos:at);
+    if(!observe && at.y!=pos.y) ++shifted;
     ++relative;
     auto& stack=ctx.mScreenContext.camera.worldMatrixStack.get();
     if(stack.stack->empty() || *stack.top()._m!=glm::mat4(1.f)) return draw(observe?pos:at);
     ++identities;
     if(observe) return draw(pos);
     if(pose.roll==0. && pose.pitch==0.) return draw(at);
+    if(vehicle) {
+        float const alpha=ctx.mFrameAlpha;
+        auto const p=actor.getInterpolatedPosition(alpha);
+        auto const b=vehicle->getInterpolatedPosition(alpha);
+        auto const v=vehicle->getViewVector(alpha);
+        auto const yaw=float(std::atan2(-double(v.x),double(v.z))*180./std::numbers::pi);
+        auto const t=rider::transform(pose,{anchor.x,anchor.y,anchor.z},
+            {p.x,p.y,p.z},{b.x,b.y,b.z},actor.getInterpolatedBodyYaw(alpha),yaw);
+        if(!t) return draw(at);
+        auto const scope=stack.push(false);
+        *stack.getTop()._m=glm::make_mat4(t->matrix.data());
+        ++riderTilts;
+        return draw(pos);
+    }
 
     // The private draw position already includes heave. Move the rotation
     // pivot by the same amount to avoid rotating the vertical displacement.
@@ -125,16 +197,23 @@ bool enableBoatRender(BoatRenderMode requested) {
     if(requested!=BoatRenderMode::Observe && requested!=BoatRenderMode::Heave &&
        requested!=BoatRenderMode::Tilt) return false;
     std::lock_guard lock(lifecycle);
-    if(installed) {
+    if(drawLive || cameraLive || riderLive) {
         if(!active.load()) return false;
         mode=requested;
         return true;
     }
     if(running.load()) return false;
     boats=0;chests=0;poses=0;relative=0;identities=0;shifted=0;tilted=0;
+    riders=0;riderTilts=0;cameraLifts=0;
     mode=requested;
-    if(BoatDraw::hook()<0) return false;
-    installed=true;
+    drawLive=BoatDraw::hook()>=0;
+    if(drawLive) cameraLive=BoatCamera::hook()>=0;
+    if(cameraLive) riderLive=SeatDraw::hook()>=0;
+    if(!riderLive) {
+        if(cameraLive && BoatCamera::unhook()) cameraLive=false;
+        if(drawLive && BoatDraw::unhook()) drawLive=false;
+        return false;
+    }
     active=true;
     return true;
 }
@@ -143,13 +222,18 @@ bool disableBoatRender() {
     std::lock_guard lock(lifecycle);
     active=false;
     if(running.load()) return false;
-    if(installed && !BoatDraw::unhook()) return false;
-    installed=false;
+    if(riderLive && !SeatDraw::unhook()) return false;
+    riderLive=false;
+    if(cameraLive && !BoatCamera::unhook()) return false;
+    cameraLive=false;
+    if(drawLive && !BoatDraw::unhook()) return false;
+    drawLive=false;
     return !running.load();
 }
 
 BoatRenderStats boatRenderStats() {
-    return {boats.load(),chests.load(),poses.load(),relative.load(),identities.load(),shifted.load(),tilted.load()};
+    return {boats.load(),chests.load(),poses.load(),relative.load(),identities.load(),shifted.load(),tilted.load(),
+            riders.load(),riderTilts.load(),cameraLifts.load()};
 }
 } // namespace physics_pro
 #endif

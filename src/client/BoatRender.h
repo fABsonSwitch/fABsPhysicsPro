@@ -9,6 +9,7 @@ namespace physics_pro {
 enum class BoatRenderMode : std::uint8_t { Observe, Heave, Tilt };
 struct BoatRenderStats {
     std::uint64_t boats{},chestBoats{},poses{},relativeFrames{},identityFrames{},shifted{},tilted{};
+    std::uint64_t riders{},riderTilts{},cameraLifts{};
 };
 
 bool enableBoatRender(BoatRenderMode mode=BoatRenderMode::Observe);
