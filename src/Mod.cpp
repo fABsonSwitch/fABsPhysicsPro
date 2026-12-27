@@ -9,6 +9,7 @@
 #endif
 
 namespace physics_pro {
+namespace debris::collapse {bool enable();bool disable();}
 #ifdef LL_PLAT_C
 bool enableOceanTerrain(std::filesystem::path const&,ExportedOcean&);
 bool disableOceanTerrain();
@@ -26,7 +27,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.63");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.67");
         return true;
     }
     bool enable() {
@@ -175,10 +176,12 @@ public:
             return false;
         }
 #endif
+        if (!debris::collapse::enable()) {disable();return false;}
         enableBoats();
         return true;
     }
     bool disable() {
+        if (!debris::collapse::disable()) return false;
 #ifdef LL_PLAT_C
         if (!disableBoatRender()) return false;
         if (!disableWaterCamera()) return false;

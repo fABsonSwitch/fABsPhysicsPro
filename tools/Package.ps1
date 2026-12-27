@@ -27,13 +27,14 @@ try {
             ($exports -ccontains 'fABsPhysicsPro_ClientBuild') -ne ($side -eq 'client') -or
             ($exports -ccontains 'fABsPhysicsPro_ServerBuild') -ne ($side -eq 'server') -or
             ($dump -match 'getInterpolatedPosition@Actor') -ne ($side -eq 'client') -or
-            ($dump -match 'getDimension@Actor') -ne ($side -eq 'client') -or
+            $dump -notmatch 'getDimension@Actor' -or
             ($dump -match 'getFeetPos@Actor') -ne ($side -eq 'client') -or
             ($dump -match 'getTemperature@Biome') -ne ($side -eq 'client') -or
             ($dump -match 'getParticleEffectInfo@ParticleEffectGroup') -ne ($side -eq 'client') -or
             ($dump -match 'isRainingAt@Weather') -ne ($side -eq 'client') -or
             ($dump -match 'getClientInstance@bedrock') -ne ($side -eq 'client') -or
-            ($dump -match 'getTypeName@BlockType') -ne ($side -eq 'client')) {
+            $dump -notmatch 'getTypeName@BlockType' -or
+            $dump -notmatch 'destroyBlock@GameMode') {
             throw "Wrong DLL for $side"
         }
         $files = @("manifest.json","$id.dll")
