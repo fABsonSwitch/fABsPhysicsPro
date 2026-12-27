@@ -24,8 +24,14 @@ The supplied Fabric and Forge archives agree on the following paths. The normali
 
 [Portable tests](../tests/entity-water.cpp) and the existing waterline suite passed with clang-cl C++20, /W4 /WX /O2 /fp:strict. Tests cover sampled dry troughs, submerged actors, camera interpolation, sticky transitions, missing observations, limits, cross-world reuse and concurrent publication. The default table occupied 20,520 bytes. A synthetic run of 400 ticks with 256 descending-ID updates and 256 reads each took 13.37 ms total, excluding wave sampling, actor enumeration and rendering.
 
-No live checks were performed for this component. Verify a local swimmer in first and third person, a remote swimmer, floating items, a mob over a trough, mount and dismount, UI preview, shoreline exit and camera transitions through water. Confirm ordinary boat passengers keep their existing tilt and receive exactly one heave.
+Additional checks include a remote swimmer, floating items, a mob over a trough, mount and dismount, UI preview, shoreline exit and camera transitions through water. Confirm ordinary boat passengers keep their existing tilt and receive exactly one heave.
 
 ## Client observations
 
 At 02:08–02:09 UTC on 27 December 2026, a dev.22 diagnostic alternated the direct-follow setting every 300 simulation ticks. A fixed spectator at Y 61.31 in a thunderstorm had 146 direct-follow readings within 0.000002 blocks of the reference displacement. In 119 default readings the largest difference from the direct sample was 0.155108 blocks. The camera and third-person actor were visible during entry. A seam crossing the waterline remains under investigation. The client currently samples the camera-local mask within eight blocks of its centre and publishes up to 256 active entries. Distant entities and independent remote players require more work.
+
+### Local swimmer, 27 December 2026
+
+The Fabric 26.4 reference with Bliss showed white spray and blue particles at shallow entry. A fall from Y 74.5 took the camera below the surface. The high impact frame was missed. In earlier Bedrock first-person drops the shallow descent reached Y 62.43 at −0.30 blocks per tick and the high descent Y 62.50 at −1.33. Surface follow was also exercised on five local transitions with 40 requested drops in the rowing check.
+
+At 05:01 and 05:04 UTC a private dev.42 input probe held forward and sprint underwater, then jumped and released. It never assigned a swim pose or wrote velocity. Both stock and Bliss 3LR showed a horizontal stroke and return to upright. Under Bliss, swimming was true at ticks 20–55, wet was false at 60 and true again at 65. Travel was 7.97 blocks. This verifies local motion and water transitions. It does not establish identical particle counts, remote camera behaviour or seamless refraction.
