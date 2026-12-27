@@ -4,6 +4,7 @@
 #include "WeatherScene.h"
 #include "WindDomain.h"
 #include "WindAudio.h"
+#include "PrecipitationGate.h"
 #include "client/Effects.h"
 #include "client/CameraWater.h"
 #include "client/WaterPick.h"
@@ -164,6 +165,9 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         field.begin(0,0);
         clearWind();
     }
+    if (settings.replaceStockPrecipitation)
+        updatePrecipitationGate(dimensionHere, settings.surface.nativePrecipitation &&
+            settings.weather.weatherParticles && weatherScene.liveCount() > 0);
     if (!settings.oceanPhysics && !settings.debris.sprintingPhysicsParticles && !sampleSnow) {
         if(camera) publishSurface(weatherScene); else clearSurface();
         return;
@@ -316,6 +320,13 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    if (settings.replaceStockPrecipitation) {
+        updatePrecipitationGate(nullptr,false);
+        auto const stats = precipitationGateStats();
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Precipitation totals - {} views, {} replaced, {} ticks missing effects",
+            stats.frames,stats.replaced,stats.missingPack);
+    }
     pickAttempted=false;
     advanceSplashAudio(0);
     stopWindAudio();
@@ -343,11 +354,14 @@ bool startEffects(ClientEffects config) {
     if (!exitSubscription) return false;
     if (!subscription) subscription = bus.emplaceListener<ll::event::ClientLevelTickEvent>(onTick);
     if (!subscription && bus.removeListener(exitSubscription)) exitSubscription.reset();
+    if (subscription && config.replaceStockPrecipitation && config.surface.nativePrecipitation &&
+        config.weather.weatherParticles && !enablePrecipitationGate())
+        ll::mod::NativeMod::current()->getLogger().warn("Stock precipitation layer remains active");
     return subscription != nullptr;
 }
 
 bool stopEffects() {
-    if(!disableWaterPick()) return false;
+    if(!disableWaterPick() || !disablePrecipitationGate()) return false;
     auto& bus = ll::event::EventBus::getInstance();
     if (subscription && !bus.removeListener(subscription)) return false;
     subscription.reset();

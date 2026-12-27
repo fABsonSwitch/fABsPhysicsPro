@@ -25,7 +25,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.26");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.27");
         return true;
     }
     bool enable() {
@@ -43,6 +43,10 @@ public:
             int version = 1;
             bool oceanStickyEntities = false;
         } buoyancy;
+        struct Overlay {
+            int version = 1;
+            bool replaceStockPrecipitation = false;
+        } overlay;
         WaterEffects water;
         struct WindSound {
             int version = 1;
@@ -66,6 +70,10 @@ public:
             }
             if (!ll::config::loadConfig(buoyancy, mod.getConfigDir() / "buoyancy.json")) {
                 mod.getLogger().error("Cannot read version 1 buoyancy settings. File left unchanged.");
+                return false;
+            }
+            if (!ll::config::loadConfig(overlay, mod.getConfigDir() / "weather-overlay.json")) {
+                mod.getLogger().error("Invalid version 1 weather overlay settings. File left unchanged.");
                 return false;
             }
             if (!ll::config::loadConfig(wind, mod.getConfigDir() / "wind-audio.json") ||
@@ -111,7 +119,7 @@ public:
         }
         if ((config.oceanPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
              (snow.snowPhysics && snow.snowTracks)) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume})) {
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();

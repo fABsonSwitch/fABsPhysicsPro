@@ -1,0 +1,9 @@
+# Optional stock precipitation gate
+
+The opt-in 26.60.14 client hook wraps LevelRendererPlayer::createViewRenderObject(ScreenContext&, SubClientId) once. The returned frame copy contains WeatherRenderObject.mDensityRain, mDensitySnow and per-type fAlpha fields. Only those four values change. The hook does not modify the world weather, global view flag, textures, sounds, sky, stock hit particles, ash, spores or plankton.
+
+The default state is uninstalled. On explicit opt-in call enablePrecipitationGate(), then updatePrecipitationGate(dimension, ready) once per weather tick. Require nativePrecipitation and active custom particles for ready. The gate also requires the three RP effects, current subclient and same dimension. On no camera, reset or inactive effects pass nullptr and false. The token expires in one second. A busy lock or missing prerequisite leaves the original view unchanged. Call disablePrecipitationGate() on unload and honor failure. precipitationGateStats() reports hook calls, matching frame replacements and ticks with missing pack definitions.
+
+The typed MCAPI hook returns a single named local. Pinned clang-cl /O2 emits the result directly into the caller's return buffer. The compiler warns about a hypothetical move via an unavailable MCNAPI constructor. dumpbin /symbols on the isolated object showed no dependency on the unavailable move constructor. Recheck this on toolchain changes or hook edits. Never substitute a raw ABI detour.
+
+Standalone tests/weather-replacement.cpp passed with MSVC /W4 /WX /fp:strict. Verify off and on with stock graphics and Bliss at the same camera angle in rain and snow. Check statistics, partial and missing packs, clean reset, shelter transitions and the effect of pausing for over a second. Do not assume the rendering path consumes the fields until visually verified.
