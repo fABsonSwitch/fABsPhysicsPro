@@ -32,6 +32,8 @@ static void compare(Pos origin,int layers,unsigned cap,std::initializer_list<Rou
 int main() {
     compare({0,0,0},1,100,{
         {8,0xF9A75601u},{16,0x6AEE0467u},{24,0xE7CC0C91u},{32,0x77FB76A1u},{21,0xC078AB5Au}});
+    compare({-806,101,-4586},1,100,{
+        {8,0xCAF49B81u},{16,0x5D6967C5u},{24,0xA89ADAB5u},{32,0x81A58435u},{21,0x1DA13E53u}});
     compare({611,72,-3552},3,4000,{
         {15,0x2B7BAA32u},{45,0x59A4FC0Au},{39,0xF00CFD74u},{73,0xA680DF75u},{84,0x6C408A1Fu},
         {95,0x20282737u},{118,0x7945421Fu},{141,0x614DBCC0u},{151,0xF3663C5Cu},{0,0xF3663C5Cu}});

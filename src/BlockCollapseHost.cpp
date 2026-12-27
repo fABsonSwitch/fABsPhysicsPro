@@ -16,6 +16,8 @@
 #include "mc/world/level/block/BlockType.h"
 #include "mc/world/level/block/actor/BlockActorType.h"
 #include "mc/world/level/dimension/Dimension.h"
+#include "mc/world/level/block/ResourceDropsContext.h"
+#include "mc/util/Random.h"
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -37,13 +39,15 @@ struct Chain {
 };
 Area area;
 Rules settings;
+bool terrain{},operatorsOnly=true;
+int dimensionId{};
 std::string levelId;
 std::vector<Chain> queue;
 ll::event::ListenerPtr tick,stop;
 bool active{};
 bool eligible(Player& player) {
     return player.isAlive() && !player.isSpectator() && !player.isAdventure() &&
-        player.isOperator() && int(player.getDimensionId())==0 &&
+        (!operatorsOnly || player.isOperator()) && int(player.getDimensionId())==dimensionId &&
         player.getLevel().getLevelId()==levelId;
 }
 bool simple(std::string_view name) {
@@ -61,23 +65,17 @@ Cell inspect(Player& player,BlockSource& region,Pos p) {
     auto const& name=block.getTypeName();
     auto const cell=classify(name);
     if(cell==Cell::Water || cell==Cell::Lava) return cell;
-    if(!area.contains(p) || !simple(name)) return Cell::Protected;
+    if(cell==Cell::Protected || cell==Cell::Unknown) return Cell::Protected;
+    if(!area.contains(p)) return cell==Cell::Web?Cell::Web:Cell::Protected;
+    if(!terrain && !simple(name)) return Cell::Protected;
     auto const& extra=region.getExtraBlock(pos);
     auto const& liquid=region.getLiquidBlock(pos);
     if(!type.mIsVanilla || type.isContainerBlock() ||
        type.getBlockEntityType()!=BlockActorType::Undefined ||
-       region.getBlockEntity(pos) || !extra.isAir() || liquid.getMaterial().mLiquid) {
-        ll::mod::NativeMod::current()->getLogger().info(
-            "Collapse excluded {} vanilla {} container {} entity {} present {} extra {} liquid {}",
-            name,bool(type.mIsVanilla),type.isContainerBlock(),int(type.getBlockEntityType()),
-            bool(region.getBlockEntity(pos)),extra.getTypeName(),liquid.getTypeName());
+       region.getBlockEntity(pos) || !extra.isAir() || liquid.getMaterial().mLiquid)
         return Cell::Protected;
-    }
-    if(!region.checkBlockDestroyPermissions(player,pos,player.getSelectedItem(),false)) {
-        ll::mod::NativeMod::current()->getLogger().info("Collapse permission denied {}",name);
-        return Cell::Protected;
-    }
-    return Cell::Other;
+    if(!region.checkBlockDestroyPermissions(player,pos,player.getSelectedItem(),false)) return Cell::Protected;
+    return cell;
 }
 
 // Only the server thread owns the list. A client prediction never starts a chain.
@@ -93,11 +91,9 @@ LL_TYPE_INSTANCE_HOOK(
     auto& dimension=player.getDimension();
     auto& region=dimension.getBlockSourceFromMainChunkSource();
     auto const cell=inspect(player,region,p);
-    ll::mod::NativeMod::current()->getLogger().info("Collapse candidate {} cell {} liquid {}",region.getBlock(pos).getTypeName(),int(cell),region.getLiquidBlock(pos).getTypeName());
-    if(cell!=Cell::Other) return origin(pos,face);
+    if(cell!=Cell::Other && cell!=Cell::Web) return origin(pos,face);
     auto const id=player.getRuntimeID().rawID;
     bool const ok=origin(pos,face);
-    ll::mod::NativeMod::current()->getLogger().info("Collapse success {} now air {}",ok,region.getBlock(pos).isAir());
     if(ok && id && &player.getDimension()==&dimension && region.getBlock(pos).isAir()) {
         queue.push_back({reinterpret_cast<uintptr_t>(&level),reinterpret_cast<uintptr_t>(&dimension),
                          uint64_t(id),Plan(p,settings)});
@@ -121,8 +117,16 @@ bool advance(Level& level,Chain& chain) {
         --below[1];
         if(!area.contains(p) || !canFall(read(p),read(below))) break;
         BlockPos const pos{p[0],p[1],p[2]};
-        if(!level.destroyBlock(region,pos,removal.drop,BlockChangeContext{},BlockDestroySound::Play)
+        auto const& block=region.getBlock(pos);
+        // Vanilla block permutations are immutable. Only emit loot after a
+        // confirmed removal so a denied destruction cannot duplicate items.
+        if(!level.destroyBlock(region,pos,false,BlockChangeContext{},BlockDestroySound::Play)
             || !region.getBlock(pos).isAir()) break;
+        if(removal.drop) {
+            ResourceDropsContext context{ResourceDropsCause::PlayerMining,0.f,
+                player->mItemInUse->mItem.get(),pos,player->getDimensionId(),region};
+            block.spawnResources(region,pos,level.getRandom(),context,player);
+        }
         ++removed;
     }
     if(batch.rounds) ll::mod::NativeMod::current()->getLogger().info(
@@ -162,6 +166,16 @@ bool enable() {
         if(!data.at("enabled").get<bool>()) return true;
         levelId=data.at("levelId").get<std::string>();
         if(levelId.empty()) return false;
+        auto const materials=data.value("materials",std::string{"basic"});
+        if(materials!="basic" && materials!="terrain") return false;
+        terrain=materials=="terrain";
+        operatorsOnly=data.value("operatorsOnly",true);
+        dimensionId=data.value("dimension",0);
+        if(dimensionId<0 || dimensionId>2) return false;
+        if(!data.at("min").is_array() || !data.at("max").is_array() ||
+           data.at("min").size()!=3 || data.at("max").size()!=3) return false;
+        for(auto key:{"min","max"}) for(auto const& coord:data.at(key))
+            if(!coord.is_number_integer() || coord.get<double>() < -30000000. || coord.get<double>() > 30000000.) return false;
         area.lo=data.at("min").get<Pos>();
         area.hi=data.at("max").get<Pos>();
         if(!area.contains(area.lo)) return false;
