@@ -38,7 +38,9 @@ struct ClientEffects {
 bool startEffects(ClientEffects config);
 bool stopEffects();
 Actor* cameraActor(Level& level);
-void sprintDebris(Level& level, Actor& actor, Vector eye, DebrisConfig const& config, float (*unit)());
+struct SprintStats {uint64_t spawned{},airborne{},full{},fallback{};};
+void sprintDebris(Level& level, Actor& actor, Vector eye, DebrisConfig const& config, float (*unit)(),
+                  debris::World* world,SprintStats& stats);
 class WeatherScene;
 class WindDomain;
 void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,

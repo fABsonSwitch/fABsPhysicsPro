@@ -115,6 +115,7 @@ debris::mining::Observer miningObserver;
 debris::mining::Observer::Stats miningTotals{};
 uint64_t blastCount{},blastBodies{};
 bool blocksActive{},weatherRenderer{};
+SprintStats sprintStats;
 std::vector<FppPrecipitationV1> weatherItems;
 std::vector<uint32_t> weatherSeeds;
 uint64_t weatherTicks{},weatherMicros{},peakWeatherMicros{};
@@ -348,6 +349,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         updatePrecipitationGate(dimensionHere, settings.surface.nativePrecipitation &&
             settings.weather.weatherParticles && weatherScene.liveCount() > 0);
     std::vector<debris::WaterEntry> blockSpray;
+    LocalPlayer* renderOwner=nullptr;
     if(blocksActive) {
         auto client=ll::service::getClientInstance();
         auto* local=client ? client->getLocalPlayer() : nullptr;
@@ -397,17 +399,21 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             miningTotals.valid+=m.valid;
             miningTotals.admitted+=m.admitted;
             for(size_t i=0;i<m.faces.size();++i) miningTotals.faces[i]+=m.faces[i];
-            debris::publishRender(*local,blocksClient.world.bodies(),settings.blocks.get(),
-                                  settings.pack.tickClock && settings.pack.triangles);
+            renderOwner=local;
         } else {
             blockAudio.reset();
             grabInput.reset(blockAudio.joint);
             debris::clearRender();
         }
     }
+    auto publishBlocks=[&]{
+        if(renderOwner) debris::publishRender(*renderOwner,blocksClient.world.bodies(),settings.blocks.get(),
+                                             settings.pack.tickClock && settings.pack.triangles);
+    };
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
                    settings.pack.tickClock && settings.pack.liquid);
     if (!settings.oceanPhysics && !settings.debris.sprintingPhysicsParticles && !sampleSnow) {
+        publishBlocks();
         if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
         if(camera) publishSurface(weatherScene); else clearSurface();
         return;
@@ -518,7 +524,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         bool const wet = actor->isInWater();
         if (settings.debris.sprintingPhysicsParticles && !wet && camera && actor->isSprinting()
             && &actor->getDimension() == &camera->getDimension())
-            sprintDebris(level,*actor,eye,settings.debris,unit);
+            sprintDebris(level,*actor,eye,settings.debris,unit,renderOwner?&blocksClient.world:nullptr,sprintStats);
         if (!settings.oceanPhysics) continue;
         bool const ripples=settings.surface.oceanRipples && dimensionHere && &actor->getDimension()==dimensionHere;
         auto const type = actor->getEntityTypeId();
@@ -592,6 +598,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if (ripples) movementRipples(*actor,true,input.inPhysicsAir,&input.velocity);
         if (particlesEnabled) emitWake(input, unit, emit);
     }
+    publishBlocks();
     if (sampleSnow) {
         finishSnow(*snowDimension);
         if (tracks.collect(snowFrame)) publishSnow(snowFrame);
@@ -671,6 +678,10 @@ void resetScene() {
             "Ripple relay notifications {} wet {} packets {} unmatched {} over budget {} missing {}",
             r.notifications,r.wet,r.packets,r.badLayer,r.overBudget,r.missing);
     }
+    if(sprintStats.spawned || sprintStats.airborne || sprintStats.full || sprintStats.fallback)
+        ll::mod::NativeMod::current()->getLogger().info("Sprint debris {} airborne skipped {} full {} fallback {}",
+            sprintStats.spawned,sprintStats.airborne,sprintStats.full,sprintStats.fallback);
+    sprintStats={};
     if(blocksActive || blockEvents) {
         auto stats=debris::renderStats();
         auto& log=ll::mod::NativeMod::current()->getLogger();

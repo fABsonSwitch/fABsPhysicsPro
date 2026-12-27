@@ -1,4 +1,4 @@
-#include "Sprint.h"
+#include "SprintParticle.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -35,6 +35,17 @@ int main() {
     assert(center.position.z == runner.feet.z && std::abs(center.scale - 0.14f) < 1e-6);
     assert(center.velocityPerSecond.y == 3.f && center.velocityPerSecond.x == 0. &&
            center.velocityPerSecond.z == 0.);
+    debris::World world;
+    world.config.enabled=true;
+    world.config.maxObjects=1;
+    debris::Random rng{123};
+    assert(spawnSprintChip(world,rng,center,"minecraft:grass_block",7));
+    assert(!spawnSprintChip(world,rng,center,"minecraft:dirt",0));
+    auto const& body=world.bodies().front();
+    assert(body.transientParticle && body.sprintParticle && body.name=="minecraft:grass_block" && body.data==7);
+    assert(body.position.y==runner.feet.y+.1 && body.velocity.y==3. && body.velocity.x==0.);
+    assert(body.uvSize==.25 && body.u>=0 && body.u<=.75 && body.v>=0 && body.v<=.75);
+    for(int i=0;i<3;++i) assert(body.angular[i]>=0. && body.angular[i]<4.);
     std::minstd_rand engine(321);
     for (int i=0; i<10000; ++i) {
         auto chip = sprintChip(runner, [&]{return std::generate_canonical<float,24>(engine);});

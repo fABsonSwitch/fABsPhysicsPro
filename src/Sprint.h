@@ -32,7 +32,7 @@ inline bool eligible(SprintBody const& runner, Vector view, DebrisConfig const& 
 }
 
 // MixinEntity.spawnSprintParticle and ParticleSpawner's PhysX linear launch.
-// Bedrock's block-aware emitter consumes speed and radius. It owns sprite rotation.
+// Retain all three launch components through admission to the debris simulation.
 template<class Random>
 TerrainChip sprintChip(SprintBody const& runner, Random&& unit) {
     auto const& p = runner.feet;

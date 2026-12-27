@@ -70,7 +70,7 @@ struct Body {
     Shape shape,collision;
     double life{},duration{},despawn{},u{},v{},uvSize=1;
     unsigned still{};
-    bool wet=false,sleeping=false,transientParticle=false;
+    bool wet=false,sleeping=false,transientParticle=false,sprintParticle=false;
     uint64_t lastSoundNs{};
     double volume() const {return collision->volume*size.x*size.y*size.z;}
     double mass() const {return .1*volume();}

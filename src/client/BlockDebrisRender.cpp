@@ -442,7 +442,7 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
            std::abs(b.position.x)>30000000 || std::abs(b.position.z)>30000000 ||
            b.position.y<blocks.getMinHeight() || b.position.y>=blocks.getMaxHeight()) continue;
         size_t index=0;
-        bool const white=b.transientParticle && mining::untinted(b.name);
+        bool const white=b.transientParticle && !b.sprintParticle && mining::untinted(b.name);
         while(index<keys.size() && (keys[index].name!=b.name || keys[index].data!=b.data || keys[index].white!=white)) ++index;
         if(index==keys.size()) {
             if(index>=64) {++overflow;continue;}
