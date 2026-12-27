@@ -9,11 +9,11 @@ struct WeatherConfig;
 class WindDomain;
 namespace wearables {
 void colliders(::Player& player,debris::Vec feet,std::vector<cloth::Collider>& out);
-bool start(bool capePhysics);
+bool start();
 bool stop();
 void reset();
 void tick(::Level&,::Dimension*,WeatherConfig const&,WindDomain&);
 uintptr_t levelKey();
-void render(uintptr_t key,double partial,void* context,ragdoll::native::Submit draw);
+void render(::Level& level,double partial,void* context,ragdoll::native::Submit draw);
 }
 }

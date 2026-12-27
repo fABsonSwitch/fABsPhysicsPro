@@ -22,6 +22,7 @@
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
 #include "mc/deps/shared_types/legacy/actor/ArmorSlot.h"
 #include "mc/legacy/ActorRuntimeID.h"
+#include "mc/platform/UUID.h"
 #include "mc/world/item/Item.h"
 #include "mc/client/world/actor/animation/ClientAnimationComponent.h"
 #include "mc/world/actor/animation/BoneOrientation.h"
@@ -45,6 +46,7 @@ struct Slot {
     std::shared_ptr<std::atomic_uint64_t> drawn=std::make_shared<std::atomic_uint64_t>(0);
     Simulation sim;
     Pose last,now;
+    Vec lastFeet{},nowFeet{};
     bool live{},dynamic{},seen{},sneaking{};
     std::shared_ptr<mce::TexturePtr const> texture;
     std::shared_ptr<ActorResourceDefinition> model;
@@ -61,7 +63,7 @@ std::map<std::string,Piece,std::less<>> pieces;
 a::Book book;
 a::Catalog catalog;
 Visibility settings;
-bool smooth{},skinCapes{};
+bool smooth{};
 bool hasCape(Player const& player) {
     auto const& skin=player.mSkin.get();
     if(!skin || !skin->mSkinImpl.get())return false;
@@ -74,7 +76,10 @@ Dimension* dimensionKey{};
 std::atomic_uintptr_t visible{};
 std::mutex guard;
 debris::native::Terrain terrain;
-struct Stats {uint64_t ticks{},rigs{},steps{},touches{},terrain{},wind{},hidden{},missing{},frames{},failed{};} stats;
+struct Stats {
+    uint64_t ticks{},rigs{},steps{},touches{},terrain{},wind{},hidden{},missing{},frames{},failed{};
+    uint64_t fallback{},part{},unsupported{},unresolved{},pending{},badTexture{},wingSteps{},skinSteps{};
+} stats;
 void clear(){visible=0;world=0;dimensionKey=nullptr;states.clear();}
 
 
@@ -83,6 +88,7 @@ void clear(){visible=0;world=0;dimensionKey=nullptr;states.clear();}
 struct Mask {
     a::Names bones;
     unsigned armor{};
+    bool wings{};
 };
 std::atomic_uint64_t bonesHidden{},armorHidden{},playerFrames{};
 std::atomic_uint busy{};
@@ -100,6 +106,7 @@ Mask maskFor(Actor& actor) {
         auto const& rules=pieces.at(tag.second).mesh.rules;
         for(auto const& name:rules.hideParts)a::include(mask.bones,name);
         if(rules.category=="Back")a::include(mask.bones,"cape");
+        if(rules.category=="Elytra")mask.wings=true;
         if(!settings.forceArmor)for(unsigned i=0;i<4;++i)
             if(a::contains(rules.hideArmor,armorNames[i]))mask.armor|=1u<<i;
     }
@@ -159,7 +166,11 @@ LL_TYPE_INSTANCE_HOOK(ClothArmor,ll::memory::HookPriority::Normal,DataDrivenMode
     AttachableSlotIndex const& slot,RenderParams& params,Actor& actor) {
     if(enabled && visible && unsigned(slot)<4 && actor.isPlayer()) {
         Busy inUse;
-        if(maskFor(actor).armor & (1u<<unsigned(slot))) {++armorHidden;return;}
+        auto mask=maskFor(actor);
+        // A torso item can change between the simulation and render ticks.
+        // Never suppress a newly equipped chestplate with a stale wing draw.
+        bool const elytra=slot==AttachableSlotIndex::Torso && item.getTypeName()=="minecraft:elytra";
+        if(elytra ? mask.wings : bool(mask.armor & (1u<<unsigned(slot)))) {++armorHidden;return;}
     }
     origin(item,slot,params,actor);
 }
@@ -234,8 +245,12 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
            player.isInvisible() || !player.isAlive() || (self && client->getOptions().getPlayerViewPerspective()==0))return true;
         a::Actor target;
         target.local=self;
-        if(!self)target.playerName=player.getRealName();
-        bool const equippedCape=skinCapes && hasCape(player);
+        if(!catalog.empty()) {
+            auto const& uuid=player.getUuid();
+            if(uuid)target.uuid=uuid.asString();
+            if(!self)target.playerName=player.getRealName();
+        }
+        bool const equippedCape=hasCape(player);
         if(!equippedCape && !book.resolve(target))return true;
         auto pos=player.getFeetPos();
         Vec feet{pos.x,pos.y,pos.z};
@@ -258,7 +273,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         if(plan.layers.empty()){++stats.hidden;return true;}
         auto rig=snapshot(player,feet);
         if(!rig.contains("body")) {
-            ++stats.missing;
+            ++stats.fallback;
             auto body=playerBody(feet,player.getInterpolatedBodyRot(1.f));
             body.scale={1,1,1};
             body.origin=feet+Vec{0,player.isSneaking()?1.25:1.5,0};
@@ -278,9 +293,8 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             auto const& rules=piece.mesh.rules;
             auto it=rig.find(layer.part);
             auto const source=a::textureSource(rules);
-            if(it==rig.end() || !rules.allowed(layer.part) || source==a::TextureSource::Unsupported || rules.category=="Elytra") {
-                ++stats.missing;continue;
-            }
+            if(it==rig.end() || !rules.allowed(layer.part)) {++stats.part;++stats.missing;continue;}
+            if(source==a::TextureSource::Unsupported) {++stats.unsupported;++stats.missing;continue;}
             std::shared_ptr<mce::TexturePtr const> tex;
             if(layer.name.empty() || source==a::TextureSource::PlayerSkin) {
                 // Resolve each player's current body texture independently, including after skin changes.
@@ -294,14 +308,18 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                 auto handle=group->getTexture(::ResourceLocation{Core::PathView(piece.path.c_str())},false,std::nullopt,cg::TextureSetLayerType::Color);
                 tex=std::make_shared<mce::TexturePtr>(handle);
             }
-            if(!tex || !tex->mClientTexture || tex->mClientTexture->mIsMissingTexture!=IsMissingTexture::No ||
-               !(unsigned(tex->mClientTexture->mTextureLoadState)&unsigned(TextureLoadState::LoadedBit))) {
-                ++stats.missing;continue;
+            if(!tex || !tex->mClientTexture) {++stats.unresolved;++stats.missing;continue;}
+            if(!(unsigned(tex->mClientTexture->mTextureLoadState)&unsigned(TextureLoadState::LoadedBit))) {
+                ++stats.pending;continue;
+            }
+            if(tex->mClientTexture->mIsMissingTexture!=IsMissingTexture::No) {
+                ++stats.badTexture;++stats.missing;continue;
             }
             auto& slot=state.slots[{layer.part,layer.name}];
             auto const pose=it->second.pose;
             bool fresh=!slot.live || slot.dynamic!=layer.dynamic || (pose.origin-slot.now.origin).sq()>9.;
             slot.last=fresh?pose:slot.now;slot.now=pose;
+            slot.lastFeet=fresh?feet:slot.nowFeet;slot.nowFeet=feet;
             slot.dynamic=layer.dynamic;
             if(layer.dynamic) {
                 if(fresh && !slot.sim.initialize(piece.mesh.cloth,pose)){++stats.failed;continue;}
@@ -327,6 +345,8 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                 ++stats.steps;
                 stats.touches+=slot.sim.stats().bodyContacts;stats.terrain+=slot.sim.stats().worldContacts;
             }
+            if(rules.category=="Elytra")++stats.wingSteps;
+            if(layer.name.empty())++stats.skinSteps;
             slot.model=model;
             slot.texture=std::move(tex);
             slot.live=slot.seen=true;
@@ -340,28 +360,42 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
     visible=active?key:0;
 }
 
-void render(uintptr_t key,double partial,void* context,ragdoll::native::Submit draw) {
+void render(Level& level,double partial,void* context,ragdoll::native::Submit draw) {
+    auto const key=reinterpret_cast<uintptr_t>(&level);
     if(visible!=key || !(partial>=0 && partial<=1))return;
     struct Submission {Batch batch;std::shared_ptr<std::atomic_uint64_t> stamp;uint64_t tick;};
     std::vector<Submission> batches;
     {
         std::lock_guard lock(guard);
         if(visible!=key)return;
-        for(auto const& [id,state]:states)for(auto const& [tag,slot]:state.slots) {
-            Batch batch;
-            batch.definition=slot.model;batch.texture=slot.texture;batch.triangulated=true;
-            auto const& piece=pieces.at(tag.second).mesh;
-            auto pose=interpolate(slot.last,slot.now,partial);
-            auto const textureSource=a::textureSource(piece.rules);
-            auto emit=[&](mesh::Triangle const& face,Vec color,double alpha){
-                for(auto const& v:face.vertices)
-                    batch.vertices.push_back({v.position,v.normal,color*debris::particles::directional(v.normal),
-                        {std::clamp(double(v.u),0.,1.),a::textureV(textureSource,v.v)},alpha});
-            };
-            bool ok=slot.dynamic?slot.sim.draw(partial,emit,smooth,0,&pose):drawStatic(*piece.cloth,pose,emit);
-            if(ok && piece.player)ok=drawStatic(*piece.player,pose,emit);
-            if(ok)batches.push_back({std::move(batch),slot.drawn,stats.ticks});
-            else {slot.drawn->store(0);++stats.failed;}
+        for(auto const& [id,state]:states) {
+            auto* actor=level.getRuntimePlayer(ActorRuntimeID{id});
+            if(!actor || actor!=state.owner || actor->isInvisible() || !actor->isAlive())continue;
+            auto point=actor->getInterpolatedPosition(float(partial));
+            point.y+=actor->getFeetPos().y-actor->getPosition().y;
+            Vec feet{point.x,point.y,point.z};
+            if(!feet.valid())continue;
+            for(auto const& [tag,slot]:state.slots) {
+                // The actor can be a tick ahead of the solver during fast falls.
+                // Rebase the whole sheet, including locked points, to its current
+                // render origin without adding a velocity to the simulation.
+                auto offset=feet-(slot.lastFeet+(slot.nowFeet-slot.lastFeet)*partial);
+                if(offset.sq()>64.) {slot.drawn->store(0);continue;}
+                Batch batch;
+                batch.definition=slot.model;batch.texture=slot.texture;batch.triangulated=true;
+                auto const& piece=pieces.at(tag.second).mesh;
+                auto pose=interpolate(slot.last,slot.now,partial);
+                auto const textureSource=a::textureSource(piece.rules);
+                auto emit=[&](mesh::Triangle const& face,Vec color,double alpha){
+                    for(auto const& v:face.vertices)
+                        batch.vertices.push_back({v.position+offset,v.normal,color*debris::particles::directional(v.normal),
+                            {std::clamp(double(v.u),0.,1.),a::textureV(textureSource,v.v)},alpha});
+                };
+                bool ok=slot.dynamic?slot.sim.draw(partial,emit,smooth,0,&pose):drawStatic(*piece.cloth,pose,emit);
+                if(ok && piece.player)ok=drawStatic(*piece.player,pose,emit);
+                if(ok)batches.push_back({std::move(batch),slot.drawn,stats.ticks});
+                else {slot.drawn->store(0);++stats.failed;}
+            }
         }
     }
     for(auto const& [batch,stamp,tick]:batches) {
@@ -371,7 +405,7 @@ void render(uintptr_t key,double partial,void* context,ragdoll::native::Submit d
         if(ok)++stats.frames;else ++stats.failed;
     }
 }
-bool start(bool capePhysics) {
+bool start() {
     auto& mod=*ll::mod::NativeMod::current();
     try {
         auto base=mod.getConfigDir();
@@ -381,8 +415,7 @@ bool start(bool capePhysics) {
             config=debris::config::read(filePath);
             if(!config.is_object() || (config.contains("entityCustomizations") && !book.read(config))) return false;
         }
-        skinCapes=capePhysics;
-        if(skinCapes) {
+        {
             Piece builtin;
             builtin.mesh.cloth=skinCapePattern();
             builtin.mesh.rules.parts={"body"};
@@ -413,7 +446,7 @@ bool start(bool capePhysics) {
             if(!catalog.empty() && !armorHook)return false;
         }
         enabled=!pieces.empty();
-        mod.getLogger().info("Wearable cloth models {}, equipped cape physics {}",catalog.size(),skinCapes);
+        mod.getLogger().info("Wearable cloth models {}, equipped cape physics enabled",catalog.size());
         return true;
     } catch(std::exception const& e) {
         mod.getLogger().error("Invalid wearable cloth: {}",e.what());return false;
@@ -429,6 +462,9 @@ bool stop() {
     std::lock_guard lock(guard);
     if(log)ll::mod::NativeMod::current()->getLogger().info("Wearable player frames {} bone masks {} armor masks {}",
         playerFrames.exchange(0),bonesHidden.exchange(0),armorHidden.exchange(0));
+    if(log) ll::mod::NativeMod::current()->getLogger().info(
+        "Wearable fallback {} part {} unsupported {} unresolved {} pending {} invalid {} wings {} skin capes {}",
+        stats.fallback,stats.part,stats.unsupported,stats.unresolved,stats.pending,stats.badTexture,stats.wingSteps,stats.skinSteps);
     if(log) ll::mod::NativeMod::current()->getLogger().info(
         "Cloth ticks {} rigs {} steps {} body {} terrain {} wind {} hidden {} missing {} draws {} failures {}",
         stats.ticks,stats.rigs,stats.steps,stats.touches,stats.terrain,stats.wind,stats.hidden,stats.missing,stats.frames,stats.failed);

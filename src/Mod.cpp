@@ -38,7 +38,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.143");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.145");
         return true;
     }
     bool enable() {
@@ -210,7 +210,7 @@ public:
             }
         }
         bool const items=std::filesystem::exists(mod.getConfigDir()/"item-masks.json");
-        bool const clothPresent=fabric.capePhysics || std::filesystem::exists(mod.getConfigDir()/"physics_cloth_config.json");
+        bool const clothPresent=fabric.capePhysics;
         bool const projectilesPresent=std::filesystem::exists(mod.getConfigDir()/"projectiles.bin");
         leads::setup(fabric.leashPhysics,fabric.leashLength);
         if (!startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks,appearance,fabric})) {
@@ -226,7 +226,7 @@ public:
         if(fabric.bannerPhysics && !banners::start(fabric.bannerPhysicsRange,fabric.clothSmoothShading)) {disable();return false;}
         if(!vegetation::start(mod.getConfigDir()/"dynamic-blocks.json") ||
            (vegetation::active() && !debris::enableRender(debris::RenderMode::Atlas))) {disable();return false;}
-        if(clothPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !wearables::start(fabric.capePhysics))) {disable();return false;}
+        if(clothPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !wearables::start())) {disable();return false;}
         if(projectilesPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !throwable::start())) {disable();return false;}
         if(items && (!debris::enableRender(debris::RenderMode::Atlas) || !item_effects::start())) {disable();return false;}
         if(!dropped::start()){disable();return false;}
