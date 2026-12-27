@@ -30,6 +30,10 @@ static void parse() {
     assert(book.effects.at(4)[0].amount==6 && book.effects.at(4)[0].volume==.2f);
     assert(book.effects.at(5)[0].kind==e::Kind::ReversePortal && book.effects.at(5)[0].spread==.8);
     assert(book.effects.at(6)[0].kind==e::Kind::Splash && book.effects.at(6)[0].spread==.7);
+    assert(std::string_view(book.effects.at(4)[0].event)=="mob.fox.sniff");
+    assert(std::string_view(book.effects.at(5)[0].event)=="portal.portal");
+    assert(std::string_view(book.effects.at(6)[0].event)=="mob.dolphin.splash");
+    assert(std::string_view(e::soundEvent("minecraft:entity.fox.ambient"))=="mob.fox.ambient");
     auto empty=cfg::parseSpawn(Json::object());
     assert(empty.kind==e::Kind::Smoke && empty.amount==1 && empty.chance==1 && empty.spread==.2 && !empty.event);
     Json invalids={{"Amount",101},{"Spawn Chance",-1.},{"Velocity X",5.1},{"Velocity Y",-5.1},

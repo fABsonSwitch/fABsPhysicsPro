@@ -38,7 +38,7 @@ inline Kind particle(std::string_view id) {
 inline char const* soundEvent(std::string_view id) {
     static constexpr std::pair<std::string_view,char const*> table[]={
         {"block.lava.extinguish","random.fizz"},{"block.fire.extinguish","random.fizz"},
-        {"entity.fox.sniff","mob.fox.ambient"},{"block.portal.ambient","portal.portal"},
+        {"entity.fox.sniff","mob.fox.sniff"},{"block.portal.ambient","portal.portal"},
         {"entity.dolphin.splash","mob.dolphin.splash"},{"entity.generic.splash","random.splash"},
         {"entity.generic.explode","random.explode"},{"entity.player.levelup","random.levelup"},
         {"entity.item.pickup","random.pop"},{"block.glass.break","random.glass"},
