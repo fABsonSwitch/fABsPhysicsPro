@@ -2,6 +2,7 @@
 #include "RagdollCapture.h"
 #include "client/ItemEffects.h"
 #include "client/ThrowableEffects.h"
+#include "client/Wearables.h"
 #include "MobDraw.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/renderer/TextureGroup.h"
@@ -271,11 +272,11 @@ LL_TYPE_INSTANCE_HOOK(
     auto frame=latest.load();
     auto const level=reinterpret_cast<uintptr_t>(&mLevel);
     bool const hasBodies=frame && !frame->instances.empty() && frame->level==level;
-    if(!hasBodies && (state!=RenderMode::Atlas || (weather_particles::levelKey()!=level && throwable::levelKey()!=level && item_effects::levelKey()!=level && ragdoll::native::levelKey()!=level))) return;
+    if(!hasBodies && (state!=RenderMode::Atlas || (weather_particles::levelKey()!=level && wearables::levelKey()!=level && throwable::levelKey()!=level && item_effects::levelKey()!=level && ragdoll::native::levelKey()!=level))) return;
     if(!ctx.mImpl || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap) {++skipped;return;}
     if(ctx.mImpl->mOffscreenCaptureDescription->index()!=0) {++skipped;return;}
     try {
-        if(state==RenderMode::Atlas && (throwable::levelKey()==level || item_effects::levelKey()==level || ragdoll::native::levelKey()==level)) {
+        if(state==RenderMode::Atlas && (wearables::levelKey()==level || throwable::levelKey()==level || item_effects::levelKey()==level || ragdoll::native::levelKey()==level)) {
             // Death meshes must be submitted on every world frame, including
             // frames in which Bedrock has no visible particle bucket.
             auto& screen=ctx.mScreenContext;
@@ -283,6 +284,7 @@ LL_TYPE_INSTANCE_HOOK(
             if(!screen.tessellator.mTessellating && !stack.stack->empty() && *stack.top()._m==glm::mat4(1.f)) {
                 auto const& camera=ctx.mImpl->mCameraPosition.get();
                 MobView mobView{screen,ctx.mImpl->mCameraTargetPosition.get(),camera,ctx.mClientInstance};
+                wearables::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 throwable::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 item_effects::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 ragdoll::native::render(level,{camera.x,camera.y,camera.z},ctx.mFrameAlpha,&mobView,drawMob);

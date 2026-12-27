@@ -1,0 +1,122 @@
+#pragma once
+#include "RagdollMesh.h"
+#include <bit>
+#include <istream>
+#include <numbers>
+
+namespace physics_pro::cloth {
+using Vec=debris::Vec;
+using Rotation=debris::Rotation;
+using Box=debris::Bounds;
+namespace mesh=ragdoll::mesh;
+
+struct Pose {
+    Vec origin{};
+    Rotation rotation{};
+    Vec scale{1,1,1};
+    bool valid() const {
+        if(!(origin.sq()<1.e16 && std::abs(rotation.v.sq()+rotation.w*rotation.w-1.)<1.e-6)) return false;
+        for(int k=0;k<3;++k) if(!(scale[k]>.0001 && scale[k]<=32.)) return false;
+        return true;
+    }
+    Vec apply(Vec point) const {return origin+rotation.apply(scale.times(point));}
+    Vec local(Vec point) const {
+        auto p=ragdoll::dynamics::inverse(rotation).apply(point-origin);
+        return {p.x/scale.x,p.y/scale.y,p.z/scale.z};
+    }
+};
+inline Pose playerBody(Vec feet,double yawDegrees) {
+    constexpr double scale=.9375;
+    // Standing, unscaled player. Model Y points down and +Z faces the back.
+    double const angle=yawDegrees*(std::numbers::pi/360.);
+    return {feet+Vec{0,1.501f*scale,0},{{std::cos(angle),0,std::sin(angle)},0},{scale,scale,scale}};
+}
+inline Pose interpolate(Pose const& a,Pose const& b,double t) {
+    auto const& l=a.rotation;
+    auto r=b.rotation;
+    double cosHalf=l.w*r.w+l.v.dot(r.v);
+    if(cosHalf<0.) {r={r.v*(-1.),-r.w};cosHalf=-cosHalf;}
+    Rotation q;
+    if(cosHalf>.999999) q=ragdoll::dynamics::blend(l,r,t);
+    else {
+        auto angle=std::acos(cosHalf);
+        auto inv=1./std::sin(angle);
+        auto u=std::sin((1.-t)*angle)*inv,w=std::sin(t*angle)*inv;
+        q={l.v*u+r.v*w,l.w*u+r.w*w};
+    }
+    return {a.origin+(b.origin-a.origin)*t,q,a.scale+(b.scale-a.scale)*t};
+}
+struct Node {
+    Vec position{};
+    float red=1.f,green=1.f;
+    bool locked() const {return red<.99f;}
+    double restriction() const {return green<.99f?double(green):0.;}
+};
+struct Corner {uint32_t point{};float u{},v{};};
+struct Face {std::array<Corner,4> corners{};uint8_t count=4;};
+struct Line {uint32_t a{},b{};};
+
+class Pattern {
+    friend class Simulation;
+    struct Data {
+        std::vector<Node> nodes;
+        std::vector<Face> faces;
+        std::vector<Line> lines;
+    };
+    std::shared_ptr<Data const> data;
+    template<class T> static bool readOne(std::istream& in,T& out) {
+        static_assert(std::endian::native==std::endian::little && sizeof(float)==4);
+        return bool(in.read(reinterpret_cast<char*>(&out),sizeof(out)));
+    }
+public:
+    std::span<Node const> nodes() const {return data?std::span<Node const>(data->nodes):std::span<Node const>{};}
+    std::span<Face const> faces() const {return data?std::span<Face const>(data->faces):std::span<Face const>{};}
+    size_t sticks() const {return data?data->lines.size():0;}
+    // Keep explicit lines first and retain repeated face edges in source order.
+    bool define(std::span<Node const> points,std::span<Face const> polygons,std::span<Line const> extra={},
+                bool addFaceLinks=true) {
+        if(points.size()<2 || points.size()>1536 || polygons.size()>1536 || extra.size()>4096) return false;
+        auto next=std::make_shared<Data>();
+        for(auto const& p:points)
+            if(!(p.position.sq()<4096. && p.red>=0 && p.red<=1 && p.green>=0 && p.green<=1)) return false;
+        next->nodes.assign(points.begin(),points.end());
+        next->faces.assign(polygons.begin(),polygons.end());
+        next->lines.reserve(extra.size()+polygons.size()*6);
+        auto add=[&](uint32_t a,uint32_t b){
+            if(a>=points.size() || b>=points.size() || (points[a].position-points[b].position).sq()<1.e-18) return false;
+            next->lines.push_back({a,b});
+            return true;
+        };
+        for(auto line:extra) if(!add(line.a,line.b)) return false;
+        for(auto const& f:polygons) {
+            if(f.count!=3 && f.count!=4) return false;
+            auto const& c=f.corners;
+            for(unsigned i=0;i<f.count;++i) {
+                if(!(std::abs(c[i].u)<=64.f && std::abs(c[i].v)<=64.f)) return false;
+                if(c[i].point>=points.size()) return false;
+                if(addFaceLinks && !add(c[i].point,c[(i+1)%f.count].point)) return false;
+            }
+            if(addFaceLinks && f.count==4 && (!add(c[0].point,c[2].point) || !add(c[1].point,c[3].point))) return false;
+        }
+        if(next->lines.empty()) return false;
+        data=std::move(next);
+        return true;
+    }
+    bool read(std::istream& in) {
+        std::array<char,8> magic;
+        if(!readOne(in,magic) || std::string_view(magic.data(),8)!="FPPCLT01") return false;
+        std::vector<Node> points(187);
+        std::vector<Face> polygons(160);
+        for(auto& p:points) {
+            std::array<float,5> a;
+            if(!readOne(in,a)) return false;
+            p={{a[0],a[1],a[2]},a[3],a[4]};
+        }
+        if(std::count_if(points.begin(),points.end(),[](auto p){return p.locked();})!=11) return false;
+        for(auto& f:polygons) for(auto& c:f.corners)
+            if(!readOne(in,c.point) || !readOne(in,c.u) || !readOne(in,c.v)) return false;
+        if(in.peek()!=std::char_traits<char>::eof() || in.bad()) return false;
+        return define(points,polygons);
+    }
+};
+} // namespace physics_pro::cloth

@@ -6,6 +6,7 @@ namespace physics_pro::dropped {bool start();bool stop();}
 #include "client/RagdollCapture.h"
 #include "client/ItemEffects.h"
 #include "client/ThrowableEffects.h"
+#include "client/Wearables.h"
 #include "client/BlockDebrisRender.h"
 #include "BlockDebrisConfig.h"
 #include "client/CameraWater.h"
@@ -32,7 +33,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.97");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.99");
         return true;
     }
     bool enable() {
@@ -196,8 +197,9 @@ public:
             }
         }
         bool const items=std::filesystem::exists(mod.getConfigDir()/"item-masks.json");
+        bool const clothPresent=std::filesystem::exists(mod.getConfigDir()/"physics_cloth_config.json");
         bool const projectilesPresent=std::filesystem::exists(mod.getConfigDir()/"projectiles.bin");
-        if ((projectilesPresent || items || mobs.ragdolls || config.oceanPhysics || blocks || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
+        if ((clothPresent || projectilesPresent || items || mobs.ragdolls || config.oceanPhysics || blocks || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
              (snow.snowPhysics && (snow.snowTracks || display.renderSnow))) &&
             !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks,appearance})) {
             disableBoatRender();
@@ -208,6 +210,7 @@ public:
 #endif
         if (!debris::collapse::enable()) {disable();return false;}
 #ifdef LL_PLAT_C
+        if(clothPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !wearables::start())) {disable();return false;}
         if(projectilesPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !throwable::start())) {disable();return false;}
         if(items && (!debris::enableRender(debris::RenderMode::Atlas) || !item_effects::start())) {disable();return false;}
         if(!dropped::start()){disable();return false;}
@@ -219,6 +222,7 @@ public:
     bool disable() {
         if (!debris::collapse::disable()) return false;
 #ifdef LL_PLAT_C
+        wearables::stop();
         if (!throwable::stop()) return false;
         if (!item_effects::stop()) return false;
         if (!dropped::stop()) return false;

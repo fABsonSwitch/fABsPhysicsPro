@@ -1,0 +1,34 @@
+# Custom wearable rules, ID 45
+
+The supplied v190b Fabric and Forge 26.4 archives have matching bytes for ConfigCloth, ClothRules, ClothConstants and MixinPlayerRenderer. The supplied Fabric profile contains an empty active customization map and 75 cached wearable sets. No presets are assigned by these helpers.
+
+## Portable use
+
+* Include `ClothAssignments.h` with the project's nlohmann/json dependency. `physics_pro::cloth::assignments::Book::read` accepts Java's `physics_cloth_config.json` shape. `json()` returns the same structure, with version, entityCustomizations, part names and arrays of strings. Duplicate entries are coalesced. Unresolved names survive round trips.
+* Build a `Catalog` keyed by the case-sensitive DAE filename stem. `Rules::read` accepts the original .rules fields. Missing rules default to category Unknown, dynamic true and unrestricted parts. `Book::add` accepts an allowed part. `setCategory` replaces that category and removes symmetric conflicts, including the special all category. An empty name clears that category. Supply a part explicitly for an unrestricted rule. The fallback for multi-part rules uses declared order where Java's Set iterator order can vary.
+* `resolve` tries the actor's string UUID first. Then local players use physicsmod:yourself only. Remote players try physicsmod:player: followed by the exact name, then minecraft:player. Other actors use their namespaced type. Selection replaces the entire part map. Preserve explicit empty maps. Bedrock IDs need a caller-supplied mapping to target Java UUID entries. Only the player renderer and settings helpers were found referencing getCustomizationParts, so visible nonplayer customization remains unverified.
+* Call `plan(actor,catalog,visibility,camera,position,equipped)` with equipped slot names such as head, chest, legs or feet, filtered to correctly slotted equippables. With forceArmor disabled, matching hideArmor entries hide the equipped piece. With it enabled, matching equipment hides the cloth. An equipped elytra excludes ordinary body cloth. Elytra-category pieces can replace actual worn elytra in their own path. Back overrides the vanilla cape. A selected layer's ignoreParts excludes collision boxes, while hideParts is a separate model visibility mask. Check for a resolved part and usable texture before hiding any stock geometry. The plan is metadata only.
+
+## Private model conversion
+
+Run `python -B tools/export_cloth_piece.py <local-wearable.dae> <new-private.json>`. The converter accepts one primary mesh, an optional Player overlay and adjacent rules. The result contains model geometry. Keep it private and outside repositories and packages. No network, resource installation, image export or profile writes occur.
+
+Use `Wearable::read` on the converted JSON. Feed its cloth pattern into the ID 44 solver or rigid draw helper according to dynamic and distance. The optional Player overlay is rigid. Java flips the accompanying PNG vertically for custom cloth. If using an unflipped local texture, invert V at submission. A specialTexture of minecraft:playerskin selects the player's body texture. Other special identifiers require an explicit native resource mapping. Retain companion textures locally. The exporter preserves explicit lines, per-corner UVs and vertex color controls. It skips unsupported polygon faces like the Java Verlet path. It does not implement Java's remote library client, custom asset distribution, a selector UI or special non-cloth rendering of arbitrary polygons.
+
+## Checks
+
+`tests/cloth-assignments.cpp` covers UUID/name/type precedence, empty self fallback, invalid data, restrictions, conflict direction, all, armour, elytra and visibility. It also accepts private piece JSON paths as optional arguments. MSVC /O2 /W4 /WX /fp:strict passed. All 75 cached DAEs converted in a temporary directory, parsed, initialized and completed one physics tick. Two had additional player overlays. No cache files were retained by the tests. Native rendering, identity mapping and visibility have no live evidence from these checks.
+
+## Local installation on Windows
+
+1. Convert a wearable with the exporter above. Save its JSON at `mods/fABsPhysicsPro/config/cloth/stripes.json`. Use a lowercase filename stem with letters, digits, underscores or hyphens.
+2. Put the corresponding unmodified PNG in an active resource pack at `textures/fpp/cloth/stripes.png`. Use matching filename stems. Keep private library assets local.
+3. Save the assignment in `mods/fABsPhysicsPro/config/physics_cloth_config.json`. The name inside the JSON is the original DAE name. Restart the client after changes.
+
+```json
+{"version":"1","entityCustomizations":{"physicsmod:yourself":{"body":["Stripes Cape"]}}}
+```
+
+The client applies up to 16 visible pieces at a time. The active radius defaults to 48 blocks. Outside it, pieces follow the body rigidly up to 128 blocks. A local camera in first person suppresses the layer. The client uses six animated bones with standard player collision boxes and a standing or crouched torso fallback. Skin capes remain native. Avoid layering an assignment over a visible skin cape. Special textures, custom elytra geometry, selective armour or part hiding and nonplayer models are unsupported by this renderer.
+
+In dev.99 on the local Windows client, the assigned striped cape appeared in third person with Bliss 3LR, disappeared with elytra and returned with a diamond chestplate. Its source mesh contains ten disconnected strips. A turn separated them visibly. The client reported six posed parts, 1,832 simulation steps and 2,962 successful draws. This run did not validate terrain contact, swimming, remote players, all outfits or stock skin cape replacement.
