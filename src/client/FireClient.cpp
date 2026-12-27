@@ -40,6 +40,8 @@ struct World {
     std::set<Cell> sections;
     uintptr_t dimension{};
     std::vector<Cell> covered;
+    std::vector<Source> emitters;
+    uint64_t wallFaces{},ceilingFaces{};
 };
 std::unique_ptr<World> world;
 std::atomic<std::shared_ptr<Frame const>> latest{};
@@ -150,6 +152,10 @@ void reset() {
             w.fireTicks,w.actorTicks,w.bodyTicks,n[0],n[1],n[2],n[3],n[4],n[5],w.peak,draws.load(),quads.load(),w.missing,failures.load());
     }
     draws=0;quads=0;failures=0;
+    if(w.wallFaces || w.ceilingFaces)
+        ll::mod::NativeMod::current()->getLogger().info("Attached fire face ticks wall {} ceiling {}",w.wallFaces,w.ceilingFaces);
+    w.emitters.clear();
+    w.wallFaces=w.ceilingFaces=0;
     w.peak=w.missing=w.actorTicks=w.bodyTicks=w.fireTicks=0;
     w.domain.clear();
 }
@@ -223,7 +229,36 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
             else if(s.kind==Kind::BurningActor) ++w.actorTicks;
             else if(s.kind==Kind::BurningBody) ++w.bodyTicks;
         }
-        w.domain.tick(eye,sources,smokeDomain.settings,int(player.getDimensionId())==1,solid,smokeDomain.embers());
+        // Bedrock exposes fire age but no Java directional properties.
+        // Recreate placement from live neighbours, without changing terrain.
+        w.emitters.clear();
+        auto burnable=[&](Vec p) {
+            if(!native::position(p) || p.y<terrain.low || p.y>=terrain.high)return false;
+            BlockPos pos{int(std::floor(p.x)),int(std::floor(p.y)),int(std::floor(p.z))};
+            if(!terrain.source.hasChunksAt(pos,0,false))return false;
+            auto const& block=terrain.source.getBlock(pos);
+            return block.mDirectData->mFlameOdds!=FlameOdds::Never &&
+                   !terrain.source.getLiquidBlock(pos).getMaterial().mLiquid;
+        };
+        for(auto const& s:sources) {
+            if(s.kind!=Kind::Fire || !native::position(s.p)) {w.emitters.push_back(s);continue;}
+            Vec const floor=s.p-Vec{0,1,0};
+            bool supported=burnable(floor);
+            if(!supported) {
+                auto& below=terrain.get(int(std::floor(floor.x)),int(std::floor(floor.y)),int(std::floor(floor.z)));
+                for(auto const& shape:below.boxes) {
+                    auto const box=native::bounds(shape);
+                    if(box.max.y>=s.p.y-.001 && box.min.x<=s.p.x+.001 && box.max.x>=s.p.x+.999 &&
+                       box.min.z<=s.p.z+.001 && box.max.z>=s.p.z+.999) {supported=true;break;}
+                }
+            }
+            faces(s,supported,burnable,[&](Source const& face){
+                if(!face.fireNormal)++w.ceilingFaces;
+                if(face.fireNormal>=2)++w.wallFaces;
+                w.emitters.push_back(face);
+            });
+        }
+        w.domain.tick(eye,w.emitters,smokeDomain.settings,int(player.getDimensionId())==1,solid,smokeDomain.embers());
         auto rows=w.domain.particles();
         w.peak=std::max<uint64_t>(w.peak,rows.size());
         if(rows.empty()) {latest.store({});return;}

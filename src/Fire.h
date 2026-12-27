@@ -41,10 +41,34 @@ inline double opacity(Type t,double ratio,bool actor) {
     return (flame(t)?.9899:1.)*std::min(smooth(ratio/enter),smooth((1.-ratio)/exit));
 }
 
+// Direction ordinals from v190b. Normals point into the fire cell.
+inline constexpr Vec normals[]={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
+template<class Flammable,class Emit>
+void faces(Source source,bool supported,Flammable const& flammable,Emit const& submit) {
+    bool attached=false;
+    if(source.kind==Kind::Fire && !supported) {
+        for(uint8_t direction=1;direction<6;++direction) {
+            if(!flammable(source.p+normals[direction]))continue;
+            source.fireNormal=uint8_t(direction^1);
+            submit(source);
+            attached=true;
+        }
+    }
+    if(!attached)submit(source);
+}
+inline Vec spawnPoint(Source const& source,double u,double v,double offset) {
+    if(source.fireNormal==1 || source.fireNormal>=6)return source.p+Vec{u,.03+offset,v};
+    auto const n=normals[source.fireNormal];
+    auto p=source.p+Vec{.5,.5,.5}+n*(offset+(n.y?.26:.18)-.48);
+    if(n.x)return p+Vec{0,u-.5,v-.5};
+    if(n.z)return p+Vec{u-.5,v-.5,0};
+    return p+Vec{u-.5,0,v-.5};
+}
 struct Key {
     Kind kind;
     uint64_t id;
     int x,y,z;
+    uint8_t normal=1;
     auto operator<=>(Key const&) const=default;
 };
 struct Particle {
@@ -64,7 +88,7 @@ struct Emitter {
 };
 inline Key key(Source const& s,uint64_t id) {
     if(id) return {s.kind,id,0,0,0};
-    return {s.kind,0,int(std::floor(s.p.x)),int(std::floor(s.p.y)),int(std::floor(s.p.z))};
+    return {s.kind,0,int(std::floor(s.p.x)),int(std::floor(s.p.y)),int(std::floor(s.p.z)),s.fireNormal};
 }
 inline Vec halfSize(Source const& s) {
     Vec h=s.halfExtents;
@@ -222,16 +246,20 @@ class Domain {
             if(!motion.valid()) motion={};
             if(motion.sq()>400) motion=motion.unit()*20.;
             size=float(std::clamp((h.x+h.y+h.z)*.45,.5,1.));
-        } else p.p=src.p+Vec{r(lane+1),offset+.03,r(lane+2)};
+        } else {
+            if(src.fireNormal<6)normal=normals[src.fireNormal];
+            p.p=spawnPoint(src,r(lane+1),r(lane+2),offset);
+        }
         if(flame(type)) {
             bool const tall=type==Type::Long;
             p.speed=tall?.55f+.5f*r(5):.72f*(.75f+.5f*r(4));
             double const angle=r(tall?10:9)*6.283185307;
             Vec const radial{std::cos(angle),0,std::sin(angle)};
             auto const lean=motion.unit()*std::min(.42,.14*std::sqrt(motion.sq()));
-            p.rise=(radial*.16+Vec{0,1,0}+(p.actor?normal*.08:Vec{})-lean).unit();
-            p.outward=(radial*(p.actor?.6:.84)+(p.actor?normal*.4:Vec{})+Vec{0,.32,0}).unit();
-            p.v=p.rise*p.speed;
+            Vec const lateral{normal.x,0,normal.z};
+            p.rise=(radial*.16+Vec{0,1,0}+lateral*(p.actor?.08:.06)-lean).unit();
+            p.outward=(radial*(p.actor?.6:.84)+lateral*(p.actor?.4:.16)+Vec{0,normal.y<0?.18:.32,0}).unit();
+            p.v=(normal.y<0?p.outward:p.rise)*p.speed;
             p.life=1.5f+.5f*r(tall?6:5);
             float const factor=(1+.6f*r(tall?9:8))*(p.actor?size:.84f+.26f*fuel);
             p.width=1.2f*factor;p.height=(tall?3.f:1.8f)*factor;
@@ -266,8 +294,13 @@ public:
     // A block counts as replaced only while it owns a visible group of flames.
     bool covers(Source const& s) const {
         if(!settings.fireVfx || !smoke::fire(s.kind)) return false;
-        auto const it=active.find(key(s,0));
-        return it!=active.end() && it->second.last==ticks && it->second.count[0]+it->second.count[1]>=4;
+        auto id=key(s,0);
+        for(uint8_t n=0;n<6;++n) {
+            id.normal=n;
+            auto const it=active.find(id);
+            if(it!=active.end() && it->second.last==ticks && it->second.count[0]+it->second.count[1]>=4)return true;
+        }
+        return false;
     }
     void clear() {active.clear();particles_.clear();spawned={};serial=1;ticks=0;time=0;}
     template<class Solid>
@@ -316,7 +349,7 @@ public:
                 if(++admitted>256) break;
                 auto const id=key(s,actor?s.emitterId:0);
                 auto& e=active[id];
-                double const phase=s.p.x*.73+s.p.y*1.17+s.p.z*.43+1.91;
+                double const phase=s.p.x*.73+s.p.y*1.17+s.p.z*.43+1.91*s.fireNormal;
                 bool const fresh=!e.last || ticks-e.last>1;
                 if(!actor && (fresh || (j==0 && ticks%3==0))) {
                     auto c=s.p+Vec{.5,.5,.5};

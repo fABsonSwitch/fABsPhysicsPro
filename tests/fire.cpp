@@ -27,6 +27,24 @@ int main() {
     Domain world;
     smoke::Settings air;
     auto clear=[](Vec){return false;};
+    std::vector<Source> attached;
+    auto checkFaces=[&](Kind k,bool floor) {
+        attached.clear();
+        faces({k,{0,0,0}},floor,[](Vec p){return p.y>0 || p.x<0 || p.z>0;},
+              [&](Source s){attached.push_back(s);});
+    };
+    checkFaces(Kind::SoulFire,false);
+    assert(attached.size()==1 && attached.front().fireNormal==1);
+    checkFaces(Kind::Fire,true);
+    assert(attached.size()==1 && attached.front().fireNormal==1);
+    checkFaces(Kind::Fire,false);
+    assert(attached.size()==3);
+    assert(std::abs(spawnPoint(attached[0],.5,.5,.025).y-.695)<1e-6);
+    assert(std::abs(spawnPoint(attached[1],.5,.5,.025).z-.775)<1e-6);
+    assert(std::abs(spawnPoint(attached[2],.5,.5,.025).x-.225)<1e-6);
+    world.tick({},attached,air,false,clear);
+    assert(world.spawned[0]==33 && world.covers({Kind::Fire,{0,0,0}}));
+    world.clear();
     Source fire[]={{Kind::Fire,{0,0,0}}};
     world.tick({},fire,air,false,clear);
     assert(world.spawned[0]==11 && world.spawned[1]==11 && world.spawned[2]==2 && world.spawned[3]==1);

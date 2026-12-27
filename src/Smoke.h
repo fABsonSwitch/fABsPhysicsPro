@@ -52,7 +52,7 @@ inline bool camp(Kind kind) {return kind==Kind::Campfire || kind==Kind::SoulCamp
 inline bool valid(Vec v) {
     return std::abs(v.x)<=30000064 && std::abs(v.z)<=30000064 && std::abs(v.y)<65536;
 }
-struct Source {Kind kind; Vec p; Vec velocity{}; uint64_t emitterId{}; Vec halfExtents{}; bool soul{}; float burnIntensity=1.f; bool burnSmoke{};};
+struct Source {Kind kind; Vec p; Vec velocity{}; uint64_t emitterId{}; Vec halfExtents{}; bool soul{}; float burnIntensity=1.f; bool burnSmoke{}; uint8_t fireNormal=1;};
 inline double fireChance(float amount) {
     return std::min(1.,(2./11.)*std::max(0.f,amount)/.3);
 }
