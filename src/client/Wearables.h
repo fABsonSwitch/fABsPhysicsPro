@@ -9,8 +9,8 @@ struct WeatherConfig;
 class WindDomain;
 namespace wearables {
 void colliders(::Player& player,debris::Vec feet,std::vector<cloth::Collider>& out);
-bool start();
-void stop();
+bool start(bool capePhysics);
+bool stop();
 void reset();
 void tick(::Level&,::Dimension*,WeatherConfig const&,WindDomain&);
 uintptr_t levelKey();

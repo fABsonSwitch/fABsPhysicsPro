@@ -38,7 +38,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.141");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.143");
         return true;
     }
     bool enable() {
@@ -96,27 +96,27 @@ public:
             auto const path = mod.getConfigDir() / "config.json";
             std::filesystem::create_directories(path.parent_path());
             // New v1 options are additive. Keep old files and user choices intact.
-            if(!ll::config::loadConfig(fabric,mod.getConfigDir()/"cloth.json") ||
+            auto loadAdditive=[&](auto& settings,char const* filename) {
+                using Json=nlohmann::ordered_json;
+                auto const file=mod.getConfigDir()/filename;
+                if(!std::filesystem::exists(file)) return ll::config::saveConfig(settings,file);
+                auto content=ll::file_utils::readFile(file);
+                if(!content || content->empty()) return false;
+                auto data=ll::config::ParseType<Json>{}(*content);
+                if(!data.is_object() || data.value("version",0)!=1) return false;
+                auto merged=ll::reflection::serialize<Json>(settings).value();
+                merged.update(data);
+                ll::reflection::deserialize(settings,merged).value();
+                return true;
+            };
+            if(!loadAdditive(fabric,"cloth.json") ||
                !(fabric.bannerPhysicsRange>=0.f && fabric.bannerPhysicsRange<=512.f &&
                  fabric.leashLength>=.1f && fabric.leashLength<=30.f &&
                  fabric.fishingLineLength>=.1f && fabric.fishingLineLength<=30.f)) {
                 mod.getLogger().error("Invalid cloth settings. File left unchanged.");
                 return false;
             }
-            auto loadMobs=[&] {
-                using Json=nlohmann::ordered_json;
-                auto const file=mod.getConfigDir()/"mobs.json";
-                if(!std::filesystem::exists(file)) return ll::config::saveConfig(mobs,file);
-                auto content=ll::file_utils::readFile(file);
-                if(!content || content->empty()) return false;
-                auto data=ll::config::ParseType<Json>{}(*content);
-                if(!data.is_object() || data.value("version",0)!=1) return false;
-                auto merged=ll::reflection::serialize<Json>(mobs).value();
-                merged.update(data);
-                ll::reflection::deserialize(mobs,merged).value();
-                return true;
-            };
-            if (!ll::config::loadConfig(config, path) || !loadMobs()) {
+            if (!ll::config::loadConfig(config, path) || !loadAdditive(mobs,"mobs.json")) {
                 mod.getLogger().error("Cannot read version 1 boat or mob settings. File left unchanged.");
                 return false;
             }
@@ -210,7 +210,7 @@ public:
             }
         }
         bool const items=std::filesystem::exists(mod.getConfigDir()/"item-masks.json");
-        bool const clothPresent=std::filesystem::exists(mod.getConfigDir()/"physics_cloth_config.json");
+        bool const clothPresent=fabric.capePhysics || std::filesystem::exists(mod.getConfigDir()/"physics_cloth_config.json");
         bool const projectilesPresent=std::filesystem::exists(mod.getConfigDir()/"projectiles.bin");
         leads::setup(fabric.leashPhysics,fabric.leashLength);
         if (!startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks,appearance,fabric})) {
@@ -226,7 +226,7 @@ public:
         if(fabric.bannerPhysics && !banners::start(fabric.bannerPhysicsRange,fabric.clothSmoothShading)) {disable();return false;}
         if(!vegetation::start(mod.getConfigDir()/"dynamic-blocks.json") ||
            (vegetation::active() && !debris::enableRender(debris::RenderMode::Atlas))) {disable();return false;}
-        if(clothPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !wearables::start())) {disable();return false;}
+        if(clothPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !wearables::start(fabric.capePhysics))) {disable();return false;}
         if(projectilesPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !throwable::start())) {disable();return false;}
         if(items && (!debris::enableRender(debris::RenderMode::Atlas) || !item_effects::start())) {disable();return false;}
         if(!dropped::start()){disable();return false;}
@@ -246,7 +246,7 @@ public:
 #ifdef LL_PLAT_C
         if(!fishing::stop())return false;
         if(!banners::stop())return false;
-        wearables::stop();
+        if(!wearables::stop())return false;
         if(!vegetation::stop())return false;
         if (!throwable::stop()) return false;
         if (!item_effects::stop()) return false;

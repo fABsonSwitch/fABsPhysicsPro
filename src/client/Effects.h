@@ -26,6 +26,7 @@ struct Fabric {
     bool fishingRodPhysics=true;
     float fishingLineLength=12.f;
     bool clothSmoothShading=false;
+    bool capePhysics=true;
 };
 struct ClientEffects {
     bool oceanPhysics, oceanParticles;

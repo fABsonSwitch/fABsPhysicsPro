@@ -122,6 +122,7 @@ inline constexpr Option options[]={
     {"Liquids","liquids.json","/particleLifetimeLiquids","Lifetime (s)",slider(6,0,100,.1)},
     {"Liquids","liquids.json","/particleLifetimeVarianceLiquids","Lifetime variance (s)",variance},
 
+    {"Cloth","cloth.json","/capePhysics","Cape physics",toggle(true)},
     {"Cloth","cloth.json","/bannerPhysics","Banner physics",toggle(true)},
     {"Cloth","cloth.json","/bannerPhysicsRange","Banner range (blocks)",slider(48,0,512,1)},
     {"Cloth","cloth.json","/clothSmoothShading","Smooth banner shading",toggle(false)},

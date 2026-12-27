@@ -83,7 +83,7 @@ inline double fieldValue(Option const& option,Json const& data) {
         return control.decode(data.value("breakable",false) ? 6 : 0);
     if(!data.contains(path)) {
         auto file=std::string_view(option.file);
-        require(file=="mobs.json" || file=="projectiles.json" || file=="item-depths.json" || effectFile(file) ||
+        require((file=="cloth.json" && option.path=="/capePhysics"sv) || file=="mobs.json" || file=="projectiles.json" || file=="item-depths.json" || effectFile(file) ||
                 file=="physics_cloth_config.json" || file==dynamic_blocks::config::nativeFile || option.path=="/client/soundVolume"sv,
                 "missing required field");
         return control.initial;

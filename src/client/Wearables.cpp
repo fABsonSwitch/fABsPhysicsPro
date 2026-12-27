@@ -1,5 +1,13 @@
 #include "Wearables.h"
 #include "ClothAssignments.h"
+#include "SkinCape.h"
+#include "ll/api/memory/Hook.h"
+#include "mc/client/renderer/actor/v2/RequestedDataDrivenRender.h"
+#include "mc/client/renderer/actor/v2/GameplayRelatedRenderData.h"
+#include "mc/client/renderer/actor/v2/DataDrivenRendererV2.h"
+#include "mc/world/actor/player/SerializedSkinRef.h"
+#include "mc/world/actor/player/SerializedSkinImpl.h"
+#include "mc/world/actor/player/SkinImage.h"
 #include "BlockDebrisConfig.h"
 #include "BlockDebrisClient.h"
 #include "BlockDebrisWindClient.h"
@@ -34,6 +42,7 @@ namespace a=cloth::assignments;
 using Batch=ragdoll::native::Batch;
 struct Piece {a::Wearable mesh;std::string path;};
 struct Slot {
+    std::shared_ptr<std::atomic_uint64_t> drawn=std::make_shared<std::atomic_uint64_t>(0);
     Simulation sim;
     Pose last,now;
     bool live{},dynamic{},seen{},sneaking{};
@@ -43,6 +52,7 @@ struct Slot {
 struct Part {Pose pose;Box box;};
 using Rig=std::map<std::string,Part,std::less<>>;
 struct PlayerState {
+    Actor const* owner{};
     Rig rig;
     std::map<std::pair<std::string,std::string>,Slot> slots;
 };
@@ -51,7 +61,13 @@ std::map<std::string,Piece,std::less<>> pieces;
 a::Book book;
 a::Catalog catalog;
 Visibility settings;
-bool smooth{};
+bool smooth{},skinCapes{};
+bool hasCape(Player const& player) {
+    auto const& skin=player.mSkin.get();
+    if(!skin || !skin->mSkinImpl.get())return false;
+    auto const& data=skin->mSkinImpl.get()->mObject;
+    return data.mCapeImage->mWidth && data.mCapeImage->mHeight;
+}
 std::atomic_bool enabled{};
 uintptr_t world{};
 Dimension* dimensionKey{};
@@ -60,6 +76,93 @@ std::mutex guard;
 debris::native::Terrain terrain;
 struct Stats {uint64_t ticks{},rigs{},steps{},touches{},terrain{},wind{},hidden{},missing{},frames{},failed{};} stats;
 void clear(){visible=0;world=0;dimensionKey=nullptr;states.clear();}
+
+
+// Never mutate a pooled render controller or a skin. A bone mask belongs to
+// one player's animation component and lasts only while V2 consumes its pose.
+struct Mask {
+    a::Names bones;
+    unsigned armor{};
+};
+std::atomic_uint64_t bonesHidden{},armorHidden{},playerFrames{};
+std::atomic_uint busy{};
+bool frameHook{},armorHook{};
+Mask maskFor(Actor& actor) {
+    Mask mask;
+    if(!actor.isPlayer() || !actor.hasRuntimeID() || actor.isInvisible())return mask;
+    std::lock_guard lock(guard);
+    auto found=states.find(uint64_t(actor.getRuntimeID().rawID));
+    if(found==states.end() || found->second.owner!=&actor)return mask;
+    static constexpr char const* armorNames[]={"head","chest","legs","feet"};
+    for(auto const& [tag,slot]:found->second.slots) {
+        auto stamp=slot.drawn->load();
+        if(!stamp || stamp+1<stats.ticks)continue;
+        auto const& rules=pieces.at(tag.second).mesh.rules;
+        for(auto const& name:rules.hideParts)a::include(mask.bones,name);
+        if(rules.category=="Back")a::include(mask.bones,"cape");
+        if(!settings.forceArmor)for(unsigned i=0;i<4;++i)
+            if(a::contains(rules.hideArmor,armorNames[i]))mask.armor|=1u<<i;
+    }
+    return mask;
+}
+struct PoseScope {
+    struct Saved {
+        std::shared_ptr<AnimationComponent> component;
+        SkeletalHierarchyIndex key;
+        size_t index;
+        glm::mat4 original,masked;
+    };
+    std::vector<Saved> edits;
+    void apply(Actor& actor,Mask const& mask) {
+        if(mask.bones.empty() || !actor.mAnimationComponent)return;
+        for(auto& [key,bones]:*actor.mAnimationComponent->mBoneOrientations) {
+            for(size_t i=0;i<bones.size();++i) {
+                auto& bone=bones[i];
+                if(!a::contains(mask.bones,bone.mName->getString()))continue;
+                auto& matrix=*bone.mMatrix->_m;
+                auto collapsed=matrix;
+                for(unsigned j=0;j<3;++j)collapsed[j]=glm::vec4(0.f);
+                if(matrix==collapsed)continue;
+                edits.push_back({actor.mAnimationComponent,key,i,matrix,collapsed});
+                matrix=collapsed;
+                ++bonesHidden;
+            }
+        }
+    }
+    ~PoseScope() {
+        for(auto const& edit:edits) {
+            auto const& component=edit.component;
+            auto& rigs=*component->mBoneOrientations;
+            auto it=rigs.find(edit.key);
+            if(it==rigs.end() || it->second.size()<=edit.index)continue;
+            auto& matrix=*it->second[edit.index].mMatrix->_m;
+            if(matrix==edit.masked)matrix=edit.original;
+        }
+    }
+};
+struct Busy {Busy(){++busy;}~Busy(){--busy;}};
+LL_TYPE_INSTANCE_HOOK(ClothFrame,ll::memory::HookPriority::Normal,DataDrivenRendererV2,
+    &DataDrivenRendererV2::generateFrame,uint,GameplayRelatedRenderData const& data) {
+    if(!enabled || !visible || !data.mContext)return origin(data);
+    Busy inUse;
+    PoseScope pose;
+    for(auto const& entry:*mRequestedActors) {
+        Actor* actor=entry.mActor;
+        if(!actor || !actor->isPlayer())continue;
+        ++playerFrames;
+        pose.apply(*actor,maskFor(*actor));
+    }
+    return origin(data);
+}
+LL_TYPE_INSTANCE_HOOK(ClothArmor,ll::memory::HookPriority::Normal,DataDrivenModel,
+    &DataDrivenModel::renderAttachableNoChecks,void,ItemStack const& item,
+    AttachableSlotIndex const& slot,RenderParams& params,Actor& actor) {
+    if(enabled && visible && unsigned(slot)<4 && actor.isPlayer()) {
+        Busy inUse;
+        if(maskFor(actor).armor & (1u<<unsigned(slot))) {++armorHidden;return;}
+    }
+    origin(item,slot,params,actor);
+}
 
 // Snapshot the player's posed model on the client thread. Matrices carry
 // model-space pixel translations. Body yaw and the feet origin are separate.
@@ -119,7 +222,8 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
     world=key;dimensionKey=dimension;
     auto p=local->getFeetPos();
     Vec camera{p.x,p.y,p.z};
-    auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
+    // Most players have no custom pieces or equipped cape. Avoid a terrain
+    // query, pose snapshot and collision scan when there is nothing to draw.
     auto group=client->getTextureGroup();
     debris::wind::Reader wind(*local,dimension,weather,field);
     for(auto& [id,state]:states)for(auto& [tag,slot]:state.slots)slot.seen=false;
@@ -131,11 +235,13 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         a::Actor target;
         target.local=self;
         if(!self)target.playerName=player.getRealName();
-        if(!book.resolve(target))return true;
+        bool const equippedCape=skinCapes && hasCape(player);
+        if(!equippedCape && !book.resolve(target))return true;
         auto pos=player.getFeetPos();
         Vec feet{pos.x,pos.y,pos.z};
         if(!feet.valid() || !debris::native::position(feet) || (feet-camera).sq()>128.*128.)return true;
         Visibility view=settings;
+        view.skinCape=equippedCape;
         a::Names armor;
         static constexpr char const* names[]={"head","chest","legs","feet"};
         for(int i=0;i<4;++i) {
@@ -145,6 +251,10 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             if(i==1)view.hasElytra=stack.getTypeName()=="minecraft:elytra";
         }
         auto plan=book.plan(target,catalog,view,camera,feet,armor);
+        // The empty name is reserved for the built-in cape. Imported pieces
+        // require a nonempty name and never override this internal slot.
+        if(plan.cape==Route::DynamicCape || plan.cape==Route::StaticCape)
+            plan.layers.push_back({"body","",plan.cape==Route::DynamicCape});
         if(plan.layers.empty()){++stats.hidden;return true;}
         auto rig=snapshot(player,feet);
         if(!rig.contains("body")) {
@@ -158,6 +268,8 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         auto model=debris::particles::definition(player);
         if(!model)return true;
         auto& state=states[uint64_t(player.getRuntimeID().rawID)];
+        if(state.owner!=&player){state={};state.owner=&player;}
+        auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
         std::vector<Box> boxes;
         scene.visit({feet-Vec{1.5,.5,1.5},feet+Vec{1.5,2.5,1.5}},[&](Box b){if(boxes.size()<256)boxes.push_back(b);});
         for(auto const& layer:plan.layers) {
@@ -170,11 +282,11 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                 ++stats.missing;continue;
             }
             std::shared_ptr<mce::TexturePtr const> tex;
-            if(source==a::TextureSource::PlayerSkin) {
+            if(layer.name.empty() || source==a::TextureSource::PlayerSkin) {
                 // Resolve each player's current body texture independently, including after skin changes.
                 auto const& map=*model->mTextureMap;
-                auto entry=map.find("default");
-                if(player.mAnimationComponent->mRenderParams->mActor==&player && entry!=map.end()) {
+                auto entry=map.find(layer.name.empty() ? "cape" : "default");
+                if(player.mAnimationComponent && player.mAnimationComponent->mRenderParams->mActor==&player && entry!=map.end()) {
                     auto const& handle=entry->second.mTexturePtrs->mColorTexture.get();
                     if(handle.mResourceLocationPtr) tex=std::make_shared<mce::TexturePtr>(handle);
                 }
@@ -230,7 +342,8 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
 
 void render(uintptr_t key,double partial,void* context,ragdoll::native::Submit draw) {
     if(visible!=key || !(partial>=0 && partial<=1))return;
-    std::vector<Batch> batches;
+    struct Submission {Batch batch;std::shared_ptr<std::atomic_uint64_t> stamp;uint64_t tick;};
+    std::vector<Submission> batches;
     {
         std::lock_guard lock(guard);
         if(visible!=key)return;
@@ -247,50 +360,79 @@ void render(uintptr_t key,double partial,void* context,ragdoll::native::Submit d
             };
             bool ok=slot.dynamic?slot.sim.draw(partial,emit,smooth,0,&pose):drawStatic(*piece.cloth,pose,emit);
             if(ok && piece.player)ok=drawStatic(*piece.player,pose,emit);
-            if(ok)batches.push_back(std::move(batch));else ++stats.failed;
+            if(ok)batches.push_back({std::move(batch),slot.drawn,stats.ticks});
+            else {slot.drawn->store(0);++stats.failed;}
         }
     }
-    for(auto const& batch:batches) {
+    for(auto const& [batch,stamp,tick]:batches) {
         bool ok=draw(context,batch);
+        stamp->store(ok?tick:0);
         std::lock_guard lock(guard);
         if(ok)++stats.frames;else ++stats.failed;
     }
 }
-bool start() {
+bool start(bool capePhysics) {
     auto& mod=*ll::mod::NativeMod::current();
     try {
         auto base=mod.getConfigDir();
-        auto config=debris::config::read(base/"physics_cloth_config.json");
-        if(!book.read(config))return false;
+        auto const filePath=base/"physics_cloth_config.json";
+        auto config=a::Json::object();
+        if(std::filesystem::exists(filePath)) {
+            config=debris::config::read(filePath);
+            if(!config.is_object() || (config.contains("entityCustomizations") && !book.read(config))) return false;
+        }
+        skinCapes=capePhysics;
+        if(skinCapes) {
+            Piece builtin;
+            builtin.mesh.cloth=skinCapePattern();
+            builtin.mesh.rules.parts={"body"};
+            builtin.mesh.rules.category="Back";
+            if(!builtin.mesh.cloth)return false;
+            pieces.emplace("",std::move(builtin));
+        }
         settings={};smooth=config.value("smooth",false);
         settings.forceArmor=config.value("forceArmor",false);
         settings.range=config.value("range",48.);
         if(!(settings.range>=0. && settings.range<=128.))return false;
         auto folder=base/"cloth";
-        if(!std::filesystem::is_directory(folder))return true;
-        for(auto const& file:std::filesystem::directory_iterator(folder)) {
+        if(std::filesystem::is_directory(folder)) for(auto const& file:std::filesystem::directory_iterator(folder)) {
             if(!file.is_regular_file() || file.path().extension()!=".json")continue;
             auto stem=file.path().stem().string();
             if(stem.empty() || stem.size()>80 || stem.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-")!=stem.npos)return false;
             Piece piece;
-            if(pieces.size()>=128 || !piece.mesh.read(debris::config::read(file.path())))return false;
+            if(catalog.size()>=128 || !piece.mesh.read(debris::config::read(file.path())))return false;
             piece.path="textures/fpp/cloth/"+stem;
             auto name=piece.mesh.name;
             if(!catalog.emplace(name,piece.mesh.rules).second)return false;
             pieces.emplace(name,std::move(piece));
         }
+        if(!pieces.empty()) {
+            if(!frameHook)frameHook=ClothFrame::hook()>=0;
+            if(!frameHook)return false;
+            if(!catalog.empty() && !armorHook)armorHook=ClothArmor::hook()>=0;
+            if(!catalog.empty() && !armorHook)return false;
+        }
         enabled=!pieces.empty();
-        mod.getLogger().info("Wearable cloth models {}",pieces.size());
+        mod.getLogger().info("Wearable cloth models {}, equipped cape physics {}",catalog.size(),skinCapes);
         return true;
     } catch(std::exception const& e) {
         mod.getLogger().error("Invalid wearable cloth: {}",e.what());return false;
     }
 }
-void stop() {
+bool stop() {
+    bool log=enabled.exchange(false);
+    if(armorHook && !ClothArmor::unhook())return false;
+    armorHook=false;
+    if(frameHook && !ClothFrame::unhook())return false;
+    frameHook=false;
+    if(busy.load())return false;
     std::lock_guard lock(guard);
-    if(enabled) ll::mod::NativeMod::current()->getLogger().info(
+    if(log)ll::mod::NativeMod::current()->getLogger().info("Wearable player frames {} bone masks {} armor masks {}",
+        playerFrames.exchange(0),bonesHidden.exchange(0),armorHidden.exchange(0));
+    if(log) ll::mod::NativeMod::current()->getLogger().info(
         "Cloth ticks {} rigs {} steps {} body {} terrain {} wind {} hidden {} missing {} draws {} failures {}",
         stats.ticks,stats.rigs,stats.steps,stats.touches,stats.terrain,stats.wind,stats.hidden,stats.missing,stats.frames,stats.failed);
-    enabled=false;clear();pieces.clear();catalog.clear();book={};stats={};
+    clear();pieces.clear();catalog.clear();book={};stats={};
+    return true;
 }
 }

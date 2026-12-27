@@ -1,10 +1,27 @@
 #include "ClothAssignments.h"
+#include "SkinCape.h"
 #include <cassert>
 #include <cstdio>
 #include <fstream>
 namespace a=physics_pro::cloth::assignments;
 namespace c=physics_pro::cloth;
 int main(int argc,char** argv) {
+    auto cape=c::skinCapePattern();
+    assert(cape && cape->nodes().size()==187 && cape->faces().size()==160 && cape->sticks()==960);
+    for(size_t i=0;i<187;++i)assert(cape->nodes()[i].locked()==(i<11));
+    c::Visibility view;
+    assert(c::route(view,{},{})==c::Route::Stock);
+    view.skinCape=true;
+    assert(c::route(view,{},{0,0,48.99})==c::Route::DynamicCape);
+    assert(c::route(view,{},{0,0,49})==c::Route::StaticCape);
+    view.hasElytra=true;
+    assert(c::route(view,{},{})==c::Route::Stock);
+    view.hasElytra=false;
+    view.invisible=true;
+    assert(c::route(view,{},{})==c::Route::Stock);
+    view.invisible=false;
+    view.showCape=false;
+    assert(c::route(view,{},{})==c::Route::Stock);
     a::Catalog catalog;
     assert(catalog["hood"].read(a::Json::parse(R"({"category":"Head","parts":["head"],"hideParts":["hat"],"hideArmor":["head"],"specialTexture":"minecraft:playerskin"})")));
     assert(catalog["robe"].read(a::Json::parse(R"({"category":"Body","parts":["body"],"breaks":["Back"],"dynamic":false})")));
@@ -67,6 +84,27 @@ int main(int argc,char** argv) {
         a::Wearable w;
         if(!w.read(j)) {std::printf("Piece import failed at index %d\n",i);return 1;}
         assert(w.cloth->nodes().size()>2 && w.cloth->faces().size());
+        if(w.name=="Vanilla Cape") {
+            // Source vertices are indexed by discovery order, not grid order.
+            auto const& nodes=w.cloth->nodes();
+            assert(nodes.size()==187 && w.cloth->faces().size()==160);
+            std::array<unsigned,187> uses{};
+            for(auto const& face:w.cloth->faces())for(auto const& pt:face.corners) {
+                auto const& node=nodes[pt.point];
+                bool found=false;
+                for(auto const& quad:cape->faces())for(auto const& ref:quad.corners) {
+                    auto const& vertex=cape->nodes()[ref.point];
+                    if((vertex.position-node.position).sq()>1e-12)continue;
+                    assert(vertex.locked()==node.locked() && vertex.restriction()==node.restriction());
+                    assert(std::abs(ref.u-pt.u)<1.e-6 && std::abs(ref.v-pt.v)<1.e-6);
+                    if(!found)++uses[ref.point];
+                    found=true;
+                }
+                assert(found);
+            }
+            for(auto const& quad:cape->faces())for(auto const& ref:quad.corners)assert(uses[ref.point]--);
+            for(auto count:uses)assert(count==0);
+        }
         c::Simulation sim;
         assert(sim.initialize(w.cloth,{}) && sim.step({}));
         overlays+=bool(w.player);
