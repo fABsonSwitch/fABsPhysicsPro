@@ -104,6 +104,11 @@ public:
         solver.positions([&](Instance const& p){draw(trail.joined(p));});
     }
 
+    template<class Draw>
+    DrawStats surface(SurfaceFilter& filter,Vector eye,DrawOptions options,Draw&& draw) const {
+        return filter.submitWithHistory(solver,eye,options,draw,[&](Instance p){return trail.joined(p);});
+    }
+
     // Caller supplies the actual use action and UI gate. This helper never
     // changes inventory, consumes the original input or modifies a block.
     template<class Sink>

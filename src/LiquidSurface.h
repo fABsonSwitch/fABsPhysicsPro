@@ -36,28 +36,74 @@ inline Billboard billboard(Instance const& instance) {
             std::max(1u,uint32_t(instance.radius*2048.f+.5f)),instance.id};
 }
 
+// Scope to one synchronous submission loop using the same variable map.
+// Every valid radius is positive, so the first event always writes its value.
+template<class T>
+struct RadiusWrites {
+    T previous{};
+    bool changed(T value) {
+        if(value==previous) return false;
+        previous=value;
+        return true;
+    }
+};
+
 class SurfaceFilter {
     static constexpr uint32_t hardLimit=4096;
     struct Entry {Instance instance; BlockKey key; int next; bool interior=false;};
     std::vector<Entry> entries;
     std::vector<int> buckets;
+    std::vector<uint64_t> words;
     size_t index(BlockKey k) const {return spatialHash(k)&(buckets.size()-1);}
     bool occupied(BlockKey k) const {
         for(auto i=buckets[index(k)];i>=0;i=entries[i].next)
             if(entries[i].key==k) return true;
         return false;
     }
+    // One-cell halo keeps every six-neighbor probe inside the bitmap.
+    // Use exact integer coordinates and fall back to the hash for wide spans.
+    bool classifyCompact(BlockKey lo,BlockKey hi,DrawStats& stats) {
+        constexpr size_t maxBits=1u<<21;
+        size_t const row=size_t(hi.x-lo.x)+3;
+        size_t const plane=row*(size_t(hi.y-lo.y)+3);
+        if(plane>maxBits) return false;
+        size_t const volume=plane*(size_t(hi.z-lo.z)+3);
+        if(volume>maxBits) return false;
+        words.assign((volume+63)/64,0);
+        for(auto& e:entries) {
+            auto const k=e.key;
+            size_t const pos=size_t(k.x-lo.x+1)+row*size_t(k.y-lo.y+1)+plane*size_t(k.z-lo.z+1);
+            e.next=int(pos);
+            words[pos>>6]|=uint64_t(1)<<(pos&63);
+        }
+        auto present=[&](size_t pos){return (words[pos>>6]>>(pos&63))&1u;};
+        for(auto& e:entries) {
+            size_t const i=size_t(e.next);
+            e.interior=(present(i-1)&present(i+1)&present(i-row)&present(i+row)&
+                        present(i-plane)&present(i+plane))!=0;
+            stats.interior+=unsigned(e.interior);
+        }
+        stats.surface=uint32_t(entries.size())-stats.interior;
+        return true;
+    }
 public:
     // The producer stays on the owning tick thread. Do not retain pointers or
     // spans into the simulation. Empty frames do not touch the emit callback.
     template<class Producer,class Emit>
     DrawStats submit(Producer const& producer,Vector eye,DrawOptions options,Emit&& emit) {
+        return submitWithHistory(producer,eye,options,emit,[](Instance p){return p;});
+    }
+    // History changes only the interpolation origin. Defer the lookup until
+    // a marker survives culling, the two passes and midpoint stratification.
+    template<class Producer,class Emit,class History>
+    DrawStats submitWithHistory(Producer const& producer,Vector eye,DrawOptions options,Emit&& emit,History&& history) {
         DrawStats stats{};
         if(!validPoint(eye) || !(options.range>0 && options.range<=128.f) ||
             !(options.particleRadius>=.025f && options.particleRadius<=.25f)) return stats;
         stats.ready=true;
         auto const width=double(options.particleRadius*2.689655f);
         entries.clear();
+        BlockKey lo{INT32_MAX,INT32_MAX,INT32_MAX},hi{INT32_MIN,INT32_MIN,INT32_MIN};
         producer.positions([&](Instance instance){
             ++stats.seen;
             auto const p=instance.position;
@@ -66,25 +112,30 @@ public:
             if(entries.size()>=hardLimit) {++stats.overBudget;return;}
             entries.push_back({instance,{int(std::floor(p.x/width)),int(std::floor(p.y/width)),
                                          int(std::floor(p.z/width))},-1});
+            auto const k=entries.back().key;
+            lo={std::min(k.x,lo.x),std::min(k.y,lo.y),std::min(k.z,lo.z)};
+            hi={std::max(k.x,hi.x),std::max(k.y,hi.y),std::max(k.z,hi.z)};
         });
         if(entries.empty()) return stats;
-        size_t n=64;
-        while(n<entries.size()*4) n*=2;
-        buckets.assign(n,-1);
-        for(int i=int(entries.size())-1;i>=0;--i) {
-            auto& item=entries[i];
-            auto& slot=buckets[index(item.key)];
-            item.next=slot;
-            slot=i;
-        }
-        // The two-pass Java classifier prioritizes exposed cells. Within each
-        // pass use stable input order for a bounded transport budget.
-        for(auto& item:entries) {
-            bool exterior=false;
-            for(auto d:offsets) if(!occupied(plus(item.key,d))) {exterior=true;break;}
-            if(exterior) ++stats.surface;
-            else ++stats.interior;
-            item.interior=!exterior;
+        if(!classifyCompact(lo,hi,stats)) {
+            size_t n=64;
+            while(n<entries.size()*4) n*=2;
+            buckets.assign(n,-1);
+            for(int i=int(entries.size())-1;i>=0;--i) {
+                auto& item=entries[i];
+                auto& slot=buckets[index(item.key)];
+                item.next=slot;
+                slot=i;
+            }
+            // The two-pass Java classifier prioritizes exposed cells. Within each
+            // pass use stable input order for a bounded transport budget.
+            for(auto& item:entries) {
+                bool exterior=false;
+                for(auto d:offsets) if(!occupied(plus(item.key,d))) {exterior=true;break;}
+                if(exterior) ++stats.surface;
+                else ++stats.interior;
+                item.interior=!exterior;
+            }
         }
         auto const threshold=interiorThreshold(stats.seen);
         auto eligible=[threshold](Entry const& item){
@@ -104,7 +155,7 @@ public:
                 phase+=quota;
                 if(phase<count) continue;
                 phase-=count;
-                emit(billboard(item.instance));
+                emit(billboard(history(item.instance)));
                 ++stats.sent;
             }
         }

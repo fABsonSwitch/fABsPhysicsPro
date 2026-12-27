@@ -81,16 +81,19 @@ void draw(Level& level,LocalPlayer& player,ClientSimulation& active) {
     if(!client || !client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(id))
         return;
     auto& vars=*player.mMolangVariables;
-    auto set=[&](char const* name,float v){vars.setMolangVariable(HashedString(name),::MolangScriptArg(v));};
+    static HashedString const radius("variable.fpp_lr"),dx("variable.fpp_lx"),dy("variable.fpp_ly"),
+                              dz("variable.fpp_lz");
+    RadiusWrites<float> size;
+    auto set=[&](HashedString const& name,float v){vars.setMolangVariable(name,::MolangScriptArg(v));};
     auto eye=player.getEyePos();
     active.positions([&](Instance const& sample) {
         auto const& p=sample.position;
         if(!(sample.radius>0) || std::abs(eye.x-p.x)>64 || std::abs(eye.y-p.y)>64 || std::abs(eye.z-p.z)>64) return;
         auto const a=sample.previous;
-        set("variable.fpp_lr",sample.radius);
-        set("variable.fpp_lx",float(20*(p.x-a.x)));
-        set("variable.fpp_ly",float(20*(p.y-a.y)));
-        set("variable.fpp_lz",float(20*(p.z-a.z)));
+        if(size.changed(sample.radius)) set(radius,sample.radius);
+        set(dx,float(20*(p.x-a.x)));
+        set(dy,float(20*(p.y-a.y)));
+        set(dz,float(20*(p.z-a.z)));
         level.addParticleEffect(id,Vec3{float(a.x),float(a.y),float(a.z)},vars);
         ++drawn;
     });

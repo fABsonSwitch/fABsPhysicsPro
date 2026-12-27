@@ -26,11 +26,12 @@ public:
         static HashedString const dx("variable.fpp_ldx"),dy("variable.fpp_ldy"),dz("variable.fpp_ldz"),
                                   radius("variable.fpp_lcode");
         auto const eye=player.getEyePos();
-        return filter.submit(simulation,{eye.x,eye.y,eye.z},options,[&](Billboard b){
+        RadiusWrites<uint32_t> code;
+        return simulation.surface(filter,{eye.x,eye.y,eye.z},options,[&](Billboard b){
             vars.setMolangVariable(dx,::MolangScriptArg(b.delta.x));
             vars.setMolangVariable(dy,::MolangScriptArg(b.delta.y));
             vars.setMolangVariable(dz,::MolangScriptArg(b.delta.z));
-            vars.setMolangVariable(radius,::MolangScriptArg(float(b.radiusCode)));
+            if(code.changed(b.radiusCode)) vars.setMolangVariable(radius,::MolangScriptArg(float(b.radiusCode)));
             level.addParticleEffect(signal,Vec3{float(b.origin.x),float(b.origin.y),float(b.origin.z)},vars);
         });
     }

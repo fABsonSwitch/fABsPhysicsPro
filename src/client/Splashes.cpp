@@ -23,6 +23,7 @@
 #include "client/WeatherParticles.h"
 #include "BlockDebrisWater.h"
 #include "client/BlockDebrisMiningClient.h"
+#include "client/MiningProbe.h"
 #include "client/BlockDebrisRender.h"
 #include "BoatWater.h"
 #include "OceanTessellator.h"
@@ -456,6 +457,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             peakObjects=std::max(peakObjects,uint64_t(stats.live));
             blockContacts+=stats.motion.contacts;
             terrainReads+=stats.reads;
+            debris::mining::probe::observe(level,local->getDimension());
             auto m=miningObserver.tick(*local,*settings.blocks,&blocksClient.world);
             miningTotals.blasts+=m.blasts;
             miningTotals.queued+=m.queued;
@@ -813,6 +815,7 @@ void resetScene() {
     }
     blockEvents=droppedEvents=fragments=peakObjects=blockContacts=terrainReads=0;
     debris::clearRender();
+    debris::mining::probe::leave();
     miningObserver.reset();
     miningTotals={};
     blastCount=blastBodies=0;
@@ -922,6 +925,7 @@ bool startEffects(ClientEffects config) {
             ll::mod::NativeMod::current()->getLogger().warn("Block rendering unavailable");
         }
     }
+    if(blocksActive) debris::mining::probe::start(ll::mod::NativeMod::current()->getConfigDir());
     if(subscription) controls::start(ll::mod::NativeMod::current()->getConfigDir(),
                                     config.blocks?config.blocks->grabKeyCode:0,blocksActive);
     if(subscription && !flames::start(ll::mod::NativeMod::current()->getConfigDir()/"fire.json"))
@@ -950,6 +954,6 @@ bool stopEffects() {
     if (exitSubscription && !bus.removeListener(exitSubscription)) return false;
     exitSubscription.reset();
     resetScene();
-    return true;
+    return debris::mining::probe::stop();
 }
 }

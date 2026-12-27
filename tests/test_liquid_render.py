@@ -122,7 +122,10 @@ def check(source,gpu,full):
                 if key.startswith(("shaders/world-1/","shaders/world1/")) or "ripple" in key or "fft" in key:
                     assert z.read(key)==old.read(key)
             assert z.read(liquid.PROPERTIES).count(b"image.fppLiquidDepth")==1
-            assert z.read(liquid.WATER).count(b"!fppLiquidPixel")==2
+            lighting=z.read(liquid.WATER)
+            assert lighting.count(b"!fppLiquidPixel && iswater")==2
+            assert b"fppFrontBall(p,hbNativeZ(p,depthtex0),occluder" in lighting
+            assert z.read(liquid.BLISS)==old.read(liquid.BLISS)
             for suffix in ("vsh","fsh"):
                 for variant in ("textured","textured_lit"):
                     assert b"FPP_LIQUID_" in z.read("shaders/world0/gbuffers_"+variant+"."+suffix)
