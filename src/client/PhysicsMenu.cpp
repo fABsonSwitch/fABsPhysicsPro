@@ -95,12 +95,14 @@ void addBlockEditor(Api const& api) {
     using Type=BlockField<int64_t,[](auto const& r){return r.type;},[](auto&,int64_t v){
         if(v>=0 && v<=3) settings.editor.choose(db::Type(v));
     }>;
-    require(api.addEnum(modId,"map_type","Physics type","Changing type starts a new mapping with its default block.",
+    require(api.addEnum(modId,"map_type","Physics type","A new type starts at its default block. The loaded type restores the loaded mapping.",
             "Vine or plant\0Door\0Trapdoor\0Hanging sign\0",Type::get,Type::set,&settings.editor),"mapping type");
-    require(api.addString(modId,"map_id","Block ID","Enter a namespaced ID, then load or apply a mapping.",
+    require(api.addString(modId,"map_id","Block ID","Enter a new namespaced ID to add it, or load an existing one before editing.",
             512,Id::get,Id::set,&settings.editor),"mapping ID");
     button("map_load","Load by ID","Reload the selected ID and discard unapplied fields.",
            blockAction<[](BlockEditor& e){e.load();}>);
+    button("map_discard","Discard changes","Return to the loaded mapping. Applied mappings are kept.",
+           blockAction<[](BlockEditor& e){e.discard();}>);
     auto number=[&]<auto read,auto write>(char const* key,char const* name,db::Range range) {
         using F=BlockField<double,read,write>;
         require(api.addFloat(modId,key,name,"",range.low,range.high,range.step,"%.2f",F::get,F::set,&settings.editor),key);
@@ -141,10 +143,10 @@ void addBlockEditor(Api const& api) {
     }>("map_collision","Collision","Doors and trapdoors only.");
     require(api.addString(modId,"map_partner","Link partner","Optional second block ID for vines or plants.",
             512,Link::get,Link::set,&settings.editor),"mapping partner");
-    button("map_apply","Apply mapping","Add or replace this ID. Close the menu to save.",
+    button("map_apply","Apply mapping","Add a new ID or update the loaded mapping. Close the menu to save.",
            blockAction<[](BlockEditor& e){e.apply();}>);
     require(api.addString(modId,"map_status","Last action","Read only.",96,State::get,State::set,&settings.editor),"status");
-    button("map_remove","Remove mapping","Remove the explicit mapping for the current ID.",
+    button("map_remove","Remove mapping","Remove the loaded mapping. Load an ID before removing it.",
            blockAction<[](BlockEditor& e){e.remove();}>);
     button("map_reset","Restore all mappings","Replace the list, including custom blocks, with the original 69 mappings.",
            blockAction<[](BlockEditor& e){e.reset();}>);

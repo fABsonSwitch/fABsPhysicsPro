@@ -6,6 +6,7 @@ namespace physics_pro::menu {
 struct BlockEditor {
     dynamic_blocks::Draft draft;
     dynamic_blocks::Rule row;
+    std::string loaded; // mapping the fields came from, empty when none
     bool dirty=false;
     std::string status;
 
@@ -22,15 +23,17 @@ struct BlockEditor {
             row=draft.rows.at(i);
             status="Mapping "+std::to_string(i+1)+" of "+std::to_string(draft.rows.size());
         }
+        loaded=row.id;
     }
-    size_t index() const {
+    size_t find(std::string_view id) const {
         size_t i=0;
         for(auto const& r:draft.rows) {
-            if(r.id==row.id) break;
+            if(r.id==id) break;
             ++i;
         }
         return i;
     }
+    size_t index() const {return find(row.id);}
     void advance(bool back) {
         auto const n=draft.rows.size(),i=index();
         if(!n || i==n) select(0);
@@ -41,20 +44,39 @@ struct BlockEditor {
         if(i<draft.rows.size()) select(i);
         else status="No mapping for this block";
     }
+    // Back to the loaded mapping, dropping unapplied fields, ID and type.
+    void discard() {
+        auto const i=find(loaded);
+        select(i<draft.rows.size()?i:0);
+        if(!draft.rows.empty()) status="Unapplied changes discarded";
+    }
+    // A new type starts at its default block. The loaded mapping stays the
+    // edit target, so entering its ID again converts it. Returning to its
+    // own type restores it instead of offering blank defaults for that ID.
     void choose(dynamic_blocks::Type type) {
-        if(row.type!=type) {
-            row=dynamic_blocks::newRule(type);
-            status="New type defaults";
-        }
+        if(row.type==type) return;
+        auto const i=find(loaded);
+        if(i<draft.rows.size() && draft.rows[i].type==type) {select(i);return;}
+        row=dynamic_blocks::newRule(type);
+        status="New type defaults. Set the block ID.";
     }
     void apply() {
         if(!dynamic_blocks::validId(row.id)) {status="Use namespace:block";return;}
         if(!row.partner.empty() && !dynamic_blocks::validId(row.partner)) {status="Check partner ID";return;}
+        if(row.id!=loaded && index()<draft.rows.size()) {
+            status="Not applied. ID already mapped, use Load by ID first.";
+            return;
+        }
         draft.put(row);
+        loaded=row.id;
         dirty=true;
         status="Mapping applied. Restart to activate.";
     }
     void remove() {
+        if(row.id!=loaded) {
+            status=index()<draft.rows.size()?"Not removed. Use Load by ID first.":"Not removed. No mapping for this block.";
+            return;
+        }
         if(!draft.erase(row.id)) {status="No mapping for this block";return;}
         dirty=true;
         select(0);

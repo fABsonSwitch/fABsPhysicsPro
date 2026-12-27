@@ -9,7 +9,7 @@ The number of controls depends on the installed assets and profiles. The client 
 | General | Sprint particles in `debris.json`. Dropped items appear with a populated `item-depths.json`. Block object limits, simulation speed and break particles use `block-debris.json`. |
 | Blocks | With `block-debris.json`, choose the default effect, range, lifetime, variance and scale. Individual block rules still apply. |
 | Dynamic blocks | Enable the simulation and adjust scanning range, object limit, lifetime and variance in `dynamic-blocks.json`. Restart Minecraft to load changes. |
-| Block mappings | Select a type and enter a namespaced block ID. Use Apply mapping before closing. Restore all mappings replaces custom entries with the 69 original mappings. |
+| Block mappings | Use Load by ID before editing or removing an existing block. For a new mapping, choose the type, enter a namespaced ID and check the link partner. Apply mapping keeps the edits when the menu closes. Discard changes returns to the loaded mapping and leaves applied edits intact. Restore all mappings replaces custom entries with the 69 original mappings. |
 | Mobs | Enable local death effects and triangle shading in `mobs.json`. When present, `mob-rules.json` controls the default mode, lifetime, variance, limit and joint settings. Otherwise the menu uses the mode and joint settings in `mobs.json`, including the old breakable fallback. |
 | Ocean | Waves, spray, buoyancy, targeting, tessellation and rain impacts use `config.json`, `water-effects.json`, `buoyancy.json`, `targeting.json`, `ocean-detail.json` and `surface.json`. Wave rendering depends on a compatible Arke pack. |
 | Liquids | The CPU solver uses `liquids.json`. Existing version 1 files stay at version 1. |
