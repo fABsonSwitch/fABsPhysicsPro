@@ -1,6 +1,8 @@
 #include "Wearables.h"
 #include "client/WearableSelection.h"
 #include "SkinCape.h"
+#include "mc/client/renderer/actor/ActorResourceDefinition.h"
+#include "mc/util/MolangScriptArg.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/renderer/actor/v2/RequestedDataDrivenRender.h"
 #include "mc/client/renderer/actor/v2/GameplayRelatedRenderData.h"
@@ -48,7 +50,7 @@ struct Slot {
     Pose last,now;
     Vec lastFeet{},nowFeet{};
     bool live{},dynamic{},seen{},sneaking{};
-    std::shared_ptr<mce::TexturePtr const> texture;
+    std::shared_ptr<mce::TexturePtr const> texture,skin;
     std::shared_ptr<ActorResourceDefinition> model;
 };
 struct Part {Pose pose;Box box;};
@@ -126,7 +128,7 @@ struct PoseScope {
         for(auto& [key,bones]:*actor.mAnimationComponent->mBoneOrientations) {
             for(size_t i=0;i<bones.size();++i) {
                 auto& bone=bones[i];
-                if(!a::includesPart(mask.bones,bone.mName->getString()))continue;
+                if(!a::includesPart(mask.bones,a::visibilityPart(bone.mName->getString())))continue;
                 auto& matrix=*bone.mMatrix->_m;
                 auto collapsed=matrix;
                 for(unsigned j=0;j<3;++j)collapsed[j]=glm::vec4(0.f);
@@ -184,7 +186,19 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
     if(!anim)return out;
     auto const& rigs=*anim->mBoneOrientations;
     double const yaw=player.getInterpolatedBodyRot(partial)*std::numbers::pi/180.;
-    double const c=std::cos(yaw),s=std::sin(yaw),scale=double(player.mScale);
+    double const c=std::cos(yaw),s=std::sin(yaw);
+    double scale=double(player.mScale);
+    // Player geometry is normally rendered at 15/16, but packs can change
+    // this value. The animation matrices do not contain the entity scale.
+    auto& params=*anim->mRenderParams;
+    auto model=params.mModel.lock();
+    if(model && params.mActor==&player)if(auto definition=model->mResourceDefinition.lock()) {
+        for(auto const& [key,expr]:*definition->mActorScripts)if(key.getString()=="scale") {
+            if(auto value=std::get_if<float>(&*expr.mImpl);value && *value>0.f && *value<128.f)
+                scale*=*value;
+            break;
+        }
+    }
     for(auto const& [index,bones]:rigs) {
         for(auto const& b:bones) {
             auto const& rawName=b.mName->getString();
@@ -310,15 +324,27 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             auto const source=a::textureSource(rules);
             if(it==rig.end() || !rules.allowed(layer.part)) {++stats.part;++stats.missing;continue;}
             if(source==a::TextureSource::Unsupported) {++stats.unsupported;++stats.missing;continue;}
-            std::shared_ptr<mce::TexturePtr const> tex;
+            auto playerTexture=[&](char const* keyName)->std::shared_ptr<mce::TexturePtr const> {
+                if(!player.mAnimationComponent || player.mAnimationComponent->mRenderParams->mActor!=&player)return {};
+                auto const& map=*model->mTextureMap;
+                auto entry=map.find(keyName);
+                if(entry==map.end())return {};
+                auto const& handle=entry->second.mTexturePtrs->mColorTexture.get();
+                if(!handle.mResourceLocationPtr)return {};
+                return std::make_shared<mce::TexturePtr>(handle);
+            };
+            std::shared_ptr<mce::TexturePtr const> tex,skin;
+            if(piece.mesh.player) {
+                skin=playerTexture("default");
+                if(!skin || !skin->mClientTexture ||
+                   !(unsigned(skin->mClientTexture->mTextureLoadState)&unsigned(TextureLoadState::LoadedBit)) ||
+                   skin->mClientTexture->mIsMissingTexture!=IsMissingTexture::No) {
+                    ++stats.pending;continue;
+                }
+            }
             if(layer.name.empty() || source==a::TextureSource::PlayerSkin) {
                 // Resolve each player's current body texture independently, including after skin changes.
-                auto const& map=*model->mTextureMap;
-                auto entry=map.find(layer.name.empty() ? "cape" : "default");
-                if(player.mAnimationComponent && player.mAnimationComponent->mRenderParams->mActor==&player && entry!=map.end()) {
-                    auto const& handle=entry->second.mTexturePtrs->mColorTexture.get();
-                    if(handle.mResourceLocationPtr) tex=std::make_shared<mce::TexturePtr>(handle);
-                }
+                tex=playerTexture(layer.name.empty() ? "cape" : "default");
             } else if(group) {
                 auto handle=group->getTexture(::ResourceLocation{Core::PathView(piece.path.c_str())},false,std::nullopt,cg::TextureSetLayerType::Color);
                 tex=std::make_shared<mce::TexturePtr>(handle);
@@ -363,7 +389,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             if(rules.category=="Elytra")++stats.wingSteps;
             if(layer.name.empty())++stats.skinSteps;
             slot.model=model;
-            slot.texture=std::move(tex);
+            slot.texture=std::move(tex);slot.skin=std::move(skin);
             slot.live=slot.seen=true;
             ++active;
         }
@@ -378,7 +404,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
 void render(Level& level,double partial,void* context,ragdoll::native::Submit draw) {
     auto const key=reinterpret_cast<uintptr_t>(&level);
     if(visible!=key || !(partial>=0 && partial<=1))return;
-    struct Submission {Batch batch;std::shared_ptr<std::atomic_uint64_t> stamp;uint64_t tick;};
+    struct Submission {Batch batch;std::optional<Batch> skin;std::shared_ptr<std::atomic_uint64_t> stamp;uint64_t tick;};
     std::vector<Submission> batches;
     {
         std::lock_guard lock(guard);
@@ -408,21 +434,29 @@ void render(Level& level,double partial,void* context,ragdoll::native::Submit dr
                     pose=part->second.pose;
                     pose.origin=pose.origin-offset;
                 }
-                auto const textureSource=a::textureSource(piece.rules);
+                auto* target=&batch;
+                auto textureSource=a::textureSource(piece.rules);
                 auto emit=[&](mesh::Triangle const& face,Vec color,double alpha){
                     for(auto const& v:face.vertices)
-                        batch.vertices.push_back({v.position+offset,v.normal,color*debris::particles::directional(v.normal),
+                        target->vertices.push_back({v.position+offset,v.normal,color*debris::particles::directional(v.normal),
                             {std::clamp(double(v.u),0.,1.),a::textureV(textureSource,v.v)},alpha});
                 };
                 bool ok=slot.dynamic?slot.sim.draw(partial,emit,smooth,0,&pose):drawStatic(*piece.cloth,pose,emit);
-                if(ok && piece.player)ok=drawStatic(*piece.player,pose,emit);
-                if(ok)batches.push_back({std::move(batch),slot.drawn,stats.ticks});
+                std::optional<Batch> skin;
+                if(ok && piece.player) {
+                    skin.emplace();
+                    skin->definition=slot.model;skin->texture=slot.skin;skin->triangulated=true;
+                    target=&*skin;
+                    textureSource=a::TextureSource::PlayerSkin;
+                    ok=drawStatic(*piece.player,pose,emit);
+                }
+                if(ok)batches.push_back({std::move(batch),std::move(skin),slot.drawn,stats.ticks});
                 else {slot.drawn->store(0);++stats.failed;}
             }
         }
     }
-    for(auto const& [batch,stamp,tick]:batches) {
-        bool ok=draw(context,batch);
+    for(auto const& [batch,skin,stamp,tick]:batches) {
+        bool ok=draw(context,batch) && (!skin || draw(context,*skin));
         stamp->store(ok?tick:0);
         std::lock_guard lock(guard);
         if(ok)++stats.frames;else ++stats.failed;

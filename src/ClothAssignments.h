@@ -28,6 +28,22 @@ inline std::string_view playerPart(std::string_view name) {
     if(name=="helmet")return "hat";
     return name;
 }
+// Treat split joints as one limb for visibility only, never for pose lookup.
+inline std::string_view visibilityPart(std::string_view bone) {
+    if(bone=="abdomen")return "body";
+    if(bone=="lowerJacket")return "jacket";
+    bool const left=bone.starts_with("left");
+    if(left || bone.starts_with("right")) {
+        auto suffix=bone.substr(left?4:5);
+        if(suffix=="Forearm" || suffix=="Elbow")return left?"left_arm":"right_arm";
+        if(suffix=="LowerSleeve" || suffix=="ElbowSleeve")return left?"left_sleeve":"right_sleeve";
+        if(suffix=="Shin" || suffix=="Knee" || suffix=="KneeFront" || suffix=="Hip")
+            return left?"left_leg":"right_leg";
+        if(suffix=="LowerPants" || suffix=="KneePants" || suffix=="KneeFrontPants" || suffix=="HipPants")
+            return left?"left_pants":"right_pants";
+    }
+    return playerPart(bone);
+}
 inline bool includesPart(Names const& names,std::string_view key) {
     return std::any_of(names.begin(),names.end(),[&](auto const& n){return playerPart(n)==playerPart(key);});
 }

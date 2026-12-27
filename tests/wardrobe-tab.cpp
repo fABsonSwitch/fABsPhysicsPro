@@ -14,6 +14,12 @@ int main() {
         assert(a::includesPart({std::string(pair.first)},pair.second));
     }
     assert(!a::includesPart({"left_arm"},"rightArm"));
+    assert(a::visibilityPart("rightKneeFrontPants")=="right_pants");
+    assert(a::visibilityPart("leftShin")=="left_leg");
+    assert(a::visibilityPart("rightLowerSleeve")=="right_sleeve");
+    assert(a::visibilityPart("leftElbow")=="left_arm");
+    assert(a::visibilityPart("rightItem")=="rightItem");
+    assert(a::playerPart("rightShin")=="rightShin");
     auto path=fs::temp_directory_path()/("wardrobe-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     assert(fs::create_directory(path));
     assert(fs::create_directory(path/"cloth"));
