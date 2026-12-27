@@ -4,6 +4,10 @@ class Dimension;
 class Actor;
 namespace physics_pro {
 double waterTargetOffset(Actor& player,float alpha);
+void beginWaterActors(Dimension*,bool sticky);
+void observeWaterActor(Actor&);
+void finishWaterActors();
+float entityLift(Actor const&,float alpha);
 bool enableWaterCamera();
 bool disableWaterCamera();
 void clearWaterCamera();

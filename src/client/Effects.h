@@ -15,6 +15,7 @@ struct ClientEffects {
     SurfaceConfig surface;
     ExportedOcean pack{};
     bool oceanAdjustHitbox=false;
+    bool oceanStickyEntities=false;
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();

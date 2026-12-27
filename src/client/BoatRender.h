@@ -12,6 +12,7 @@ struct BoatRenderStats {
     std::uint64_t riders{},riderTilts{},cameraLifts{};
 };
 
+void updateBoatMasks();
 bool enableBoatRender(BoatRenderMode mode=BoatRenderMode::Observe);
 bool disableBoatRender();
 BoatRenderStats boatRenderStats();

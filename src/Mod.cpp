@@ -25,7 +25,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.20");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.22");
         return true;
     }
     bool enable() {
@@ -39,6 +39,10 @@ public:
             int version = 1;
             bool oceanAdjustHitbox = false;
         } targeting;
+        struct Buoyancy {
+            int version = 1;
+            bool oceanStickyEntities = false;
+        } buoyancy;
         DebrisConfig debris;
         WeatherConfig weather;
         SnowConfig snow;
@@ -53,6 +57,10 @@ public:
             }
             if (!ll::config::loadConfig(targeting, mod.getConfigDir() / "targeting.json")) {
                 mod.getLogger().error("Cannot read version 1 targeting settings. File left unchanged.");
+                return false;
+            }
+            if (!ll::config::loadConfig(buoyancy, mod.getConfigDir() / "buoyancy.json")) {
+                mod.getLogger().error("Cannot read version 1 buoyancy settings. File left unchanged.");
                 return false;
             }
             if (!ll::config::loadConfig(debris, mod.getConfigDir() / "debris.json") ||
@@ -87,7 +95,7 @@ public:
         }
         if ((config.oceanPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics ||
              (snow.snowPhysics && snow.snowTracks)) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox})) {
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();

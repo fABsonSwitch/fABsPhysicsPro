@@ -1,12 +1,12 @@
 #include "BoatRegistry.h"
 #include "BoatWater.h"
-#include "BoatPoseApi.h"
 #include "SnowTracks.h"
 #include "WeatherScene.h"
 #include "WindDomain.h"
 #include "client/Effects.h"
 #include "client/CameraWater.h"
 #include "client/WaterPick.h"
+#include "client/BoatRender.h"
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/client/ClientExitLevelEvent.h"
@@ -108,6 +108,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if(!enableWaterPick(level,settings.oceanAdjustHitbox))
             ll::mod::NativeMod::current()->getLogger().warn("Ocean targeting unavailable for this client");
     }
+    if(settings.pack.tickClock) updateBoatMasks();
     auto* dimensionHere=camera ? &camera->getDimension() : nullptr;
     if(weatherScene.begin(reinterpret_cast<uintptr_t>(dimensionHere))) weatherBudget={};
     Vector const eye = camera ? vector(camera->getEyePos()) : Vector{};
@@ -140,8 +141,15 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if (!settings.pack.tickClock) ocean.anchorAt(eye.x, eye.z);
         else updateWaterCamera(*active,eye.x,eye.y,eye.z,settings.pack,ocean.waveState());
     }
+    bool const heave=active && settings.pack.tickClock;
+    beginWaterActors(heave?active:nullptr,settings.oceanStickyEntities);
+    if(heave && camera) {
+        observeWaterActor(*camera);
+        if(auto* mount=camera->getVehicle()) observeWaterActor(*mount);
+    }
     for (auto* actor : level.getRuntimeActorList()) {
         if (!actor || !actor->isAlive()) continue;
+        if(heave && actor!=camera && &actor->getDimension()==active) observeWaterActor(*actor);
         if (sampleSnow && (actor->hasCategory(ActorCategory::Mob) || actor->isPlayer()) &&
             &actor->getDimension()==snowDimension && !(actor->isPlayer() && actor->isSpectator())) {
             auto const& box=actor->getAABB();
@@ -156,12 +164,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         bool const ripples=settings.surface.oceanRipples && dimensionHere && &actor->getDimension()==dimensionHere;
         if ((particlesEnabled || ripples) && contacts.observe(actor->getRuntimeID().rawID, wet, actor->isUnderLiquid(SharedTypes::v1_26_20::MaterialType::Water))) {
             if(particlesEnabled) {
-                auto* source=actor->getVehicle();
-                if(!source) source=actor;
-                auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
-                FppBoatPoseV1 pose{};
-                if(api && source->hasRuntimeID()) api->read(source->getRuntimeID().rawID,1.f,&pose);
-                emitEntry(vector(actor->getFeetPos()),actor->getPosDelta().y,unit,emit,pose.y_offset);
+                emitEntry(vector(actor->getFeetPos()),actor->getPosDelta().y,unit,emit,entityLift(*actor,1.f));
             }
             if(ripples) {
                 auto const& box=actor->getAABB();
@@ -210,6 +213,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     }
     if(camera) publishSurface(weatherScene); else clearSurface();
     contacts.finish();
+    finishWaterActors();
     if (active) ocean.finish();
     else { ocean = {}; clearPoses(); clearWaterCamera(); }
 }

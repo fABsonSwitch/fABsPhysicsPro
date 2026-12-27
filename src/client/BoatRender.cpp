@@ -1,5 +1,6 @@
 #include "client/BoatRender.h"
 #include "client/WaterPick.h"
+#include "client/CameraWater.h"
 #ifdef LL_PLAT_C
 #include "BoatPoseApi.h"
 #include "RiderPose.h"
@@ -19,6 +20,12 @@
 #include "mc/world/level/Level.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <atomic>
+#include "mc/client/renderer/actor/ActorRenderer.h"
+#include "mc/client/renderer/actor/ActorRenderData.h"
+#include "ll/api/Versions.h"
+#include <cstring>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <mutex>
 #include <numbers>
@@ -86,6 +93,75 @@ bool hull(Actor const& actor) {
     return type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable;
 }
 
+// LL 26.60.14 x64 MSVC layout report for ActorRenderer: 360 bytes,
+// renderWaterHole at slot 6, zero this adjustment. Use only the live
+// renderer belonging to a supported hull, preserving its native mesh.
+static_assert(sizeof(ActorRenderer)==360);
+std::array<std::atomic<std::uintptr_t>,2> pendingMasks{};
+std::uintptr_t regularTarget{},chestTarget{};
+bool regularHooked{},chestHooked{};
+
+void discoverMask(ActorRenderDispatcher& dispatcher,Actor& actor,bool chest) {
+    auto& pending=pendingMasks[chest];
+    if(pending.load()) return;
+    auto const renderer=dispatcher._getRenderer(actor);
+    if(!renderer || !renderer->mHasWaterHole) return;
+    auto const v=ll::getLoaderVersion();
+    if(v.major!=26 || v.minor!=60 || v.patch!=14 ||
+       ll::memory::getVtableIndex(&ActorRenderer::renderWaterHole).value_or(6)!=6) return;
+    void const* table=nullptr;
+    std::memcpy(&table,static_cast<void const*>(renderer.get()),sizeof(table));
+    if(!table) return;
+    std::array<std::uintptr_t,7> slots{};
+    std::memcpy(slots.data(),table,sizeof(slots));
+    if(slots[6] && std::find(slots.begin(),slots.begin()+6,slots[6])==slots.begin()+6)
+        pending.store(slots[6]);
+}
+
+template<class Draw>
+void maskDraw(BaseActorRenderContext& ctx,ActorRenderData& data,Draw draw) {
+    InFlight guard;
+    auto* a=data.mActor;
+    auto const requested=mode.load();
+    if(!active || requested==BoatRenderMode::Observe || !a || !hull(*a) || !a->isInWorld() ||
+       !a->hasRuntimeID() || !ctx.mImpl || ctx.mIsRenderingOnMap || data.mIsInUI ||
+       !(ctx.mFrameAlpha>=0.f && ctx.mFrameAlpha<=1.f)) return draw();
+    auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
+    FppBoatPoseV1 pose{};
+    if(!api || !api->read(a->getRuntimeID().rawID,ctx.mFrameAlpha,&pose)) return draw();
+    Vec3 const& pos=data.position;
+    auto const p=a->getInterpolatedPosition(ctx.mFrameAlpha);
+    Vec3 const& c=ctx.mImpl->mCameraPosition;
+    if(!rider::seatDraw({pos.x,pos.y,pos.z},{p.x-c.x,p.y-c.y,p.z-c.z})) return draw();
+    auto& stack=ctx.mScreenContext.camera.worldMatrixStack.get();
+    if(stack.stack->empty() || *stack.top()._m!=glm::mat4(1.f)) return draw();
+    float const raised=pos.y+float(pose.y_offset);
+    if(!std::isfinite(raised)) return draw();
+    auto matrix=glm::mat4(1.f);
+    if(requested==BoatRenderMode::Tilt) {
+        auto const v=a->getViewVector(ctx.mFrameAlpha);
+        auto const yaw=float(std::atan2(-double(v.x),double(v.z))*180./std::numbers::pi);
+        matrix=hullTransform({pos.x,raised+.375f,pos.z},yaw,pose);
+    }
+    for(int i=0;i<4;i++) for(int j=0;j<4;j++) if(!std::isfinite(matrix[i][j])) return draw();
+    auto const scope=stack.push(false);
+    *stack.getTop()._m=matrix;
+    // The native water pass can reconstruct translation from the draw data.
+    // Shift this draw only, keeping the actor and subsequent passes intact.
+    struct Restore {float& y;float old;~Restore(){y=old;}} restore{data.position->y,pos.y};
+    data.position->y=raised;
+    draw();
+}
+
+LL_TYPE_INSTANCE_HOOK(RegularMask,ll::memory::HookPriority::Normal,ActorRenderer,regularTarget,
+                      void,BaseActorRenderContext& ctx,ActorRenderData& data) {
+    maskDraw(ctx,data,[&]{origin(ctx,data);});
+}
+LL_TYPE_INSTANCE_HOOK(ChestMask,ll::memory::HookPriority::Normal,ActorRenderer,chestTarget,
+                      void,BaseActorRenderContext& ctx,ActorRenderData& data) {
+    maskDraw(ctx,data,[&]{origin(ctx,data);});
+}
+
 // Request Bedrock's per-actor draw path only when the mount has an active
 // render pose. The batched path does not see the rider's world transform.
 LL_TYPE_INSTANCE_HOOK(
@@ -100,7 +176,7 @@ LL_TYPE_INSTANCE_HOOK(
             auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
             FppBoatPoseV1 p{};
             if(api && api->read(vehicle->getRuntimeID().rawID,1.f,&p)) return false;
-        }
+        } else if(!hull(actor) && (entityLift(actor,1.f)!=0.f || entityLift(actor,0.f)!=0.f)) return false;
     }
     return origin(actor,renderer,shadow);
 }
@@ -112,12 +188,9 @@ LL_STATIC_HOOK(BoatCamera,ll::memory::HookPriority::Normal,&VanillaOffsetSystem:
     if(evaluatingWaterPick()) return eye;
     if(!active.load() || mode.load()==BoatRenderMode::Observe || !actor.isInWorld() ||
        !(alpha>=0.f && alpha<=1.f)) return eye;
-    auto* vehicle=actor.getVehicle();
-    if(!vehicle || !vehicle->hasRuntimeID() || !hull(*vehicle)) return eye;
-    auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
-    FppBoatPoseV1 pose{};
-    if(api && api->read(vehicle->getRuntimeID().rawID,alpha,&pose) && std::isfinite(pose.y_offset)) {
-        eye.y+=float(pose.y_offset);
+    float const dy=entityLift(actor,alpha);
+    if(dy!=0.f && std::isfinite(dy)) {
+        eye.y+=dy;
         ++cameraLifts;
     }
     return eye;
@@ -132,11 +205,21 @@ LL_TYPE_INSTANCE_HOOK(
     auto draw=[&](Vec3 const& at){origin(ctx,actor,target,at,rot,ignoreLighting);};
     if(!active.load()) return draw(pos);
     auto const type=actor.getEntityTypeId();
+    if(hull(actor) && actor.isInWorld()) discoverMask(*this,actor,type==ActorType::ChestBoatRideable);
     Actor* vehicle=nullptr;
     if(type==ActorType::BoatRideable) ++boats;
     else if(type==ActorType::ChestBoatRideable) ++chests;
     else {
-        if(!actor.isInWorld() || !(vehicle=actor.getVehicle()) || !hull(*vehicle)) return draw(pos);
+        if(!actor.isInWorld()) return draw(pos);
+        vehicle=actor.getVehicle();
+        if(!vehicle || !hull(*vehicle)) {
+            if(mode.load()==BoatRenderMode::Observe || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap ||
+               !ctx.mImpl || !actor.getLevel().isClientSide() || !finitePosition(pos) ||
+               (same(pos,Vec3{0,0,0}) && same(target,Vec3{0,0,0}))) return draw(pos);
+            float const dy=entityLift(actor,ctx.mFrameAlpha);
+            if(!dy || !std::isfinite(dy)) return draw(pos);
+            return draw(Vec3{pos.x,pos.y+dy,pos.z});
+        }
         ++riders;
     }
 
@@ -195,6 +278,22 @@ LL_TYPE_INSTANCE_HOOK(
 }
 } // namespace
 
+void updateBoatMasks() {
+    auto const a=pendingMasks[0].load(),b=pendingMasks[1].load();
+    if(!active || (!a && !b)) return;
+    std::lock_guard lock(lifecycle);
+    if(!active) return;
+    // Some packs share a renderer. Register shared methods only once.
+    if(a && a!=chestTarget && !regularTarget) {
+        regularTarget=a;
+        regularHooked=RegularMask::hook()>=0;
+    }
+    if(b && b!=regularTarget && !chestTarget) {
+        chestTarget=b;
+        chestHooked=ChestMask::hook()>=0;
+    }
+}
+
 bool enableBoatRender(BoatRenderMode requested) {
     if(requested!=BoatRenderMode::Observe && requested!=BoatRenderMode::Heave &&
        requested!=BoatRenderMode::Tilt) return false;
@@ -224,6 +323,12 @@ bool disableBoatRender() {
     std::lock_guard lock(lifecycle);
     active=false;
     if(running.load()) return false;
+    if(regularHooked && !RegularMask::unhook()) return false;
+    regularHooked=false;
+    if(chestHooked && !ChestMask::unhook()) return false;
+    chestHooked=false;
+    regularTarget=chestTarget=0;
+    for(auto& candidate:pendingMasks) candidate.store(0);
     if(riderLive && !SeatDraw::unhook()) return false;
     riderLive=false;
     if(cameraLive && !BoatCamera::unhook()) return false;

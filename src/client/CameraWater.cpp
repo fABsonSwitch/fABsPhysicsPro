@@ -1,5 +1,9 @@
 #include "client/CameraWater.h"
 #include "Waterline.h"
+#include "EntityWater.h"
+#include "mc/legacy/ActorRuntimeID.h"
+#include "BoatPoseApi.h"
+#include "mc/world/actor/ActorType.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
 #include "mc/world/level/BlockSource.h"
@@ -22,6 +26,7 @@ struct Surface {
     int x{},z{},refresh{};
 };
 Surface surface;
+EntityWater<> entities;
 std::mutex guard;
 std::atomic_bool installed{};
 std::atomic_uint pending{};
@@ -53,6 +58,37 @@ LL_TYPE_INSTANCE_HOOK(
 }
 }
 
+void beginWaterActors(Dimension* dim,bool sticky) {
+    entities.begin(reinterpret_cast<std::uintptr_t>(dim),sticky);
+}
+void observeWaterActor(Actor& actor) {
+    if(!actor.hasRuntimeID() || !actor.isInWorld()) return;
+    auto const type=actor.getEntityTypeId();
+    if(type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable) return;
+    auto const feet=actor.getFeetPos();
+    entities.observe(actor.getRuntimeID().rawID,immersion(&actor.getDimension(),feet));
+}
+void finishWaterActors() {entities.finish();}
+float entityLift(Actor const& actor,float alpha) {
+    if(!actor.isInWorld() || !(alpha>=0.f && alpha<=1.f)) return 0.f;
+    auto const* root=&actor;
+    unsigned depth=0;
+    while(auto* next=root->getVehicle()) {
+        if(++depth>16 || next==root || !next->isInWorld()) return 0.f;
+        root=next;
+    }
+    if(!root->hasRuntimeID()) return 0.f;
+    auto const id=root->getRuntimeID().rawID;
+    auto const type=root->getEntityTypeId();
+    if(type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable) {
+        auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
+        FppBoatPoseV1 pose{};
+        return api && api->read(id,alpha,&pose)?float(pose.y_offset):0.f;
+    }
+    auto frame=entities.read(reinterpret_cast<std::uintptr_t>(&root->getDimension()),id);
+    return frame?float(frame->heave.interpolated(alpha)):0.f;
+}
+
 double waterTargetOffset(Actor& player,float alpha) {
     if(!(alpha>=0.f && alpha<=1.f) || !player.isInWorld()) return 0.;
     auto* vehicle=player.getVehicle();
@@ -65,6 +101,7 @@ double waterTargetOffset(Actor& player,float alpha) {
 }
 
 void clearWaterCamera() {
+    entities.clear();
     std::lock_guard lock(guard);
     surface={};
 }
