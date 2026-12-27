@@ -2,6 +2,7 @@
 #include "VegetationMesh.h"
 #include "client/HardwareClient.h"
 #include "DynamicBlockConfig.h"
+#include "DynamicBlockCapture.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisWindClient.h"
 #include "client/BlockDebrisParticles.h"
@@ -50,6 +51,8 @@ std::atomic<std::shared_ptr<Frame>> latest;
 std::atomic_bool enabled{};
 std::atomic<std::shared_ptr<db::Catalog const>> breakRules;
 std::atomic_uint64_t excludedBreaks{};
+db::CaptureLedger ledger;
+std::pair<size_t,size_t> captureStates; // last world, for the shutdown report
 std::atomic_uint inFlight{};
 std::atomic_uint64_t captures{},layouts{},unsupported{},hidden{},submitted{},failed{},drawn{},observed{};
 std::atomic_uint64_t fixtureCalls{},fixtureCaptured{},fixtureHidden{},chainDrawn{},lanternDrawn{};
@@ -202,6 +205,7 @@ struct Stem {
     Receipt receipt;
     bool reported{};
     size_t faces{};
+    std::optional<uint64_t> trial; // bottom state of a pack block column
     bool complete() const {return chain.size()==parts.size() && !parts.empty();}
     bool bind() {
         bool change=!complete();
@@ -245,6 +249,7 @@ struct Candidate {
     Cell bottom{};
     int top{};
     uint64_t seen{},retry{};
+    std::optional<uint64_t> trial;
     vines::Box box() const {
         Vec high=bottom.position()+Vec{1,1,1};
         high.y=top+1.;
@@ -305,6 +310,8 @@ struct World {
         fixtures.clear(*this);
         requests.store({});
         latest.store({});
+        if(ledger.supported()+ledger.waiting()) captureStates={ledger.supported(),ledger.waiting()};
+        ledger.clear();
         for(auto& [k,s]:live) retire(s);
         auto client=ll::service::getClientInstance();
         auto* owner=client?client->getLocalPlayer():nullptr;
@@ -395,6 +402,8 @@ struct World {
                 if(candidates.size()>=4096 && !candidates.contains({x,bottom,z})) continue;
                 auto& c=candidates[{x,bottom,z}];
                 c.bottom={x,bottom,z};c.top=top;c.seen=age;
+                auto const& root=bottom==y?block:get(bottom);
+                c.trial=db::packBlock(root.getTypeName())?std::optional(state(root)):std::nullopt;
             }
         }
     }
@@ -441,10 +450,13 @@ struct World {
                 if(keep && top.y<source.getMaxHeight()-1 && linked(*s.rule,source.getBlock({top.x,top.y+1,top.z})))
                     keep=false;
                 if(!s.complete() && age-s.first>60) reject=true;
+                if(reject && s.trial && !s.complete() && ledger.missed(*s.trial,age))
+                    ll::mod::NativeMod::current()->getLogger().info(
+                        "Dynamic block {} keeps its normal model. The terrain renderer did not supply a usable model",s.rule->id);
             }
             if(keep && !reject) {
                 auto& c=candidates[it->first];
-                c.bottom=bottom;c.top=top.y;c.seen=age;
+                c.bottom=bottom;c.top=top.y;c.seen=age;c.trial=s.trial;
                 ++it;
             } else {
                 retire(s);
@@ -472,6 +484,9 @@ struct World {
             if(age>=c.retry) sorted.push_back(&c);
             ++it;
         }
+        db::limitTrials(sorted,ledger,age,[](Candidate const& c){return c.trial;},
+            [&](Candidate const& c){return live.contains(key(c.bottom));},
+            [&](Candidate const& c){return vines::distanceSquared(pos,c.box());});
         auto const count=fixtures.choose(*this,sorted,eye,pos,source);
         std::partial_sort(sorted.begin(),sorted.begin()+count,sorted.end(),[&](auto const* a,auto const* b){
             auto const da=vines::distanceSquared(pos,a->box()),dbb=vines::distanceSquared(pos,b->box());
@@ -492,7 +507,7 @@ struct World {
                     candidate.retry=age+20;continue;
                 }
                 Stem s;
-                s.first=age;s.rule=rule;
+                s.first=age;s.rule=rule;s.trial=candidate.trial;
                 for(int y=p.y;y<=candidate.top;++y) {
                     auto const& b=source.getBlock({p.x,y,p.z});
                     if(!linked(*rule,b) || !safeShape(b,source,{p.x,y,p.z})) break;
@@ -530,6 +545,10 @@ struct World {
             for(auto const& piece:s.parts) targets->cells.emplace(key(piece.cell),piece.slot);
             bool ready=false;
             try {ready=s.bind();} catch(std::exception const&) {++stats.errors;}
+            if(ready) for(auto const& piece:s.parts) {
+                auto const& b=scene.terrain.source.getBlock(at(piece.cell));
+                if(state(b)==piece.slot->state && db::packBlock(b.getTypeName())) ledger.captured(piece.slot->state);
+            }
             bool present=ready && resource && faces+s.faces<=particles::faceCap;
             if(present) {
                 scene.own=s.chain.bounds();
@@ -671,7 +690,10 @@ bool active() {return enabled.load();}
 // outside the simulation budget. Never access a live stem from an event.
 bool ownsBreak(Block const& previous,BlockSource const& region,BlockPos const& pos) {
     auto const table=breakRules.load();
-    if(!table || (!(linkedBreak(World::lookupState(*table,previous)) && World::safeShape(previous,region,pos)) &&
+    // A pack block without a captured model has nothing to detach. Leave its
+    // break to the ordinary fracture effect.
+    if(!table || (!(linkedBreak(World::lookupState(*table,previous)) && World::safeShape(previous,region,pos) &&
+                    ledger.ownsBreak(previous.getTypeName(),state(previous))) &&
                   !hardware::client::hingedBreak(*table,previous))) return false;
     ++excludedBreaks;
     return true;
@@ -702,6 +724,8 @@ bool stop() {
             chainDrawn.load(),lanternDrawn.load(),stats.fixtureContacts,stats.fixtureCuts,stats.rechecks);
         auto& log=ll::mod::NativeMod::current()->getLogger();
         log.info("Linked block breaks excluded from fracture {}",excludedBreaks.load());
+        if(captureStates.first+captureStates.second)
+            log.info("Pack block states with a moving model {} kept vanilla {}",captureStates.first,captureStates.second);
         for(auto const& [id,m]:confirmedTypes) {
             if(measureMotion) log.info("Dynamic block submitted {} columns {} wind {} wet {} actor {} tip {:.5f} anchor {:.5f}",
                 id,m.columns,m.wind,m.wet,m.overlap,std::sqrt(m.tipSq),std::sqrt(m.anchorSq));
