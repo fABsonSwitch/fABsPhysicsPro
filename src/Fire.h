@@ -284,7 +284,7 @@ public:
                 constexpr float rates[]={20,20,4,1.2f};
                 constexpr float actorRates[]={4,3,.8f,.25f};
                 for(unsigned k=0;k<4;++k) {
-                    float const amount=actor?settings.mobFireParticleAmount:settings.fireParticleAmount;
+                    float const amount=actor?settings.mobFireParticleAmount*(body?s.burnIntensity:1.f):settings.fireParticleAmount;
                     if(fresh && !actor)
                         for(int n=int(std::round(initial[k]*amount));n>0;--n) spawn(Type(k));
                     e.carry[k]+=float(dt)*amount*(actor?actorRates[k]:rates[k]);

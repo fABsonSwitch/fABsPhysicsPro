@@ -2,6 +2,8 @@
 #include "client/FireClient.h"
 #include "Smoke.h"
 #include "BurningDebris.h"
+#include "client/PhysicsBurnClient.h"
+#include "client/BlockDebrisAudio.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "client/VolumetricSmokeRender.h"
 #include "client/BlockDebrisClient.h"
@@ -48,7 +50,7 @@ struct Frame {
 std::atomic<std::shared_ptr<Frame const>> latest{};
 std::atomic_uint64_t draws{},submits{},errors{},notices{},suppressed{};
 std::atomic_uintptr_t accepting{},currentDim{};
-std::atomic_uint64_t lastShown{},nextFrame{},eligible{},matched{};
+std::atomic_uint64_t lastShown{},nextFrame{},eligible{},matched{},retained{};
 bool enabled{},hooked{};
 ll::event::ListenerPtr edits;
 struct Hint {Vec p;bool other;};
@@ -82,7 +84,19 @@ LL_TYPE_INSTANCE_HOOK(SmokeNotice,ll::memory::HookPriority::Low,Level,&Level::$a
                 if(offset.x>=0 && offset.x<=1 && offset.z>=0 && offset.z<=1 &&
                    offset.y>=0 && offset.y<=1.5) {
                     ++matched;
-                    if(visible) {++suppressed;return nullptr;}
+                    if(!visible) break;
+                    // Evaluate at the stock event, not for every source every tick.
+                    // Both samples need to be from this plume's footprint.
+                    bool const covered=frame->settings.volumetric() ?
+                        std::any_of(frame->samples.begin(),frame->samples.end(),[&](auto const& cell){
+                            return coversSource(src.p,cell.point,cell.alpha,cell.halfWidth);
+                        }) :
+                        std::any_of(frame->rows.begin(),frame->rows.end(),[&](auto const& row){
+                            auto const sprite=appearance(row.p,frame->settings,.5);
+                            return coversSource(src.p,sprite.center,sprite.alpha,sprite.width*.5);
+                        });
+                    if(covered) {++suppressed;return nullptr;}
+                    ++retained;
                     break;
                 }
             }
@@ -129,6 +143,7 @@ struct World {
     double maxCellSize{};
     native::Terrain terrain;
     BurningDebris burns;
+    combustion::Session fireSession;
     std::vector<BlockPos> known;
     std::vector<Hint> hints;
     std::vector<Source> sources;
@@ -221,7 +236,7 @@ void reset() {
             "Smoke fireTicks {} campTicks {} blazeTicks {} other {} burningTicks {} peak {} draws {} quads {} missing {} errors {}",
             w.fires,w.camps,w.blazes,w.other,w.burning,w.maxLive,draws.load(),submits.load(),w.missing,errors.load());
     if(auto count=notices.exchange(0)) ll::mod::NativeMod::current()->getLogger().info(
-        "Stock smoke candidates {} ready {} matched {} replaced {}",count,eligible.exchange(0),matched.exchange(0),suppressed.exchange(0));
+        "Stock smoke candidates {} ready {} matched {} replaced {} sparse {}",count,eligible.exchange(0),matched.exchange(0),suppressed.exchange(0),retained.exchange(0));
     if(w.volumeTicks) ll::mod::NativeMod::current()->getLogger().info(
         "Volumetric smoke ticks {} peak cells {} peak spacing {} retries {} compact ticks {}",
         w.volumeTicks,w.peakCells,w.maxCellSize,w.volumeRetries,w.volumeCompacts);
@@ -230,6 +245,12 @@ void reset() {
     if(w.burns.samples) ll::mod::NativeMod::current()->getLogger().info(
         "Burning debris ignited {} extinguished {} soulTicks {} probes {} limited {}",
         w.burns.ignited,w.burns.extinguished,w.burns.soulTicks,w.burns.samples,w.burns.limited);
+    auto const& fire=w.fireSession.stats;
+    if(fire.samples) ll::mod::NativeMod::current()->getLogger().info(
+        "Rig fire ignited {} extinguished {} soulTicks {} probes {} limited {} totalSmoke {} soundRequests {} started {}",
+        fire.ignited-w.burns.ignited,fire.extinguished-w.burns.extinguished,fire.soulTicks-w.burns.soulTicks,
+        fire.samples-w.burns.samples,fire.limited-w.burns.limited,fire.smoke,fire.sounds,fire.played);
+    w.fireSession={};
     w.burns={};
     w.domain.clear();w.known.clear();w.hints.clear();w.sources.clear();
     w.fires=w.camps=w.blazes=w.other=w.burning=w.maxLive=w.missing=0;
@@ -271,7 +292,7 @@ bool stop() {
     return true;
 }
 void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDomain& wind,
-          std::span<Actor* const> actors,std::span<debris::Body const> bodies) {
+          std::span<Actor* const> actors,std::span<debris::Body> bodies) {
     if(!enabled || !world) return;
     try {
         auto const level=reinterpret_cast<uintptr_t>(&local.getLevel());
@@ -290,19 +311,17 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         auto& w=*world;
         auto& blocks=dim->getBlockSourceFromMainChunkSource();
         w.discover(blocks,from,actors,dim,(from-Vec{eye.x,eye.y,eye.z}).sq()>4.?nullptr:&local);
-        if(flames::burnsBodies() && !bodies.empty()) {
-            w.burns.collect(bodies,w.sources,[&](int x,int y,int z){
-                BlockPos const pos{x,y,z};
-                if(y<blocks.getMinHeight() || y>=blocks.getMaxHeight() || !blocks.hasChunksAt(pos,0,false))
-                    return Heat::Clear;
-                auto const& block=blocks.getBlock(pos);
-                auto const& liquid=block.getMaterial().mLiquid ? block : blocks.getLiquidBlock(pos);
-                if(liquid.getMaterial().mLiquid) return liquid.getMaterial().mSuperHot?Heat::Lava:Heat::Water;
-                if(block.isAir()) return Heat::Clear;
-                auto const kind=identify(block.getTypeName());
-                return kind==Kind::Fire?Heat::Fire:kind==Kind::SoulFire?Heat::Soul:Heat::Clear;
-            });
-        } else w.burns.clear();
+        if(flames::burnsBodies()) {
+            combustion::HeatProbe probe{blocks};
+            auto& session=w.fireSession;
+            session.begin(w.domain.settings.runs(int(local.getDimensionId())==1));
+            w.burns.collect(bodies,w.sources,probe,&session);
+            ragdoll::native::collectRigFire(level,dimension,session,w.sources,probe);
+            for(unsigned i=0;i<session.count;++i) {
+                auto const& cue=session.sounds[i];
+                if(debris::sound::NativeHits{}.play("fire.fire",{cue.point,0,cue.gain,cue.pitch})) ++session.stats.played;
+            }
+        }
         if(flames::active()) flames::tick(local,dim,weather,wind,w.sources,&w.domain.settings);
         if(!w.domain.settings.runs(int(local.getDimensionId())==1)) {latest.store({});return;}
         if(w.sources.empty() && w.domain.particles().empty()) {latest.store({});return;}

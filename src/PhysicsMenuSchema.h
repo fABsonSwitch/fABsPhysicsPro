@@ -1,4 +1,5 @@
 #pragma once
+#include "Performance.h"
 #include <array>
 #include <cmath>
 #include <string_view>
@@ -57,15 +58,33 @@ inline constexpr Option options[]={
     {"General","debris.json","/blockPhysicsRange","Sprint range (blocks)",blockRange,"Zero disables sprint particles."},
     {"General","item-depths.json","/itemPhysics","Dropped item physics",toggle(true)},
     {"General","item-depths.json","/itemRotationSpeed","Dropped item rotation speed",slider(1,0,2)},
-    {"General","block-debris.json","/client/maxPhysicsObjects","Block object limit",integer(10000,0,30000)},
-    {"General","block-debris.json","/client/playbackSpeed","Block simulation speed",slider(1,0,4)},
+    {"General","block-debris.json","/client/maxPhysicsObjects","Block object limit",integer(10000,0,30000),
+        "The client keeps up to 10,000 bodies. Lowering the limit removes older debris first. Zero clears all debris."},
+    {"General","block-debris.json","/client/playbackSpeed","Block simulation speed",slider(1,0,4),
+        "Multiplier for block debris only. Zero pauses movement and aging."},
     {"General","block-debris.json","/client/minecraftBlockBreakParticles","Minecraft break particles",toggle(false)},
     {"General","block-debris.json","/client/crackPhysicsParticles","Mining crack particles",toggle(true)},
     {"General","block-debris.json","/client/serverBlockPhysicsParticles","Server block particles",toggle(true)},
 
+    {"Performance","performance.json","/cleanupOutsideRange","Remove distant debris",toggle(false),
+        "Use the Blocks activation range for existing debris. Keeps a held fragment until release."},
+    {"Performance","performance.json","/collisionChecksPerBody","Debris collision checks",
+        integer(performance::pairMaximum,0,performance::pairMaximum),
+        "Pair checks per body in the shared budget for each simulation step. Zero keeps terrain collisions only."},
+    {"Performance","performance.json","/weatherParticles","Live weather particles",
+        integer(performance::weatherMaximum,1,performance::weatherMaximum),
+        "Limit native batched rain, snow and dust. The fallback renderer has its own smaller budget."},
+    {"Performance","performance.json","/weatherSpawnsPerTick","Weather spawns per tick",
+        integer(performance::weatherMaximum,1,performance::weatherMaximum),
+        "Limit how fast the native weather batch fills when a storm starts or the camera moves."},
+    {"Performance","performance.json","/activeBanners","Simulated banners",
+        integer(performance::bannerMaximum,0,performance::bannerMaximum),
+        "Extra banners use normal Minecraft rendering. Zero uses normal rendering for all banners."},
+
     {"Blocks","block-debris.json","/client/blockSettings/Physics Type","Default break effect",
         choice("Fractured\0Blocky\0Particles\0Off\0Crumbled\0",4,0,4),"Individual block rules can override this choice."},
-    {"Blocks","block-debris.json","/client/blockPhysicsRange","Activation range (blocks)",blockRange},
+    {"Blocks","block-debris.json","/client/blockPhysicsRange","Activation range (blocks)",blockRange,
+        "Zero stops new breaks. At 320 and above the range is unlimited."},
     {"Blocks","block-debris.json","/client/blockSettings/Lifetime","Lifetime (s)",lifetime},
     {"Blocks","block-debris.json","/client/blockSettings/Lifetime Variance","Lifetime variance (s)",variance},
     {"Blocks","block-debris.json","/client/blockSettings/Scale","Fragment scale",slider(1,.05,8)},

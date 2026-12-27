@@ -52,7 +52,7 @@ inline bool camp(Kind kind) {return kind==Kind::Campfire || kind==Kind::SoulCamp
 inline bool valid(Vec v) {
     return std::abs(v.x)<=30000064 && std::abs(v.z)<=30000064 && std::abs(v.y)<65536;
 }
-struct Source {Kind kind; Vec p; Vec velocity{}; uint64_t emitterId{}; Vec halfExtents{}; bool soul{};};
+struct Source {Kind kind; Vec p; Vec velocity{}; uint64_t emitterId{}; Vec halfExtents{}; bool soul{}; float burnIntensity=1.f; bool burnSmoke{};};
 inline double fireChance(float amount) {
     return std::min(1.,(2./11.)*std::max(0.f,amount)/.3);
 }
@@ -85,6 +85,12 @@ inline Sprite appearance(Particle const& p,Settings const& s,double partial) {
     Vec const dense{s.smokeDenseColorRed,s.smokeDenseColorGreen,s.smokeDenseColorBlue};
     return {p.old+(p.p-p.old)*t,light+(dense-light)*unit((p.average-1)/19),width,
             unit(opacity*s.smokeDensity),dispersion,(p.id&3u)+4u*unsigned(unit(dispersion)*3.f+.5f)};
+}
+// Keep Bedrock's plume when the replacement is thin or has drifted away.
+inline bool coversSource(Vec block,Vec center,double alpha,double radius) {
+    Vec const delta=center-(block+Vec{.5,0,.5});
+    return alpha>=.18 && radius>=.09 && delta.y>=.2 && delta.y<=2.6 &&
+           delta.x*delta.x+delta.z*delta.z<=.36;
 }
 inline Vec clamped(Vec p,double extent) {
     for(int i=0;i<3;++i) p[i]=std::clamp(p[i],-extent,extent);
@@ -180,12 +186,14 @@ class Domain {
             nodes.push_back({center,head});head=int(nodes.size())-1;
         }
     }
-    template<class Scene> bool emit(Vec pos,Scene& scene) {
+    template<class Scene> bool emit(Vec pos,Scene& scene,float scale=1.f,Vec velocity={}) {
         bool const volumetric=settings.volumetric();
         if((!volumetric && items.size()>=settings.limit()) || !valid(pos)) return false;
         Particle p{};
         p.old=p.p=pos;
-        p.radius=.15f*(.75f+.5f*random());
+        p.radius=.15f*scale*(.75f+.5f*random());
+        if(!volumetric && velocity.valid())
+            p.velocity={std::clamp(velocity.x,-3.,3.),std::clamp(velocity.y,-2.,2.),std::clamp(velocity.z,-3.,3.)};
         if(!scene.valid(pos,volumetric?.001:p.radius)) return false;
         p.damping=.015f+.065f*random();
         if(volumetric) {
@@ -259,6 +267,10 @@ public:
                     candidate(s.p+Vec{.25+.5*random(),.75+.6*random(),.25+.5*random()},settings.smokeCampfire);
             } else if(s.kind==Kind::Blaze) candidate(s.p,settings.smokeBlaze);
             else if(s.kind==Kind::Other) candidate(s.p,settings.smokeOther);
+            else if(s.kind==Kind::BurningBody && s.burnSmoke && (s.p-eye).sq()<range) {
+                float const scale=.22f*(.2f+.8f*s.burnIntensity);
+                emit(s.p+Vec{0,s.halfExtents.y*.35+.06,0},scene,scale,s.velocity*20.);
+            }
         }
         accumulator+=seconds*(volumetric?1.:.55);
         for(int n=0;accumulator+1.e-12>=.025 && n<8;++n) {

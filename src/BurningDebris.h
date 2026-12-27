@@ -1,50 +1,31 @@
 #pragma once
 #include "BlockDebris.h"
-#include "Smoke.h"
+#include "PhysicsBurn.h"
 
 namespace physics_pro::smoke {
-enum class Heat : unsigned char { Clear, Fire, Soul, Water, Lava };
 class BurningDebris {
-    struct Entry {uint64_t id;bool soul;};
-    std::vector<Entry> previous,next;
 public:
-    unsigned ignited{},extinguished{},soulTicks{},samples{},limited{};
-    void clear() {previous.clear();next.clear();}
+    uint64_t ignited{},extinguished{},soulTicks{},samples{},limited{};
     template<class Query>
-    void collect(std::span<debris::Body const> bodies,std::vector<Source>& out,Query query) {
-        next.clear();
-        auto old=previous.begin();
-        unsigned budget=8192;
-        for(auto const& b:bodies) {
+    void collect(std::span<debris::Body> bodies,std::vector<Source>& out,Query query,
+                 combustion::Session* shared=nullptr) {
+        combustion::Session local;
+        if(!shared) local.begin(false);
+        auto& session=shared?*shared:local;
+        auto const before=session.stats;
+        for(auto& b:bodies) {
             if(!b.flammable || b.transientParticle || !b.collision || !valid(b.position)) continue;
-            // A world appends bodies in increasing ID order and erases stably.
-            while(old!=previous.end() && old->id<b.id) ++old;
-            bool const lit=old!=previous.end() && old->id==b.id;
-            bool soul=lit && old->soul, heat=false, wet=false;
+            if(b.fireId!=b.id) {b.fireId=b.id;b.fire.extinguish();}
             auto const half=b.collision->box.size().times(b.size)*.5;
-            double const radius=std::min(4.,std::max(.35,std::sqrt(half.sq()))+.08);
-            auto low=[&](double v){return int(std::floor(v-radius));};
-            auto high=[&](double v){return int(std::floor(v+radius));};
-            auto const p=b.position;
-            for(int x=low(p.x);budget && x<=high(p.x);++x)
-            for(int y=low(p.y);budget && y<=high(p.y);++y)
-            for(int z=low(p.z);budget && z<=high(p.z);++z) {
-                --budget;++samples;
-                auto const cell=query(x,y,z);
-                wet|=cell==Heat::Water;
-                soul|=cell==Heat::Soul;
-                heat|=cell==Heat::Fire || cell==Heat::Soul || cell==Heat::Lava;
-            }
-            if(wet) {if(lit) ++extinguished;continue;}
-            if(!heat && !lit) continue;
-            if(!lit) ++ignited;
-            if(soul) ++soulTicks;
-            next.push_back({b.id,soul});
-            if(out.size()<1536) out.push_back({Kind::BurningBody,p,b.velocity*.05,
-                b.id|(uint64_t(1)<<63),half*b.scale(),soul});
+            float remaining=float(b.life);
+            if(session.observe(b.fire,remaining,float(b.despawn),b.position,half,b.velocity,
+                               b.id|(uint64_t(1)<<63),out,query)) b.life=remaining;
         }
-        if(!budget) ++limited;
-        previous.swap(next);
+        ignited+=session.stats.ignited-before.ignited;
+        extinguished+=session.stats.extinguished-before.extinguished;
+        soulTicks+=session.stats.soulTicks-before.soulTicks;
+        samples+=session.stats.samples-before.samples;
+        limited+=session.stats.limited-before.limited;
     }
 };
 }

@@ -213,9 +213,11 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         if (!permitsPrecipitation(biome) && !desert(biome)) return y+6;
         return *solid;
     });
-    int const target=batched ? weatherPopulation(exposed,density)
+    static_assert(weatherCapacity==performance::weatherMaximum);
+    auto const& limits=settings.performanceLimits;
+    int const target=batched ? limits.weatherTarget(weatherPopulation(exposed,density))
                              : WeatherBudget::liveTarget(exposed,density,FPP_MAX_WEATHER_V1);
-    int left=batched ? std::max(0,target-scene.liveCount())
+    int left=batched ? limits.weatherBirths(target,scene.liveCount())
                      : budget.take(exposed,density,config.extraParticlesPerTick);
     if (!settings.surface.nativePrecipitation) left=std::max(0,std::min(left,target-scene.liveCount()));
     if (!left) return;

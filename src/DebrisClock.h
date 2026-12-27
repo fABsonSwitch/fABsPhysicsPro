@@ -21,7 +21,13 @@ struct DebrisClock {
             // Drift correction bounded to 20 percent of this frame's travel.
             double const prediction=from+advance;
             double const limit=advance*.2;
-            fraction=std::clamp(prediction+std::clamp((target-prediction)*.16,-limit,limit),history?-1.:0.,1.);
+            auto const step=advance+std::clamp((target-prediction)*.16,-limit,limit);
+            // Preserve a little motion for the next frame when a tick
+            // arrives late. Never step through an unobserved collision.
+            auto const available=1.-from;
+            double const travel=history && available<step*1.5 ?
+                available*step/(step+available/3.) : step;
+            fraction=std::clamp(from+travel,history?-1.:0.,1.);
         } else fraction=target;
         last=serial;
         return fraction;

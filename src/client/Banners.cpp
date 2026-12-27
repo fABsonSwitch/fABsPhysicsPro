@@ -1,5 +1,6 @@
 #include "Wearables.h"
 #include "Banners.h"
+#include "Performance.h"
 #include "ClothBanner.h"
 #include "BlockDebrisWindClient.h"
 #include "BlockDebrisClient.h"
@@ -30,6 +31,7 @@ struct Flag {
     bool initialized{};
 };
 std::map<Key,Flag> flags;
+size_t flagLimit=performance::bannerMaximum;
 BlockSource* region{};
 std::mutex guard;
 std::atomic_bool enabled{};
@@ -84,7 +86,7 @@ bool prepare(BlockSource& source,IVanillaRenderBlockActorComponent& component,Bl
     } else return false;
     if(!b::active(site,viewer,radius))return false;
     Key key{pos.x,pos.y,pos.z};
-    if(flags.size()>=24 && !flags.contains(key))return false;
+    if(flags.size()>=flagLimit && !flags.contains(key))return false;
     ++stats.plain;
     auto& flag=flags[key];
     if(flag.site.mount!=site.mount || flag.site.rotation!=site.rotation)flag.initialized=false;
@@ -156,12 +158,13 @@ LL_TYPE_INSTANCE_HOOK(FlagPass,ll::memory::HookPriority::Normal,BlockActorRender
 }
 }
 void reset(){std::lock_guard lock(guard);clear();}
-void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& field) {
+void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& field,int maximum) {
     if(!enabled)return;
     auto client=ll::service::getClientInstance();
     auto* player=client?client->getLocalPlayer():nullptr;
     std::lock_guard lock(guard);
-    if(!dim || !player){clear();return;}
+    flagLimit=size_t(std::clamp(maximum,0,performance::bannerMaximum));
+    if(!dim || !player || !flagLimit){clear();return;}
     auto& source=dim->getBlockSourceFromMainChunkSource();
     if(region!=&source)clear();
     region=&source;
@@ -169,7 +172,8 @@ void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& fi
     auto pos=player->getFeetPos();
     viewer={pos.x,pos.y,pos.z};
     ++tickId;
-    std::erase_if(flags,[](auto const& e){return e.second.seen+3<tickId;});
+    std::erase_if(flags,[](auto const& e){return e.second.seen+3<tickId || !b::active(e.second.site,viewer,radius);});
+    performance::limitFlags(flags,flagLimit,[](Flag const& flag){return (flag.site.block()-viewer).sq();});
     if(flags.empty())return;
     auto scene=terrain.begin(source);
     static WindNoise const noise(windSeed("overworld"));

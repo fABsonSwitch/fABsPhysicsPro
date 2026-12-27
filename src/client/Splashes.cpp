@@ -13,6 +13,7 @@
 #include "client/Fishing.h"
 #include "client/PhysicsMenu.h"
 #include "client/PhysicsControls.h"
+#include "PerformanceConfig.h"
 #include "LiveSettings.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisAudio.h"
@@ -381,7 +382,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             float(dimensionHere->mWeather.get()->mRainLevel)>0.f)) && &local->getLevel()==&level && &local->getDimension()==dimensionHere &&
             (weather_particles::levelKey()==reinterpret_cast<uintptr_t>(&level) ||
              weather_particles::publish(*local,{},{}));
-        weatherScene.extended(batch);
+        weatherScene.extended(batch,settings.performanceLimits.weatherParticles);
         auto start=std::chrono::steady_clock::now();
         updateWeatherEffects(level,*camera,eye,settings,weatherBudget,weatherScene,field,unit,batch);
         if(batch && weatherScene.liveCount()>0) {
@@ -421,7 +422,9 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             debris::Vec const fallback{playerEye.x,playerEye.y,playerEye.z};
             if(!from.valid() || (from-fallback).sq()>64.) from=fallback;
             blockAudio.beginAt(from,reinterpret_cast<std::uintptr_t>(dimensionHere),settings.blocks->soundVolume);
-            if(gameplay) grabInput.sample(*local,blockAudio.joint,blocksClient.world.bodies());
+            auto& world=blocksClient.world;
+            world.applyLimits(settings.performanceLimits,fallback,blockAudio.joint.id());
+            if(gameplay && world.config.maxObjects) grabInput.sample(*local,blockAudio.joint,world.bodies());
             else grabInput.reset(blockAudio.joint);
             debris::wind::Tick blockStep(*local,dimensionHere,settings.weather,field,blockAudio);
             blockEffects.begin(from,reinterpret_cast<std::uintptr_t>(dimensionHere));
@@ -496,7 +499,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             if(leads::active())leads::tick(*owner,dimensionHere,settings.weather,field,actors);
             if(smoke::active()) {
                 timings.begin();
-                smoke::tick(*owner,dimensionHere,settings.weather,field,actors,blocksClient.world.bodies());
+                smoke::tick(*owner,dimensionHere,settings.weather,field,actors,blocksClient.world.fireTargets());
                 timings.end(controls::Smoke);
                 smokeTick=true;
             }
@@ -506,7 +509,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     }
     if(plants && !plantTick) vegetation::reset();
     if(smoke::active() && !smokeTick) smoke::reset();
-    banners::tick(level,dimensionHere,settings.weather,field);
+    banners::tick(level,dimensionHere,settings.weather,field,settings.performanceLimits.activeBanners);
     wearables::tick(level,dimensionHere,settings.weather,field);
     throwable::tick(level,dimensionHere,actors);
     if (!scan) {
@@ -881,6 +884,11 @@ bool startEffects(ClientEffects config) {
     logViews=config.replaceStockPrecipitation && std::filesystem::is_regular_file(
         ll::mod::NativeMod::current()->getConfigDir()/"sample-views.enabled",ec);
     settings = config;
+    try {
+        settings.performanceLimits=performance::load(ll::mod::NativeMod::current()->getConfigDir());
+    } catch(std::exception const& error) {
+        ll::mod::NativeMod::current()->getLogger().warn("Using default performance limits. {}",error.what());
+    }
     if(settings.renderSnow && settings.snow.snowPhysics)
         snowDensity=snow_terrain::SnowModulation(settings.snow.snowQuality==0 ? 2 : 4);
     auto& bus = ll::event::EventBus::getInstance();

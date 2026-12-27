@@ -3,6 +3,8 @@
 #include "UndeadLayers.h"
 #include <windows.h>
 #include "RagdollPolicy.h"
+#include "RagdollFire.h"
+#include "client/PhysicsBurnClient.h"
 #include "MobRules.h"
 #include "BlockDebrisConfig.h"
 #include "MobFragments.h"
@@ -249,6 +251,8 @@ struct Body {
     std::shared_ptr<::ActorResourceDefinition> definition;
     mesh::Mesh model;
     Dynamics simulation;
+    PartFire fire;
+    float normalLife(size_t i) const {return fragmentsModel?fragmentsModel->parts()[i].remaining:time;}
     std::optional<fragments::Model> fragmentsModel;
     bool fractured{};
     rules::Choice choice;
@@ -413,6 +417,14 @@ void reset() {
     clear();
 }
 uintptr_t levelKey() {return visible ? current.load() : 0;}
+void collectRigFire(uintptr_t level,uintptr_t dimension,combustion::Session& session,
+                    std::vector<smoke::Source>& sources,combustion::HeatProbe& probe) {
+    if(!enabled || !visible) return;
+    std::lock_guard lock(guard);
+    if(!level || current!=level || !dimension || dimension!=dimensionId) return;
+    for(auto& b:active) b->fire.collect(b->simulation,b->id,[&](size_t i){return b->normalLife(i);},
+        b->choice.animation.speed,session,sources,probe);
+}
 void tick(::Dimension* dimension,uintptr_t level) {
     if(!enabled) return;
     std::lock_guard lock(guard);
@@ -434,13 +446,11 @@ void tick(::Dimension* dimension,uintptr_t level) {
         return false;
     });
     std::erase_if(active,[&](auto const& body) {
-        if(auto& model=body->fragmentsModel) {
-            model->advanceTime(.05);
-            if(model->expired()) return true;
-        } else {
-            body->time=policy::tick(body->time,.05);
-            if(policy::expired(body->time)) return true;
-        }
+        if(auto& model=body->fragmentsModel) model->advanceTime(.05);
+        else body->time=policy::tick(body->time,.05);
+        if(body->fire.tracked()) {
+            if(!body->fire.advance(body->simulation,[&](size_t i){return body->normalLife(i);},.05)) return true;
+        } else if(body->fragmentsModel?body->fragmentsModel->expired():policy::expired(body->time)) return true;
         auto stats=body->simulation.advance(.05,scene,{},true);
         separated+=stats.broken;
         steps+=stats.steps;
@@ -490,20 +500,25 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
         auto emit=[&](mesh::Triangle const& triangle,Vec tint,float opacity) {
             auto& batch=batches[triangle.texture];
             batch.triangulated=body->fractured;
+            if(body->fire.tracked()) tint=tint*body->fire.color(body->simulation,triangle.source);
             batch.tagged=worldTriangles;
             for(auto const& v:triangle.vertices) {
                 double const light=.72+.28*std::abs(v.normal.y);
                 batch.vertices.push_back({v.position,v.normal,tint*light,{v.u,v.v},opacity});
             }
         };
-        auto const fade=body->choice.appearance(body->time);
-        if(!body->fragmentsModel && !fade.drawable()) continue;
+        auto style=[&](size_t i,float life){
+            return body->fire.visual(body->simulation,i,life,body->choice);
+        };
+        policy::Appearance fade{};
         bool ok=body->fragmentsModel ?
-            body->fragmentsModel->drawAnimated(body->simulation,partial,emit,body->choice.animation,
-                [&](float t){return debris::progress(body->choice.curve,t);}) :
-            body->model.draw(body->simulation,partial,[&](auto const& triangle) {
+            body->fragmentsModel->drawStyled(body->simulation,partial,emit,style) :
+            body->model.drawScaled(body->simulation,partial,[&](auto const& triangle) {
                 emit(triangle,{1,1,1},fade.alpha);
-            },fade.scale);
+            },[&](size_t i) {
+                fade=style(i,body->time);
+                return fade.drawable()?fade.scale:0.f;
+            });
         if(originalQueued && ok && std::any_of(batches.begin(),batches.end(),
                 [](auto const& batch){return !batch.vertices.empty();})) {
             body->lastDraw=now;

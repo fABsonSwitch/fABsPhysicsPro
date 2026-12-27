@@ -28,6 +28,11 @@ int main() {
         emit(Bounds{{-1,.25,-1},{1,.30,1}});return true;
     }));
     assert(std::abs(p.y-.15)<1.e-8 && v.y==0);
+    assert(coversSource({-805,119,-4588},{-804.5,120,-4587.5},.3,.5));
+    assert(!coversSource({-805,119,-4588},{-803.5,120,-4587.5},.3,.5));
+    assert(!coversSource({},{.5,2,.5},.04,.5));
+    assert(!coversSource({},{.5,4,.5},.5,.5));
+    assert(!coversSource({},{.5,1,.5},.5,.04));
     Particle q{};
     q.scale=1.7f;q.phase=.5f;q.life=3;q.age=1;q.average=1;
     q.old={1,0,0};q.p={3,2,1};

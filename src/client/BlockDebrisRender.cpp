@@ -103,6 +103,7 @@ std::atomic_uint64_t sequence{};
 struct MotionStats {
     uint64_t id{},frames{},stationary{},reverse{},spikes{},missed{};
     double previous{},maxError{};
+    uint64_t clipped{},interior{},boundary{},bufferedFrames{};
     Vec point{};
     std::chrono::steady_clock::time_point time{};
     void record(Frame const& frame,double fraction) {
@@ -117,7 +118,12 @@ struct MotionStats {
             double const advanced=(cursor-previous)*50.;
             double const error=std::abs(advanced-ms);
             if(advanced<-.1) ++reverse;
-            if((point-p).sq()<1.e-12) ++stationary;
+            if((point-p).sq()<1.e-12) {
+                ++stationary;
+                if(fraction>=.999999) ++clipped;
+                else if(fraction<=.000001) ++boundary;
+                else ++interior;
+            }
             if(error>12.) ++spikes;
             if(advanced>55.) ++missed;
             maxError=std::max(error,maxError);
@@ -394,6 +400,7 @@ LL_TYPE_INSTANCE_HOOK(
             std::lock_guard lock(diagnosticLock);
             if(result.result==particles::Result::Submitted) {
                 rawMotion.record(*frame,view->partial);
+                if(buffered) ++motion.bufferedFrames;
                 motion.record(*chosen,phase);
             }
             ++spriteResults[size_t(result.result)];
@@ -453,7 +460,7 @@ std::string renderDiagnostics() {
     std::lock_guard lock(diagnosticLock);
     out<<" [motion samples="<<motion.frames<<" held="<<motion.stationary<<" reverse="<<motion.reverse
        <<" >12ms="<<motion.spikes<<" skipped="<<motion.missed<<" maxErrorMs="<<motion.maxError<<']';
-    out<<" [raw samples="<<rawMotion.frames<<" held="<<rawMotion.stationary<<" reverse="<<rawMotion.reverse
+    out<<" [buffered="<<motion.bufferedFrames<<" end="<<motion.clipped<<" start="<<motion.boundary<<" interior="<<motion.interior<<"] [raw samples="<<rawMotion.frames<<" held="<<rawMotion.stationary<<" reverse="<<rawMotion.reverse
        <<" >12ms="<<rawMotion.spikes<<" maxErrorMs="<<rawMotion.maxError<<']';
     rawMotion={};motion={};
     out<<" [spriteStatus";
@@ -541,7 +548,8 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
             if(previous<old->instances.size()) last=&old->instances[previous];
         }
         bool const animated=rules && !b.transientParticle;
-        Visual const visual=animated?sample(animations[index],float(b.life)):Visual{};
+        Visual const visual=b.fire.burning()?Visual{b.fire.scale(),1.f}:
+            animated?sample(animations[index],float(b.life)):Visual{};
         frame->instances.push_back(draw::snapshot(b,index,light,last,animated?&visual:nullptr));
         // Arke applies the light map to ordinary particles in the Nether
         // and End. Supplying a pre-darkened tint would apply it twice.
@@ -557,6 +565,7 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
                 item.blockLight=std::max<uint8_t>(item.blockLight,up.block->mValue);
             }
         }
+        if(b.fire.burning()) frame->instances.back().brightness*=b.fire.light();
         frame->cellLight.push_back(cell);
     }
     frame->serial=++sequence;

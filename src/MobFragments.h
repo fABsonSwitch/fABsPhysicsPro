@@ -361,12 +361,18 @@ public:
     }
     template<class Emit,class Curve>
     bool drawAnimated(Dynamics const& state,double alpha,Emit&& emit,policy::Animation animation,Curve curve) const {
-        if(pieces.empty() || !std::isfinite(alpha) || !animation.valid() ||
+        if(!animation.valid()) return false;
+        return drawStyled(state,alpha,emit,[&](size_t,float life){
+            return life>0?policy::appearance(life,animation,curve):policy::Appearance{};
+        });
+    }
+    template<class Emit,class Style>
+    bool drawStyled(Dynamics const& state,double alpha,Emit&& emit,Style style) const {
+        if(pieces.empty() || !std::isfinite(alpha) ||
            state.pose(pieces.size()) || !state.pose(pieces.size()-1)) return false;
         for(size_t i=0;i<pieces.size();++i) {
             auto const& part=pieces[i];
-            if(part.remaining<=0.f) continue;
-            auto const fade=policy::appearance(part.remaining,animation,curve);
+            auto const fade=style(i,part.remaining);
             if(!fade.drawable()) continue;
             auto const pose=state.pose(i,alpha);
             if(!pose) return false;

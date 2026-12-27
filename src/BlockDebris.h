@@ -1,5 +1,7 @@
 #pragma once
 #include "BlockDebrisMesh.h"
+#include "BodyFire.h"
+#include "Performance.h"
 #include "BlockDebrisExplosion.h"
 #include <optional>
 #include <span>
@@ -77,7 +79,8 @@ struct Body {
     double life{},duration{},despawn{},u{},v{},uvSize=1;
     unsigned still{};
     bool wet=false,sleeping=false,transientParticle=false,sprintParticle=false;
-    uint64_t lastSoundNs{};
+    uint64_t lastSoundNs{},fireId{};
+    combustion::Clock fire{};
     bool flammable{};
     double volume() const {return collision->volume*size.x*size.y*size.z;}
     double mass() const {return .1*volume();}
@@ -194,7 +197,7 @@ class World {
     // Sweep broad phase with an explicit work bound. A compact interior
     // sphere approximates convex contacts between separate pieces.
     void contacts(Stats& result,StepEvents* events) {
-        if(active.size()<2) return;
+        if(active.size()<2 || !checksPerBody) return;
         proxies.clear();
         for(size_t i=0;i<active.size();++i) {
             auto const& b=active[i];
@@ -211,7 +214,7 @@ class World {
             auto const l=proxies[i];
             auto& a=active[l.index];
             for(size_t j=i+1;j<proxies.size() && proxies[j].left<l.right;++j) {
-                if(++checks>active.size()*128) {++result.pairLimit;return;}
+                if(++checks>active.size()*checksPerBody) {++result.pairLimit;return;}
                 auto const r=proxies[j];
                 auto& b=active[r.index];
                 if(a.sleeping && b.sleeping) continue;
@@ -321,9 +324,17 @@ class World {
     }
 public:
     Settings config{};
+    size_t checksPerBody=performance::pairMaximum;
+    size_t applyLimits(performance::Limits const& limits,Vec eye,uint64_t held) {
+        checksPerBody=size_t(std::clamp(limits.collisionChecksPerBody,0,performance::pairMaximum));
+        bool const cleanup=limits.cleanupOutsideRange && eye.valid() && config.range<=319.999;
+        return performance::trim(active,std::min(config.maxObjects,hardLimit),held,cleanup,
+            [&](Body const& body){return !inRange(eye,body.position,config.range);});
+    }
     BlastQueue blasts;
     explicit World(uint32_t seed=0x29ab76U):rng{seed} {}
     std::span<Body const> bodies() const {return active;}
+    std::span<Body> fireTargets() {return active;}
     // Fresh single-particle spawns (cracks or remote particles) must share
     // this world's ID sequence, active-object cap and fixed-step collision.
     bool admitParticle(Body b) {
@@ -381,6 +392,10 @@ public:
             ++result.steps;
             for(auto& b:active) {
                 b.life-=dt;
+                if(b.fire.burning()) {
+                    b.fire.advance(dt);
+                    if(b.fire.spent()) b.life=-.001;
+                }
                 if(b.life<=1.e-10) {
                     if(events) events->expired(b);
                     ++result.retired;continue;

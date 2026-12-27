@@ -50,4 +50,12 @@ int main(){
         lastTime=now;
     }
     assert(held==0);
+    // Consecutive frames past the expected publication boundary.
+    DebrisClock late;
+    double pos=late.sample(20,1.,200,true);
+    for(int i=0;i<4;++i) {
+        double const next=late.sample(20,1.,14,true);
+        assert(next>pos && next<=1.);
+        pos=next;
+    }
 }

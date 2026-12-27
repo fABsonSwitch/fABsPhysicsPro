@@ -17,7 +17,7 @@ bool stop();
 void reset();
 bool active();
 uintptr_t levelKey();
-void tick(LocalPlayer&,Dimension*,WeatherConfig const&,WindDomain&,std::span<Actor* const>,std::span<debris::Body const>);
+void tick(LocalPlayer&,Dimension*,WeatherConfig const&,WindDomain&,std::span<Actor* const>,std::span<debris::Body>);
 void render(uintptr_t level,BaseActorRenderContext&);
 }
 }

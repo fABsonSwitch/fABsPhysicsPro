@@ -69,8 +69,8 @@ public:
         return reset;
     }
 
-    void extended(bool enabled) {
-        limit=enabled ? size_t(weatherCapacity) : size_t(FPP_MAX_WEATHER_V1);
+    void extended(bool enabled,int maximum=weatherCapacity) {
+        limit=enabled ? size_t(std::clamp(maximum,1,weatherCapacity)) : size_t(FPP_MAX_WEATHER_V1);
         if(live.size()>limit) live.resize(limit);
     }
     void snapshot(std::vector<FppPrecipitationV1>& items,std::vector<uint32_t>& seeds) const {

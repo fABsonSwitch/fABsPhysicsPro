@@ -366,6 +366,18 @@ class Dynamics {
         return true;
     }
 public:
+    size_t sourceCount() const {return slots.size();}
+    size_t sourceOwner(size_t i) const {return i<slots.size()?slots[i].owner:partCap;}
+    dynamics::Body const* thermalBody(size_t i) const {
+        return dynamic(i) && bodies[i].inverseMass>0.?&bodies[i]:nullptr;
+    }
+    void retireSource(size_t i) {
+        if(!thermalBody(i)) return;
+        for(auto& link:links)
+            if(link.joint.parent==i || link.joint.child==i) link.broken=true;
+        std::erase(sources,i);
+        bodies[i].inverseMass=0.;
+    }
     // Seed indices match the source mesh order, not the tree traversal.
     // A failed initialize leaves the last complete simulation intact.
     bool initialize(Rig const& rig,std::span<Seed const> seeds) {
@@ -395,7 +407,7 @@ public:
         return Pose{b.previous.position*(1.-t)+b.pose.position*t+q.apply(slot.shift*scale),q};
     }
     bool impulse(size_t source,Vec worldImpulse,Vec localOffset={}) {
-        if(!dynamic(source) || !safe(worldImpulse) || !safe(localOffset)) return false;
+        if(!thermalBody(source) || !safe(worldImpulse) || !safe(localOffset)) return false;
         auto& b=bodies[source];
         auto const v=b.velocity+worldImpulse*b.inverseMass;
         auto const w=b.angular+b.invInertia(b.pose.rotation.apply(localOffset).cross(worldImpulse));

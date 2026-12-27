@@ -165,9 +165,16 @@ public:
     // Consume synchronously with the matching Dynamics instance. No renderer
     // resources are owned here. Each callback receives a temporary triangle.
     template<class Emit> bool draw(Dynamics const& state,double alpha,Emit&& emit,double scale=1.) const {
-        if(!(scale>0. && scale<=2.) || sections.empty() || !std::isfinite(alpha) || state.pose(sections.size()) ||
+        if(!(scale>0. && scale<=2.)) return false;
+        return drawScaled(state,alpha,emit,[&](size_t){return scale;});
+    }
+    template<class Emit,class Scale> bool drawScaled(Dynamics const& state,double alpha,Emit&& emit,Scale byPart) const {
+        if(sections.empty() || !std::isfinite(alpha) || state.pose(sections.size()) ||
            !state.pose(sections.size()-1)) return false;
         for(size_t source=0;source<sections.size();++source) {
+            double const scale=byPart(source);
+            if(scale==0.) continue;
+            if(!(scale>0. && scale<=2.)) return false;
             auto const pose=state.pose(source,alpha,scale);
             if(!pose) return false;
             auto const& section=sections[source];

@@ -1,5 +1,6 @@
 #pragma once
 #include "PhysicsMenuSchema.h"
+#include "PerformanceConfig.h"
 #include "BlockEditor.h"
 #include "BlockDebrisConfig.h"
 #include "MobRules.h"
@@ -23,7 +24,7 @@ inline void require(bool valid,char const* why) {
 }
 
 inline bool effectFile(std::string_view file) {
-    return file=="smoke.json" || file=="fire.json";
+    return file=="smoke.json" || file=="fire.json" || file==performance::fileName;
 }
 inline size_t menuFileLimit(fs::path const& path) {
     return effectFile(path.filename().string()) ? 262144 : 16*1024*1024;
@@ -43,7 +44,9 @@ inline std::string contents(fs::path const& path) {
 
 inline void validate(std::string_view file,Json const& data) {
     require(data.is_object(),"expected a JSON object");
-    if(file==dynamic_blocks::config::nativeFile) {
+    if(file==performance::fileName) {
+        (void)performance::parse(data);
+    } else if(file==dynamic_blocks::config::nativeFile) {
         (void)dynamic_blocks::config::parse(data);
     } else if(file=="block-debris.json") {
         (void)debris::config::parse(data);
@@ -137,6 +140,7 @@ inline Json menuDocument(std::string_view file,std::string const& bytes) {
     if(!bytes.empty()) return Json::parse(bytes,nullptr,true,file!=dynamic_blocks::config::nativeFile && !effectFile(file));
     if(file==dynamic_blocks::config::nativeFile)
         return dynamic_blocks::config::document(dynamic_blocks::defaults());
+    if(file==performance::fileName) return Json{{"version",1}};
     return Json::object();
 }
 

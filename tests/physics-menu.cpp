@@ -39,7 +39,7 @@ static void schema() {
             if(c.skip>=0) assert(!c.accepts(c.decode(c.skip)));
         }
     }
-    assert(tabs.size()==15 && mobType.encode(5)==6 && mobType.encode(6)==7);
+    assert(tabs.size()==16 && mobType.encode(5)==6 && mobType.encode(6)==7);
     size_t smokeCount=0;
     for(size_t i=0;i<std::size(options);++i) {
         auto const& option=options[i];

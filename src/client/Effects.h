@@ -1,5 +1,6 @@
 #pragma once
 #include "client/LiquidRuntime.h"
+#include "Performance.h"
 #include "Sprint.h"
 #include "BlockDebrisRules.h"
 #include <memory>
@@ -45,6 +46,7 @@ struct ClientEffects {
     std::shared_ptr<debris::RuleBook> blocks;
     SnowAppearance appearance{};
     Fabric fabric{};
+    performance::Limits performanceLimits{};
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();
