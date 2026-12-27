@@ -7,6 +7,8 @@
 #include "mc/client/particlesystem/particle/ParticleEffectGroup.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
 #include "mc/deps/minecraft_renderer/objects/ViewRenderObject.h"
+#include "mc/comprehensive/ParticleType.h"
+#include "mc/world/level/Level.h"
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -16,7 +18,8 @@ namespace {
 std::mutex guard;
 WeatherReplacement snapshot;
 std::atomic_bool installed{};
-bool rainHook{};
+bool rainHook{},impactHook{};
+thread_local bool replaceImpacts{};
 std::atomic_uint64_t suppressed{};
 std::atomic_uint pending{};
 std::atomic_uint64_t frames{},replaced{},missingPack{};
@@ -46,28 +49,44 @@ LL_TYPE_INSTANCE_HOOK(
     return view;
 }
 
-// Stock rain splashes are generated separately from the precipitation mesh.
-// Keep the position samples and smoke used by the original rain update.
+// The player camera submits splash particles during tickRain. Scope the
+// filter to that call so mod-authored drops, smoke and rain sounds survive.
 LL_TYPE_INSTANCE_HOOK(
-    RainImpacts,ll::memory::HookPriority::Normal,LevelRendererCamera,
-    &LevelRendererCamera::doRainUpdate,LevelRendererCamera::RainState
+    RainTick,ll::memory::HookPriority::Normal,LevelRendererPlayer,
+    &LevelRendererPlayer::$tickRain,void
 ) {
-    struct Frame {Frame(){++pending;} ~Frame(){--pending;}} frame;
-    auto rain=origin();
-    if(installed && !rain.mRainSplashParticles->empty()) {
+    struct Scope {
+        bool prior=replaceImpacts;
+        Scope(){++pending;replaceImpacts=false;}
+        ~Scope(){replaceImpacts=prior;--pending;}
+    } scope;
+    if(installed) {
         std::unique_lock lock(guard,std::try_to_lock);
-        if(lock) suppressed+=snapshot.removeSplashes(*rain.mRainSplashParticles,
-            reinterpret_cast<uintptr_t>(mDimension),reinterpret_cast<uintptr_t>(this),nowMs());
+        if(lock) replaceImpacts=snapshot.ownsView(reinterpret_cast<uintptr_t>(mDimension),
+            reinterpret_cast<uintptr_t>(static_cast<LevelRendererCamera*>(this)),nowMs());
     }
-    return rain;
+    origin();
+}
+LL_TYPE_INSTANCE_HOOK(
+    RainImpact,ll::memory::HookPriority::Normal,Level,&Level::$addParticle,Particle*,
+    ParticleType id,Vec3 const& pos,Vec3 const& dir,int data,CompoundTag const* tag,bool global
+) {
+    if(replaceImpacts && id==ParticleType::RainSplash && !global) {
+        ++suppressed;
+        return nullptr;
+    }
+    return origin(id,pos,dir,data,tag,global);
 }
 }
 
 bool enablePrecipitationGate() {
+    if(installed) return true;
+    if(!rainHook) rainHook=RainTick::hook()>=0;
+    if(!impactHook && rainHook) impactHook=RainImpact::hook()>=0;
+    if(rainHook && impactHook) installed=WeatherView::hook()>=0;
     if(!installed) {
-        if(!rainHook) rainHook=RainImpacts::hook()>=0;
-        installed=WeatherView::hook()>=0;
-        if(!installed && rainHook && RainImpacts::unhook()) rainHook=false;
+        if(impactHook && RainImpact::unhook()) impactHook=false;
+        if(rainHook && RainTick::unhook()) rainHook=false;
     }
     return installed;
 }
@@ -97,7 +116,9 @@ bool disablePrecipitationGate() {
     updatePrecipitationGate(nullptr,false);
     if(installed && !WeatherView::unhook()) return false;
     installed=false;
-    if(rainHook && !RainImpacts::unhook()) return false;
+    if(impactHook && !RainImpact::unhook()) return false;
+    impactHook=false;
+    if(rainHook && !RainTick::unhook()) return false;
     rainHook=false;
     return pending.load()==0;
 }

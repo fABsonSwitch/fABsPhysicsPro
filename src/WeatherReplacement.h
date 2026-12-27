@@ -16,12 +16,8 @@ struct WeatherReplacement {
                nowMs>=updatedMs && nowMs-updatedMs<=1000;
     }
 
-    template<class Positions>
-    uint64_t removeSplashes(Positions& positions,uintptr_t current,uintptr_t camera,uint64_t nowMs) const {
-        if(!view || view!=camera || !permits(current,client,nowMs)) return 0;
-        auto const count=positions.size();
-        positions.clear();
-        return count;
+    bool ownsView(uintptr_t current,uintptr_t camera,uint64_t nowMs) const {
+        return view && view==camera && permits(current,client,nowMs);
     }
 
     template<class Weather>

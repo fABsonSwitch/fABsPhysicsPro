@@ -21,3 +21,9 @@ Apply `windVelocityDelta(direction,localStrength)` once per corresponding dynami
 ## Verification
 
 Standalone tests/weather-field.cpp checks 404 ramp samples, altitude and clock variation, leaves, sturdy faces, roof placement/removal, missing data, collisions, reset, 130-block eviction and impulse scaling. MSVC x64 C++20 /O2 /W4 /WX /fp:strict passed. These checks do not establish live Bedrock weather semantics, audio, terrain equivalence or gameplay parity.
+
+## Stock splash isolation
+
+The opt-in weather overlay also filters local RainSplash requests while the active player camera submits stock rain. The hook runs only after the selected view has accepted the replacement pack. It leaves global requests and calls outside the camera rain update untouched. An initial attempt to clear rain positions missed the particle submissions. A test using a contrasting streak colour still showed the blue splash groups on both snow and water.
+
+In the dev.35 test 1,279 views used replacement weather. The log recorded 75,124 filtered stock splash calls with no missing effect ticks. The blue groups were absent in the storm samples on the snow platform and from the boat. This check does not establish rain sound balance, third-party weather pack behaviour or complete coverage in every biome.
