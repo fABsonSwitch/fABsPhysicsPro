@@ -28,8 +28,8 @@ template<class Fields>
 Review review(Draft const& draft,Fields const& fields,size_t cursor) {
     Preview targets{};
     if(!draft.preview(fields,targets)) return {"Preset unavailable","Clear choices"};
-    if(draft.action==Action::Skip) return {"Keep all settings","Setup last next launch"};
-    if(draft.action==Action::ResetProgress) return {"Keep all settings","Setup first next launch"};
+    if(draft.action==Action::Skip) return {"Skip setup and keep current settings?","Setup last next launch"};
+    if(draft.action==Action::ResetProgress) return {"Reset setup progress and keep settings?","Setup first next launch"};
     size_t total=0;
     for(size_t i=0;i<count;++i)
         if(targets[i] && fields[i].value!=*targets[i]) ++total;

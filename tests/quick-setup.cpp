@@ -138,6 +138,18 @@ void persistence() {
     click("quick_clear");
     assert(get("quick_smoke")==0);
     set("quick_smoke",3);
+    for(int action : {1,2}) {
+        set("quick_action",action);
+        click("quick_cancel");
+        assert(!get("quick_action") && get("quick_smoke")==3);
+        set("quick_action",action);
+        tab.saved();
+        assert(!get("quick_action") && get("quick_smoke")==3 && fs::is_empty(dir));
+        set("quick_action",action);
+        set("quick_smoke",4);
+        assert(!get("quick_action") && get("quick_smoke")==4 && !changes);
+        set("quick_smoke",3);
+    }
     set("quick_action",1);
     click("quick_confirm");
     assert(!get("quick_action") && !get("quick_smoke") && !changes && !fs::exists(markerPath));

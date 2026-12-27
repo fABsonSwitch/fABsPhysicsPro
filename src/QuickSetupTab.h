@@ -105,6 +105,12 @@ struct Tab {
 
     // Always called under the same lock as Store::save.
     void saved() {
+        // ModMenuBE owns screen dismissal. Never leave skip or reset armed
+        // across a save, and keep the player's unconfirmed preset choices.
+        if(draft.action!=Action::Apply) {
+            draft.action=Action::Apply;
+            cursor=0;
+        }
         if(!draft.finishPending || store->editor.dirty) return;
         for(auto const& field:store->fields) if(field.dirty()) return;
         try {
@@ -121,7 +127,10 @@ struct Tab {
     static void set(void* p,int64_t value) {
         auto& slot=*static_cast<Slot*>(p);
         std::lock_guard lock(*slot.owner->guard);
-        if(slot.owner->draft.choose(slot.topic,value)) slot.owner->cursor=0;
+        if(slot.owner->draft.choose(slot.topic,value)) {
+            slot.owner->draft.action=Action::Apply;
+            slot.owner->cursor=0;
+        }
     }
     static int64_t action(void* p) {
         auto& tab=*static_cast<Tab*>(p);
@@ -202,6 +211,9 @@ struct Tab {
             require(api.addButton(modId,"quick_next","Next change","Review each changed field before confirming.",
                     advance,this),"setup next");
         }
+        require(api.addButton(modId,"quick_cancel","Cancel skip or reset",
+                "Return to your choices without discarding them. Nothing is applied.",
+                [](void* p){select(p,0);},this),"setup cancel");
         require(api.addButton(modId,"quick_clear","Clear choices","Discard unconfirmed choices.",reset,this),"setup clear");
         require(api.addButton(modId,"quick_confirm","Confirm",
                 "Confirm the selected action. Close settings to save. Apply and skip put setup last next launch.",
