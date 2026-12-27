@@ -2,10 +2,13 @@
 #include "RagdollCapture.h"
 
 class Level;
+class Player;
+namespace physics_pro::cloth {struct Collider;}
 namespace physics_pro {
 struct WeatherConfig;
 class WindDomain;
 namespace wearables {
+void colliders(::Player& player,debris::Vec feet,std::vector<cloth::Collider>& out);
 bool start();
 void stop();
 void reset();

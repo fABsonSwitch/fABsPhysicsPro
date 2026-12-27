@@ -95,6 +95,15 @@ Rig snapshot(Player& player,Vec feet) {
     return out;
 }
 }
+void colliders(Player& player,Vec feet,std::vector<cloth::Collider>& out) {
+    auto rig=snapshot(player,feet);
+    for(auto const* name:{"head","body","rightArm","leftArm","rightLeg","leftLeg"}) {
+        auto it=rig.find(name);
+        if(it==rig.end())continue;
+        auto const& part=it->second;
+        out.push_back({part.pose,part.pose,part.box});
+    }
+}
 void reset(){std::lock_guard lock(guard);clear();}
 uintptr_t levelKey(){return visible.load();}
 void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDomain& field) {
@@ -145,13 +154,6 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             rig.emplace("body",Part{body,{{-.25,0.,-.125},{.25,.75,.125}}});
         }
         ++stats.rigs;
-        if(stats.rigs==16) {
-            auto body=rig.at("body").pose;
-            auto offset=body.origin-feet;
-            auto back=body.rotation.apply({0,0,1});
-            ll::mod::NativeMod::current()->getLogger().info("Cloth parts {} body {} {} {} scale {} back {} {} {} yaw {}",
-                rig.size(),offset.x,offset.y,offset.z,body.scale.x,back.x,back.y,back.z,player.getInterpolatedBodyRot(1.f));
-        }
         auto model=debris::particles::definition(player);
         if(!model)return true;
         auto& state=states[uint64_t(player.getRuntimeID().rawID)];

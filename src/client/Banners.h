@@ -1,0 +1,16 @@
+#pragma once
+#include "RagdollCapture.h"
+
+class Level;
+class BaseActorRenderContext;
+namespace physics_pro {
+struct WeatherConfig;
+class WindDomain;
+namespace debris {bool drawFlag(::BaseActorRenderContext&,ragdoll::native::Batch const&);}
+namespace banners {
+bool start();
+bool stop();
+void reset();
+void tick(::Level&,::Dimension*,WeatherConfig const&,WindDomain&);
+}
+}

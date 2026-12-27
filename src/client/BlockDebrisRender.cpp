@@ -3,6 +3,7 @@
 #include "client/ItemEffects.h"
 #include "client/ThrowableEffects.h"
 #include "client/Wearables.h"
+#include "client/Banners.h"
 #include "MobDraw.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/renderer/TextureGroup.h"
@@ -216,7 +217,10 @@ bool drawMob(void* context,ragdoll::native::Batch const& batch) {
             auto const& d=v[i+5];
             auto x=(b.position-a.position)*.5,y=(a.position-d.position)*.5;
             auto right=x.unit(),normal=x.cross(y).unit(),up=normal.cross(right);
-            if((a.position+c.position-b.position-d.position).sq()>1.e-9) return false;
+            if((a.position+c.position-b.position-d.position).sq()>1.e-9) {
+                if(!batch.solid || !particles::mob::append(built,std::span{v}.subspan(i,6),false))return false;
+                continue;
+            }
             particles::Sprite face{(a.position+c.position)*.5,right,up,normal,a.color,
                 std::sqrt(x.sq()),y.dot(up),a.alpha,a.uv,c.uv};
             if(!particles::valid(face)) return false;
@@ -350,6 +354,12 @@ LL_TYPE_INSTANCE_HOOK(
     }
     try {drawFrame(screen,*view,cameraPos,*frame,state);} catch(std::exception const&) {++rejected;}
 }
+}
+bool drawFlag(BaseActorRenderContext& ctx,ragdoll::native::Batch const& batch) {
+    if(!ctx.mImpl || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap || ctx.mImpl->mOffscreenCaptureDescription->index()!=0 ||
+       ctx.mScreenContext.tessellator.mTessellating)return false;
+    MobView view{ctx.mScreenContext,ctx.mImpl->mCameraTargetPosition.get(),ctx.mImpl->mCameraPosition.get(),ctx.mClientInstance};
+    return drawMob(&view,batch);
 }
 bool enableRender(RenderMode requested) {
     if(requested!=RenderMode::Atlas && requested!=RenderMode::Observe && requested!=RenderMode::BlockPass) return false;

@@ -7,6 +7,7 @@ namespace physics_pro::dropped {bool start();bool stop();}
 #include "client/ItemEffects.h"
 #include "client/ThrowableEffects.h"
 #include "client/Wearables.h"
+#include "client/Banners.h"
 #include "client/BlockDebrisRender.h"
 #include "BlockDebrisConfig.h"
 #include "client/CameraWater.h"
@@ -33,7 +34,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.99");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.104");
         return true;
     }
     bool enable() {
@@ -210,6 +211,7 @@ public:
 #endif
         if (!debris::collapse::enable()) {disable();return false;}
 #ifdef LL_PLAT_C
+        if(!banners::start()) {disable();return false;}
         if(clothPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !wearables::start())) {disable();return false;}
         if(projectilesPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !throwable::start())) {disable();return false;}
         if(items && (!debris::enableRender(debris::RenderMode::Atlas) || !item_effects::start())) {disable();return false;}
@@ -222,6 +224,7 @@ public:
     bool disable() {
         if (!debris::collapse::disable()) return false;
 #ifdef LL_PLAT_C
+        if(!banners::stop())return false;
         wearables::stop();
         if (!throwable::stop()) return false;
         if (!item_effects::stop()) return false;

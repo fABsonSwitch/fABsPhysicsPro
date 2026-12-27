@@ -3,6 +3,7 @@
 #include "client/ItemEffects.h"
 #include "client/ThrowableEffects.h"
 #include "client/Wearables.h"
+#include "client/Banners.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisAudio.h"
 #include "client/BlockDebrisGrabInput.h"
@@ -417,6 +418,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                    settings.pack.tickClock && settings.pack.liquid);
     bool const scan=settings.oceanPhysics || settings.debris.sprintingPhysicsParticles || sampleSnow;
     auto actors=(scan || throwable::active())?level.getRuntimeActorList():std::vector<Actor*>{};
+    banners::tick(level,dimensionHere,settings.weather,field);
     wearables::tick(level,dimensionHere,settings.weather,field);
     throwable::tick(level,dimensionHere,actors);
     if (!scan) {
@@ -623,6 +625,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    banners::reset();
     wearables::reset();
     throwable::reset();
     item_effects::reset();
