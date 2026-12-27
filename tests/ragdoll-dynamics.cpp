@@ -179,7 +179,18 @@ static void edges() {
     assert((child.position-root.position-root.rotation.apply({.2,0,0})).sq()<1.e-15);
     assert(child.position.y>root.position.y && root.position.y<0.);
 }
+static void frameInterpolation() {
+    Seed seed[]{{{0,0,0},{1,1,1},{1,0,0}}};
+    Dynamics d;
+    assert(d.initialize(one(),seed));
+    for(int i=0;i<4;++i) {
+        assert(d.advance(.05,air,zero,true).steps==2);
+        for(double t:{0.,.25,.5,.75,1.})
+            assert(std::abs(d.pose(0,t)->position.x-(i+t)*.05)<1.e-9);
+    }
+}
 int main() {
+    frameInterpolation();
     thresholds();angular();surfaces();stability();edges();
     std::puts("ragdoll dynamics passed");
 }

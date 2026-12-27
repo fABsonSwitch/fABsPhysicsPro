@@ -1,4 +1,5 @@
 #include "BoatRegistry.h"
+#include "RagdollCapture.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisAudio.h"
 #include "client/BlockDebrisGrabInput.h"
@@ -304,6 +305,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             settings.appearance.snowSmoothShading,settings.appearance.grassSnowy,
             settings.appearance.snowThickness,settings.appearance.snowLOD2},true,&snowDensity);
     auto* dimensionHere=camera ? &camera->getDimension() : nullptr;
+    ragdoll::native::tick(dimensionHere,reinterpret_cast<uintptr_t>(&level));
     advanceSplashAudio(reinterpret_cast<std::uintptr_t>(dimensionHere));
     if(weatherScene.begin(reinterpret_cast<uintptr_t>(dimensionHere))) weatherBudget={};
     Vector const eye = camera ? vector(camera->getEyePos()) : Vector{};
@@ -605,6 +607,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    ragdoll::native::reset();
     if (settings.replaceStockPrecipitation) {
         updatePrecipitationGate(nullptr,false);
         auto const stats = precipitationGateStats();

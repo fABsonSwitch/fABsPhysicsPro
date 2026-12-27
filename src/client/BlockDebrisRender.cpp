@@ -1,4 +1,5 @@
 #include "BlockDebrisRender.h"
+#include "RagdollCapture.h"
 #include "BlockDebrisDraw.h"
 #include "BlockDebrisMining.h"
 #include "BlockDebrisParticles.h"
@@ -183,6 +184,31 @@ void submit(ScreenContext& screen,mce::TexturePtr const& atlas,std::vector<draw:
     r.front=v.position.dot({forward.x,forward.y,forward.z});
 }
 
+struct MobView {ScreenContext& screen;Vec3 const& target;Vec3 const& camera;};
+bool drawMob(void* context,ragdoll::native::Batch const& batch) {
+    auto const& view=*static_cast<MobView*>(context);
+    auto const& v=batch.vertices;
+    if(v.empty() || v.size()%6) return false;
+    particles::Build built;
+    built.faces.reserve(v.size()/6);
+    for(size_t i=0;i<v.size();i+=6) {
+        // Native model cubes emit two ordered triangles per face: ABC, ACD.
+        auto const& a=v[i];
+        auto const& b=v[i+1];
+        auto const& c=v[i+2];
+        auto const& d=v[i+5];
+        auto x=(b.position-a.position)*.5,y=(a.position-d.position)*.5;
+        auto right=x.unit(),normal=x.cross(y).unit(),up=normal.cross(right);
+        if((a.position+c.position-b.position-d.position).sq()>1.e-9) return false;
+        particles::Sprite face{(a.position+c.position)*.5,right,up,normal,a.color,
+            std::sqrt(x.sq()),y.dot(up),1.,a.uv,c.uv};
+        if(!particles::valid(face)) return false;
+        built.faces.push_back(face);
+    }
+    return particles::submit(view.screen,view.target,view.camera,*batch.texture,batch.definition,built).result==
+        particles::Result::Submitted;
+}
+
 void drawFrame(ScreenContext& screen,AtlasView const& view,Vec3 const& eye,Frame const& frame,RenderMode state) {
     auto& stack=screen.camera.worldMatrixStack.get();
     if(stack.stack->empty() || *stack.top()._m!=glm::mat4(1.f)) {++skipped;return;}
@@ -222,10 +248,22 @@ LL_TYPE_INSTANCE_HOOK(
     auto frame=latest.load();
     auto const level=reinterpret_cast<uintptr_t>(&mLevel);
     bool const hasBodies=frame && !frame->instances.empty() && frame->level==level;
-    if(!hasBodies && (state!=RenderMode::Atlas || weather_particles::levelKey()!=level)) return;
+    if(!hasBodies && (state!=RenderMode::Atlas || (weather_particles::levelKey()!=level && ragdoll::native::levelKey()!=level))) return;
     if(!ctx.mImpl || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap) {++skipped;return;}
     if(ctx.mImpl->mOffscreenCaptureDescription->index()!=0) {++skipped;return;}
     try {
+        if(state==RenderMode::Atlas && ragdoll::native::levelKey()==level) {
+            // Death meshes must be submitted on every world frame, including
+            // frames in which Bedrock has no visible particle bucket.
+            auto& screen=ctx.mScreenContext;
+            auto& stack=screen.camera.worldMatrixStack.get();
+            if(!screen.tessellator.mTessellating && !stack.stack->empty() && *stack.top()._m==glm::mat4(1.f)) {
+                auto const& camera=ctx.mImpl->mCameraPosition.get();
+                MobView mobView{screen,ctx.mImpl->mCameraTargetPosition.get(),camera};
+                ragdoll::native::render(level,{camera.x,camera.y,camera.z},ctx.mFrameAlpha,&mobView,drawMob);
+            }
+            if(!hasBodies && weather_particles::levelKey()!=level) return;
+        }
         if(state==RenderMode::BlockPass) {
             AtlasView view(frame->level,ctx);
             drawFrame(ctx.mScreenContext,view,ctx.mImpl->mCameraPosition,*frame,state);

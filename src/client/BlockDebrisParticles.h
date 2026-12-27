@@ -45,26 +45,17 @@ struct Stats {
     unsigned bodies{},skipped{},approximated{};
     size_t tagged{};
 };
-inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraPos,
-                    mce::TexturePtr const& atlas,Resource const& resource,
-                    std::span<draw::Instance const> instances,std::span<draw::Skin const> skins,
-                    double partial,bool strips=false,bool nether=false,bool taggedPack=false) {
-    if(drawing || screen.isDrawingUI || screen.isDrawingFirstPersonObjects || screen.isCapturingPanorama)
-        return {Result::Busy};
-    if(!resource) return {Result::NoDefinition};
-    if(!atlas.mClientTexture || !atlas.mResourceLocationPtr ||
-       atlas.mResourceLocationPtr->mPath->value!="atlas.terrain") return {Result::NoAtlas};
+inline Stats submit(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraPos,
+                    mce::TexturePtr const& atlas,Resource const& resource,Build const& built) {
     auto& stack=screen.camera.worldMatrixStack.get();
-    if(stack.stack->empty() || *stack.top()._m!=glm::mat4(1.f)) return {Result::Unavailable};
-    auto const built=taggedPack && !nether ? triangles::prepareTagged(instances,skins,partial) :
-                                             prepare(instances,skins,partial,strips,faceCap,nether);
-    if(built.faces.empty()) return {Result::NoFaces,0,0,built.skipped};
+    if(drawing || !resource || !atlas.mResourceLocationPtr || !atlas.mClientTexture ||
+       built.faces.empty() || stack.stack->empty()) return {Result::Unavailable};
     ParticleRenderData batch{};
     auto& textures=batch.mTexturesList.get();
     textures.reserve(1);
     textures.emplace_back(EmptyTexture{resource});
     textures.front().mColorTexture.get()=atlas;
-    batch.mTexturesMap->emplace(HashedString("atlas.terrain"),ushort(0));
+    batch.mTexturesMap->emplace(HashedString(atlas.mResourceLocationPtr->mPath->value),ushort(0));
     auto& materials=batch.mMaterialsList.get();
     materials.reserve(2);
     auto& group=mce::RenderMaterialGroup::common();
@@ -111,5 +102,21 @@ inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraP
     ParticleRenderer renderer{};
     renderer.renderParticles(screen,target,cameraPos,batch);
     return {Result::Submitted,rows.size(),built.bodies,built.skipped,built.approximated,tagged};
+}
+inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraPos,
+                    mce::TexturePtr const& atlas,Resource const& resource,
+                    std::span<draw::Instance const> instances,std::span<draw::Skin const> skins,
+                    double partial,bool strips=false,bool nether=false,bool taggedPack=false) {
+    if(drawing || screen.isDrawingUI || screen.isDrawingFirstPersonObjects || screen.isCapturingPanorama)
+        return {Result::Busy};
+    if(!resource) return {Result::NoDefinition};
+    if(!atlas.mClientTexture || !atlas.mResourceLocationPtr ||
+       atlas.mResourceLocationPtr->mPath->value!="atlas.terrain") return {Result::NoAtlas};
+    auto& stack=screen.camera.worldMatrixStack.get();
+    if(stack.stack->empty() || *stack.top()._m!=glm::mat4(1.f)) return {Result::Unavailable};
+    auto const built=taggedPack && !nether ? triangles::prepareTagged(instances,skins,partial) :
+                                             prepare(instances,skins,partial,strips,faceCap,nether);
+    if(built.faces.empty()) return {Result::NoFaces,0,0,built.skipped};
+    return submit(screen,target,cameraPos,atlas,resource,built);
 }
 }

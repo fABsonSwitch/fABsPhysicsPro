@@ -282,7 +282,7 @@ class Dynamics {
         return true;
     }
     template<class Scene>
-    bool step(Scene& scene,debris::Dimension const& dim,StepStats& result) {
+    bool step(Scene& scene,debris::Dimension const& dim,StepStats& result,bool tickInterpolation) {
         using dynamics::dt;
         contacts.clear();
         for(auto i:sources) {
@@ -355,7 +355,7 @@ class Dynamics {
         }
         for(auto i:sources) {
             auto& b=bodies[i];
-            b.previous=b.pose;
+            if(!result.steps || !tickInterpolation) b.previous=b.pose;
             b.velocity=b.v;b.angular=b.w;
             b.pose.position=b.pose.position+b.v*dt;
             b.pose.rotation.advance(b.w,dt);
@@ -374,25 +374,25 @@ public:
         *this=std::move(next);
         return true;
     }
-    template<class Scene> StepStats advance(double seconds,Scene& scene,debris::Dimension const& dim={}) {
+    template<class Scene> StepStats advance(double seconds,Scene& scene,debris::Dimension const& dim={},bool tickInterpolation=false) {
         StepStats result;
         events.clear();
         if(sources.empty() || !(seconds>=0. && std::isfinite(seconds)) ||
            !safe(dim.gravity) || !safe(dim.buoyancy)) {++result.invalid;return result;}
         remainder+=std::min(seconds,.25);
         while(remainder+1.e-12>=dynamics::dt) {
-            if(!step(scene,dim,result)) {remainder=0;break;}
+            if(!step(scene,dim,result,tickInterpolation)) {remainder=0;break;}
             remainder=std::max(0.,remainder-dynamics::dt);
         }
         return result;
     }
-    std::optional<Pose> pose(size_t source,double alpha=1.) const {
-        if(source>=slots.size() || !std::isfinite(alpha)) return {};
+    std::optional<Pose> pose(size_t source,double alpha=1.,double scale=1.) const {
+        if(source>=slots.size() || !std::isfinite(alpha) || !std::isfinite(scale)) return {};
         auto const& slot=slots[source];
         auto const& b=bodies[slot.owner];
         double const t=std::clamp(alpha,0.,1.);
         auto const q=dynamics::blend(b.previous.rotation,b.pose.rotation,t);
-        return Pose{b.previous.position*(1.-t)+b.pose.position*t+q.apply(slot.shift),q};
+        return Pose{b.previous.position*(1.-t)+b.pose.position*t+q.apply(slot.shift*scale),q};
     }
     bool impulse(size_t source,Vec worldImpulse,Vec localOffset={}) {
         if(!dynamic(source) || !safe(worldImpulse) || !safe(localOffset)) return false;

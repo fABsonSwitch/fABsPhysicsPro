@@ -1,0 +1,402 @@
+#include "RagdollCapture.h"
+#include "RagdollRoles.h"
+#include "RagdollPolicy.h"
+#include "BlockDebrisClient.h"
+#include "mc/deps/minecraft_renderer/game/ShadowContext.h"
+#include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
+#include "mc/deps/minecraft_renderer/renderer/IsMissingTexture.h"
+#include <random>
+#include "mc/client/renderer/actor/ActorTextureInfo.h"
+#include "ll/api/memory/Hook.h"
+#include "ll/api/mod/NativeMod.h"
+#include "mc/legacy/ActorRuntimeID.h"
+#include "mc/world/actor/Actor.h"
+#include "mc/world/actor/ActorCategory.h"
+#include "mc/world/actor/RenderParams.h"
+#include "mc/client/world/actor/animation/ClientAnimationComponent.h"
+#include "mc/world/actor/animation/BoneOrientation.h"
+#include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/renderer/actor/v2/RequestedDataDrivenRender.h"
+#include "mc/client/renderer/actor/v2/GameplayRelatedRenderData.h"
+#include "mc/client/renderer/actor/v2/DataDrivenRendererV2.h"
+#include "mc/client/renderer/actor/ActorResourceDefinition.h"
+#include "mc/client/renderer/controller/RenderController.h"
+#include "mc/client/model/models/DataDrivenGeometry.h"
+#include "mc/client/model/models/DataDrivenModel.h"
+#include "mc/client/model/geom/ModelPart.h"
+#include "mc/client/model/geom/Cube.h"
+#include "mc/util/MolangScriptArg.h"
+#include "mc/deps/core/resource/ResourceLocation.h"
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace physics_pro::ragdoll::native {
+namespace {
+struct Face {
+    std::array<Vec,4> points;
+    float u,v,w,h;
+};
+struct Segment {
+    std::string name;
+    Vec pivot;
+    std::vector<Face> faces;
+    unsigned surface;
+};
+struct Pose {
+    uint64_t actor{};
+    Vec position;
+    std::shared_ptr<::ActorResourceDefinition> definition;
+    Vec velocity;
+    std::vector<std::shared_ptr<mce::TexturePtr const>> textures;
+    std::vector<Segment> parts;
+};
+struct Request {uint64_t id;Actor* actor;};
+std::atomic_bool enabled{};
+Settings defaults;
+bool hooked{},replacement{};
+std::atomic_uint busy{};
+std::atomic_uint64_t submissions{},dying{},captured{},invalid{};
+std::mutex guard;
+std::array<uint64_t,64> recent{};
+size_t cursor{};
+float number(ExpressionNode const& e,RenderParams& params) {
+    if(auto v=std::get_if<float>(&*e.mImpl)) return *v;
+    if(!std::get<0>(*e.mImpl)) return 1.f;
+    auto const& result=e.evalGeneric(params);
+    return result.mType==MolangScriptArgType::Float ? result.mPOD.mFloat : 1.f;
+}
+std::shared_ptr<mce::TexturePtr const> texture(RenderController const& rc,ActorResourceDefinition const& def,RenderParams& params) {
+    auto const& map=*def.mTextureMap;
+    if(map.empty()) return {};
+    auto it=map.size()==1 ? map.begin() : map.find("default");
+    if(map.size()>1 && !rc.mTextures->empty()) {
+        auto const& expr=rc.mTextures->front();
+        if(expr.mImpl->index()==0 && std::get<0>(*expr.mImpl)) {
+            auto const& value=expr.evalGeneric(params);
+            if(value.mType==MolangScriptArgType::Variant) {
+                if(auto set=std::get_if<MolangClientTextureSet>(&value.mData)) {
+                    auto name=set->mName->getString();
+                    if(name.starts_with("texture.")) name.erase(0,8);
+                    if(auto entry=map.find(name);entry!=map.end()) it=entry;
+                }
+            }
+        }
+    }
+    if(it==map.end()) return {};
+    auto const& handle=it->second.mTexturePtrs->mColorTexture.get();
+    auto const& data=handle.mClientTexture.get();
+    if(!handle.mResourceLocationPtr || !data || data->mIsMissingTexture==IsMissingTexture::Yes) return {};
+    return std::make_shared<mce::TexturePtr>(handle);
+}
+Vec rotated(Vec p,Vec center,Vec angles) {
+    auto v=p-center;
+    auto turn=[](double& x,double& y,double a){
+        if(a==0) return;
+        double const c=std::cos(a),s=std::sin(a),u=x;
+        x=c*u-s*y;y=s*u+c*y;
+    };
+    turn(v.y,v.z,angles.x);turn(v.z,v.x,angles.y);turn(v.x,v.y,angles.z);
+    return v+center;
+}
+bool collect(Actor& actor,Pose& pose,float alpha) {
+    auto* anim=actor.mAnimationComponent.get();
+    if(!anim) return false;
+    auto& params=*anim->mRenderParams;
+    auto model=params.mModel.lock();
+    if(!model || params.mActor!=&actor) return false;
+    auto def=model->mResourceDefinition.lock();
+    if(!def) return false;
+    pose.definition=def;
+    auto const& rigs=*anim->mBoneOrientations;
+    auto pos=actor.getInterpolatedPosition(alpha);
+    pose.position={pos.x,pos.y,pos.z};
+    auto delta=actor.getPosDelta();
+    auto feet=actor.getFeetPos();
+    Vec const origin{feet.x,feet.y,feet.z};
+    std::optional<Vec> nearest;
+    double best=64.;
+    actor.getLevel().forEachPlayer([&](Player& player) {
+        if(!player.isSpectator() && &player.getDimension()==&actor.getDimension()) {
+            auto p=player.getFeetPos();
+            Vec point{p.x,p.y,p.z};
+            double const distance=(point-origin).sq();
+            if(distance<best) {best=distance;nearest=point;}
+        }
+        return true;
+    });
+    auto launchSpeed=policy::launchVelocity(origin,{delta.x,delta.y,delta.z},nearest);
+    if(!launchSpeed) return false;
+    pose.velocity=*launchSpeed;
+    double const yaw=actor.getInterpolatedBodyRot(alpha)*std::numbers::pi/180.;
+    auto const c=std::cos(yaw),s=std::sin(yaw);
+    Vec axes{1,1,1};
+    double scale=1;
+    for(auto const& [key,expr]:*def->mActorScripts) {
+        auto const& k=key.getString();
+        if(k=="scale") scale=number(expr,params);
+        if(k=="scalex") axes.x=number(expr,params);
+        if(k=="scaley") axes.y=number(expr,params);
+        if(k=="scalez") axes.z=number(expr,params);
+    }
+    if(!pose.position.valid() || !axes.valid() || !(scale>0 && scale<128)) return false;
+    auto const unit=scale*double(actor.mScale)/16.;
+    for(auto const& [rc,condition]:*model->mRenderControllers) {
+        if(!rc || number(condition,params)==0) continue;
+        auto geometry=rc->getGeometry(params);
+        if(!geometry || pose.textures.size()>=16) continue;
+        auto const& expected=*geometry->mDefaultBoneOrientations;
+        auto matches=[&](auto const& entry){
+            auto const& list=entry.second;
+            return list.size()==expected.size() && std::equal(list.begin(),list.end(),expected.begin(),
+                [](auto const& a,auto const& b){return a.mName->getString()==b.mName->getString();});
+        };
+        auto which=rigs.find(geometry->mSkeletalHierarchyIndex);
+        if(which==rigs.end() || !matches(*which)) which=std::find_if(rigs.begin(),rigs.end(),matches);
+        if(which==rigs.end()) continue;
+        auto const& bones=which->second;
+        auto const layer=unsigned(pose.textures.size());
+        pose.textures.push_back(texture(*rc,*def,params));
+        for(auto const& part:*geometry->mModelParts) {
+            int const index=part.mBoneOrientationIndex;
+            if(index<0 || size_t(index)>=bones.size() || part.mNeverRender || part.mCubes->empty()) continue;
+            auto const& b=bones[index];
+            auto const& name=b.mName->getString();
+            bool visible=part.mVisible;
+            for(auto const& [pattern,rule]:*rc->mPartVisibility)
+                if(pattern=="*" || pattern==name) visible=number(rule,params)!=0;
+            auto const& dims=*part.mTexSize;
+            if(!visible || !(dims.x>0 && dims.y>0)) continue;
+            auto const& p=*b.mPivot;
+            auto const& matrix=*b.mMatrix->_m;
+            auto transform=[&](Vec v) {
+                auto row=[&](int j){return matrix[0][j]*v.x+matrix[1][j]*v.y+matrix[2][j]*v.z+matrix[3][j];};
+                auto const x=row(0)*axes.x,z=row(2)*axes.z;
+                return Vec{c*x+s*z,(24.-row(1))*axes.y,s*x-c*z}*unit;
+            };
+            Segment segment{name,transform({}),{},layer};
+            if(pose.parts.size()>=128 || part.mCubes->size()>128) return false;
+            for(auto const& cube:*part.mCubes) {
+                auto const& o=*cube.mOrigin;auto const& size=*cube.mSize;
+                auto const& cp=*cube.mCubePivot;auto const& r=*cube.mRotation;
+                Vec const center{cp.x-p.x,p.y-cp.y,cp.z-p.z};
+                std::array<Vec,8> points{};
+                for(int n=0;n<8;++n) {
+                    Vec v{o.x-p.x+((n&1)?size.x:0),p.y-o.y-((n&2)?0:size.y),o.z-p.z+((n&4)?size.z:0)};
+                    points[n]=transform(rotated(v,center,{r.x,r.y,r.z}));
+                    if(!points[n].valid() || points[n].sq()>4096) return false;
+                }
+                constexpr int corners[6][3]={{6,7,2},{0,1,4},{0,1,2},{5,4,7},{4,0,6},{1,5,3}};
+                for(unsigned side=0;side<6;++side) {
+                    auto const& f=(*cube.mFaceData)[side];
+                    if(!f.mFaceValid) continue;
+                    auto [a,h,v]=corners[side];
+                    Face face{{},float(f.mUV->x)/dims.x,float(f.mUV->y)/dims.y,
+                                 float(f.mUVSize->x)/dims.x,float(f.mUVSize->y)/dims.y};
+                    for(unsigned k=0;k<4;++k) {
+                        unsigned j=(k+unsigned(f.mUvRotation))%4;
+                        face.points[k]=points[a]+(points[h]-points[a])*(j==1 || j==2)+(points[v]-points[a])*(j>=2);
+                    }
+                    mesh::orient(face.points,(points[0]+points[7])*.5,face.u,face.w);
+                    segment.faces.push_back(face);
+                }
+            }
+            if(!segment.faces.empty()) pose.parts.push_back(std::move(segment));
+        }
+    }
+    return !pose.parts.empty();
+}
+struct Body {
+    uint64_t id{};
+    std::shared_ptr<::ActorResourceDefinition> definition;
+    mesh::Mesh model;
+    Dynamics simulation;
+    std::vector<std::shared_ptr<mce::TexturePtr const>> textures;
+    float time{};
+    uint64_t lastDraw{};
+};
+std::vector<std::shared_ptr<Body>> active;
+std::atomic_uintptr_t current{};
+uintptr_t dimensionId{};
+std::atomic_uint64_t separated{},visible{},submitted{},hidden{},steps{},contacts{},failed{},accepted{};
+uint64_t clockTick{};
+debris::native::Terrain terrain;
+std::shared_ptr<Body> bindPose(Pose const& pose,std::string_view type) {
+    if(pose.textures.empty() || std::any_of(pose.textures.begin(),pose.textures.end(),[](auto const& t){return !t;})) return {};
+    std::vector<std::vector<mesh::Face>> faces(pose.parts.size());
+    std::vector<mesh::Source> sources;
+    for(auto const& part:pose.parts) {
+        auto& section=faces[sources.size()];
+        for(auto const& f:part.faces) {
+            mesh::Face face;
+            face.texture=part.surface;
+            for(unsigned j=0;j<4;++j)
+                face.vertices[j]={f.points[j],{},f.u+((j==1 || j==2)?f.w:0),f.v+(j>=2?f.h:0)};
+            section.push_back(face);
+        }
+        sources.push_back({part.name,part.pivot,section});
+    }
+    auto body=std::make_shared<Body>();
+    auto mapping=roles::map(type,sources);
+    auto const settings=defaults;
+    if(!mapping || !mapping->bind(body->model,settings) || body->model.triangleCount()>4096) return {};
+    body->id=pose.actor;
+    body->textures=pose.textures;
+    body->definition=pose.definition;
+    auto seeds=body->model.seeds(pose.position);
+    std::minstd_rand random(unsigned(body->id^(body->id>>32))^0x610edab1u);
+    auto unit=[&](){return std::generate_canonical<float,24>(random);};
+    body->time=sampleLifetime(settings,unit(),.5).value_or(0.f);
+    if(!policy::applyLaunch(body->model.rig(),seeds,pose.velocity,unit)) return {};
+    if(!body->simulation.initialize(body->model.rig(),seeds)) return {};
+    return body;
+}
+// Only a successful world draw can replace a dying mob. Unsupported
+// geometry, offscreen views and missing textures retain stock rendering.
+LL_TYPE_INSTANCE_HOOK(
+    Replace,ll::memory::HookPriority::Normal,DataDrivenRendererV2,&DataDrivenRendererV2::tryAddActor,bool,
+    ::Actor& actor,std::shared_ptr<::ActorRenderer> const& renderer,::ShadowContext shadow
+) {
+    if(enabled && visible && actor.hasRuntimeID() && actor.getDeathTime()>0) {
+        std::lock_guard lock(guard);
+        for(auto const& body:active) {
+            if(body->id==uint64_t(actor.getRuntimeID().rawID) && body->lastDraw && clockTick<=body->lastDraw+1) {
+                // A declined submission is drawn by the fallback renderer.
+                // Report handled without enqueuing a second model.
+                ++hidden;
+                return true;
+            }
+        }
+    }
+    return origin(actor,renderer,shadow);
+}
+LL_TYPE_INSTANCE_HOOK(
+    Capture,ll::memory::HookPriority::Normal,DataDrivenRendererV2,&DataDrivenRendererV2::generateFrame,uint,
+    GameplayRelatedRenderData const& data
+) {
+    if(!enabled || !data.mContext) return origin(data);
+    struct Frame {Frame(){++busy;}~Frame(){--busy;}} frame;
+    std::array<Request,16> requests{};
+    unsigned count=0;
+    for(auto const& entry:*mRequestedActors) {
+        Actor* a=entry.mActor;
+        if(!a || !a->hasRuntimeID() || !a->hasCategory(ActorCategory::Mob) || a->isInvisible() || a->isPlayer()) continue;
+        ++submissions;
+        if(a->isAlive() && a->getDeathTime()==0) continue;
+        ++dying;
+        auto const id=uint64_t(a->getRuntimeID().rawID);
+        if(!id || count>=requests.size()) continue;
+        std::lock_guard lock(guard);
+        if(std::find(recent.begin(),recent.end(),id)==recent.end()) requests[count++]={id,a};
+    }
+    auto result=origin(data);
+    for(unsigned i=0;i<count;++i) {
+        auto const [id,actor]=requests[i];
+        Pose pose;pose.actor=id;
+        if(!collect(*actor,pose,data.mContext->mFrameAlpha)) {++invalid;continue;}
+        std::lock_guard lock(guard);
+        if(std::find(recent.begin(),recent.end(),id)!=recent.end()) continue;
+        recent[cursor++%recent.size()]=id;
+        ++captured;
+        auto body=bindPose(pose,actor->getTypeName());
+        if(!body || !current || active.size()>=16) continue;
+        active.push_back(std::move(body));
+        ++accepted;
+        visible=active.size();
+    }
+    return result;
+}
+void clear() {
+    active.clear();
+    recent.fill(0);
+    cursor=0;
+    visible=0;
+    current=0;
+    dimensionId=0;
+}
+}
+void reset() {
+    std::lock_guard lock(guard);
+    clear();
+}
+uintptr_t levelKey() {return visible ? current.load() : 0;}
+void tick(::Dimension* dimension,uintptr_t level) {
+    if(!enabled) return;
+    std::lock_guard lock(guard);
+    auto id=reinterpret_cast<uintptr_t>(dimension);
+    if(current!=level || id!=dimensionId) clear();
+    if(!dimension) return;
+    current=level;
+    dimensionId=id;
+    ++clockTick;
+    if(active.empty()) return;
+    auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
+    std::erase_if(active,[&](auto const& body) {
+        body->time=policy::tick(body->time,.05);
+        if(policy::expired(body->time)) return true;
+        auto stats=body->simulation.advance(.05,scene,{},true);
+        separated+=stats.broken;
+        steps+=stats.steps;
+        contacts+=stats.contacts;
+        if(!stats.invalid && !stats.overflow && !stats.unavailable) return false;
+        ++failed;
+        return true;
+    });
+    visible=active.size();
+}
+void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw) {
+    if(!enabled || !visible || !camera.valid() || !(partial>=0. && partial<=1.)) return;
+    std::unique_lock lock(guard);
+    if(!level || current!=level) return;
+    auto snapshot=active;
+    auto const now=clockTick;
+    for(auto const& body:snapshot) {
+        auto root=body->simulation.pose(0);
+        if(!root || (root->position-camera).sq()>96.*96.) continue;
+        std::vector<Batch> batches(body->textures.size());
+        for(size_t i=0;i<batches.size();++i) {
+            batches[i].texture=body->textures[i];
+            batches[i].definition=body->definition;
+        }
+        auto const fade=policy::appearance(body->time);
+        bool ok=body->model.draw(body->simulation,partial,[&](mesh::Triangle const& triangle) {
+            auto& vertices=batches[triangle.texture].vertices;
+            for(auto const& v:triangle.vertices) {
+                double const light=.72+.28*std::abs(v.normal.y);
+                vertices.push_back({v.position,v.normal,{light,light,light},{v.u,v.v},1.});
+            }
+        },fade.scale);
+        lock.unlock();
+        bool drew=false;
+        for(auto const& batch:batches) if(!batch.vertices.empty()) {
+            if(!ok || !draw(context,batch)) {ok=false;break;}
+            drew=true;
+        }
+        lock.lock();
+        if(current!=level) break;
+        if(ok && drew) {body->lastDraw=now;++submitted;}
+    }
+}
+bool start(bool breakable,float threshold) {
+    if(!std::isfinite(threshold)) return false;
+    defaults.mode=breakable?Mode::Breakable:Mode::Articulated;
+    defaults.jointBreakForce=threshold;
+    if(!hooked) hooked=Capture::hook()>=0;
+    if(hooked && !replacement) replacement=Replace::hook()>=0;
+    enabled=hooked && replacement;
+    return enabled;
+}
+bool stop() {
+    enabled=false;
+    if(replacement && !Replace::unhook()) return false;
+    replacement=false;
+    if(hooked && !Capture::unhook()) return false;
+    hooked=false;
+    if(busy.load()) return false;
+    reset();
+    ll::mod::NativeMod::current()->getLogger().info("Death capture submitted {} dying {} captured {} invalid {} accepted {} draws {} hidden {} steps {} contacts {} dropped {} broken {}",
+        submissions.load(),dying.load(),captured.load(),invalid.load(),accepted.load(),submitted.load(),hidden.load(),steps.load(),contacts.load(),failed.load(),separated.load());
+    return true;
+}
+}

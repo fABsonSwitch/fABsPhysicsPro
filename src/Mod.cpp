@@ -2,6 +2,8 @@
 #include "ll/api/mod/RegisterHelper.h"
 #ifdef LL_PLAT_C
 #include "client/Effects.h"
+#include "client/RagdollCapture.h"
+#include "client/BlockDebrisRender.h"
 #include "BlockDebrisConfig.h"
 #include "client/CameraWater.h"
 #include "client/BoatRender.h"
@@ -27,7 +29,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.68");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.74");
         return true;
     }
     bool enable() {
@@ -37,6 +39,12 @@ public:
             bool oceanPhysics = true;
             bool oceanParticles = true;
         } config;
+        struct Mobs {
+            int version=1;
+            bool ragdolls=false;
+            bool breakable=false;
+            float jointBreakForce=1.f;
+        } mobs;
         struct Detail {
             int version = 1;
             bool oceanTessellation = false;
@@ -74,8 +82,8 @@ public:
         try {
             auto const path = mod.getConfigDir() / "config.json";
             std::filesystem::create_directories(path.parent_path());
-            if (!ll::config::loadConfig(config, path)) {
-                mod.getLogger().error("Cannot read version 1 boat settings. File left unchanged.");
+            if (!ll::config::loadConfig(config, path) || !ll::config::loadConfig(mobs, mod.getConfigDir() / "mobs.json")) {
+                mod.getLogger().error("Cannot read version 1 boat or mob settings. File left unchanged.");
                 return false;
             }
             if (!ll::config::loadConfig(detail, mod.getConfigDir() / "ocean-detail.json") ||
@@ -167,7 +175,7 @@ public:
                 return false;
             }
         }
-        if ((config.oceanPhysics || blocks || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
+        if ((mobs.ragdolls || config.oceanPhysics || blocks || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
              (snow.snowPhysics && (snow.snowTracks || display.renderSnow))) &&
             !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks,appearance})) {
             disableBoatRender();
@@ -177,12 +185,16 @@ public:
         }
 #endif
         if (!debris::collapse::enable()) {disable();return false;}
+#ifdef LL_PLAT_C
+        if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce))) {disable();return false;}
+#endif
         enableBoats();
         return true;
     }
     bool disable() {
         if (!debris::collapse::disable()) return false;
 #ifdef LL_PLAT_C
+        if (!ragdoll::native::stop()) return false;
         if (!disableBoatRender()) return false;
         if (!disableWaterCamera()) return false;
         if (!disableOceanTerrain()) return false;
