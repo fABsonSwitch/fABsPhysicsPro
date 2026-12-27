@@ -57,7 +57,8 @@ try {
     if ($LASTEXITCODE) { throw "Ocean mask tests failed" }
     if ($JsonInclude) {
         if (!(Test-Path -LiteralPath "$JsonInclude/nlohmann/json.hpp")) { throw "Missing nlohmann/json.hpp in JsonInclude" }
-        foreach ($test in "cloth-assignments","cloth-wings","cloth-editor","cloth-render-anchor","cloth-visibility","wardrobe-tab","collapse-scope","block-defaults") {
+        foreach ($test in "cloth-assignments","cloth-wings","cloth-editor","cloth-render-anchor","cloth-visibility","wardrobe-tab","collapse-scope","block-defaults",
+                          "hull-interior","cloth-player","dynamic-blocks","dynamic-hitbox","dynamic-ids") {
             cl.exe /nologo /std:c++20 /EHsc /utf-8 /O2 /fp:strict /W4 /WX /Iinclude /Isrc "/I$JsonInclude" "tests/$test.cpp" /Fo:build/ "/Fe:build/$test.exe"
             if ($LASTEXITCODE) { throw "Compilation failed for $test" }
             & "./build/$test.exe"
