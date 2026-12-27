@@ -1,5 +1,6 @@
 #pragma once
-#include "QuickSetup.h"
+#include "QuickSetupReview.h"
+#include "LiveSettings.h"
 #include "PhysicsMenuStore.h"
 #include <cstdio>
 #include <mutex>
@@ -23,12 +24,16 @@ struct Completion {
         bool pro=data.at("quickSetupProCompleteV2").get<bool>();
         done=normal && pro;
     }
-    void finish(fs::path const& dir) {
-        if(done) return;
+    void finish(fs::path const& dir,bool complete) {
+        if(complete && done) return;
+        if(!complete && original.empty()) {
+            require(!fs::exists(dir/marker),"setup marker created externally");
+            return;
+        }
         auto const file=dir/marker;
         auto doc=original.empty()?Json{{"version",1}}:Json::parse(original);
-        doc["quickSetupNormalComplete"]=true;
-        doc["quickSetupProCompleteV2"]=true;
+        doc["quickSetupNormalComplete"]=complete;
+        doc["quickSetupProCompleteV2"]=complete;
         auto bytes=doc.dump(4)+"\n";
         require(bytes.size()<=4096,"setup marker too large");
         if(!original.empty()) replaceFile(file,original,bytes);
@@ -58,7 +63,7 @@ struct Completion {
             fs::remove(folder,ec);
         }
         original=std::move(bytes);
-        done=true;
+        done=complete;
     }
 };
 
@@ -74,6 +79,7 @@ struct Tab {
     Report report{};
     Completion completion;
     Draft draft;
+    size_t cursor{};
     bool enabled=false;
 
     void open(Store& settings,std::mutex& mutex,Queue onChange,Report onError) {
@@ -102,7 +108,7 @@ struct Tab {
         if(!draft.finishPending || store->editor.dirty) return;
         for(auto const& field:store->fields) if(field.dirty()) return;
         try {
-            completion.finish(store->directory);
+            completion.finish(store->directory,draft.pendingComplete);
             draft.finishPending=false;
         } catch(std::exception const& e) {report(marker,e.what());}
     }
@@ -115,37 +121,59 @@ struct Tab {
     static void set(void* p,int64_t value) {
         auto& slot=*static_cast<Slot*>(p);
         std::lock_guard lock(*slot.owner->guard);
-        slot.owner->draft.choose(slot.topic,value);
+        if(slot.owner->draft.choose(slot.topic,value)) slot.owner->cursor=0;
     }
     static int64_t action(void* p) {
         auto& tab=*static_cast<Tab*>(p);
         std::lock_guard lock(*tab.guard);
-        return tab.draft.skipping;
+        return int64_t(tab.draft.action);
     }
     static void select(void* p,int64_t value) {
         auto& tab=*static_cast<Tab*>(p);
         std::lock_guard lock(*tab.guard);
-        if(value==0 || value==1) tab.draft.skipping=value==1;
+        if(value>=0 && value<=int64_t(Action::ResetProgress)) {
+            tab.draft.action=Action(value);
+            tab.cursor=0;
+        }
     }
     static void reset(void* p) {
         auto& tab=*static_cast<Tab*>(p);
         std::lock_guard lock(*tab.guard);
         tab.draft.reset();
+        tab.cursor=0;
     }
+    static void advance(void* p) {
+        auto& tab=*static_cast<Tab*>(p);
+        std::lock_guard lock(*tab.guard);
+        ++tab.cursor;
+    }
+    template<bool values>
+    static void readReview(void* p,char* out,uint32_t capacity) noexcept {
+        if(!out || !capacity) return;
+        out[0]=0;
+        auto& tab=*static_cast<Tab*>(p);
+        try {
+            std::lock_guard lock(*tab.guard);
+            auto result=review(tab.draft,tab.store->fields,tab.cursor);
+            if(result.field<count && !live(result.field)) result.setting+=" *";
+            auto const& text=values?result.values:result.setting;
+            auto n=text.copy(out,capacity-1);
+            out[n]=0;
+        } catch(...) {}
+    }
+    static void ignoreText(void*,char const*) {}
     void confirm() {
         auto const& current=*store;
-        if(!draft.skipping) {
-            Preview preview{};
-            for(size_t i=0;i<slots.size();++i)
-                require(plan(current.fields,Topic(i),draft.selection[i],preview),"preset unavailable");
-            std::map<std::string_view,bool> checked;
-            for(size_t i=0;i<count;++i) if(preview[i]) {
-                std::string_view file=options[i].file;
-                if(checked.emplace(file,true).second)
-                    require(contents(current.directory/file)==current.originals.at(file),"changed externally, reopen settings");
-            }
+        Preview preview{};
+        require(draft.preview(current.fields,preview),"preset unavailable");
+        std::map<std::string_view,bool> checked;
+        for(size_t i=0;i<count;++i) if(preview[i]) {
+            std::string_view file=options[i].file;
+            if(checked.emplace(file,true).second)
+                require(contents(current.directory/file)==current.originals.at(file),"changed externally, reopen settings");
         }
         require(draft.confirm(store->fields,queue),"invalid preset");
+        cursor=0;
     }
     static void commit(void* p) noexcept {
         auto& tab=*static_cast<Tab*>(p);
@@ -164,11 +192,19 @@ struct Tab {
             require(api.addEnum(modId,card.id,card.name,card.tip,card.labels,get,set,&slot),card.id);
         }
         require(api.addEnum(modId,"quick_action","On confirmation",
-                "Skip discards unconfirmed choices and leaves your other settings alone.",
-                "Apply choices\0Skip setup\0",action,select,this),"setup action");
+                "Skip and reset discard the draft and keep all physics settings. Reset puts Quick setup first next launch.",
+                "Apply choices\0Skip setup\0Reset setup progress\0",action,select,this),"setup action");
+        if(api.addString) {
+            require(api.addString(modId,"quick_review","Preview","Read only. * Restart Minecraft for this change.",
+                    128,readReview<false>,ignoreText,this),"setup preview");
+            require(api.addString(modId,"quick_values","Before and after","Read only. Compares against current menu values.",
+                    128,readReview<true>,ignoreText,this),"setup values");
+            require(api.addButton(modId,"quick_next","Next change","Review each changed field before confirming.",
+                    advance,this),"setup next");
+        }
         require(api.addButton(modId,"quick_clear","Clear choices","Discard unconfirmed choices.",reset,this),"setup clear");
         require(api.addButton(modId,"quick_confirm","Confirm",
-                "Apply or skip as selected above. Setup moves to the end next launch. You can run it again.",
+                "Confirm the selected action. Close settings to save. Apply and skip put setup last next launch.",
                 commit,this),"setup confirmation");
         return true;
     }

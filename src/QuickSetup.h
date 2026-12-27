@@ -104,27 +104,37 @@ bool plan(Fields const& fields,Topic topic,int64_t choice,Preview& changes) {
     return ok;
 }
 
+enum class Action : int64_t { Apply, Skip, ResetProgress };
 struct Draft {
     std::array<int64_t,cards.size()> selection{};
-    bool skipping{};
+    Action action{};
+    bool pendingComplete=true;
     bool finishPending{};
     bool choose(Topic topic,int64_t value) {
         if(size_t(topic)>=cards.size() || value<0 || value>cards[size_t(topic)].last) return false;
         selection[size_t(topic)]=value;
         return true;
     }
-    void reset() {selection={};skipping=false;}
+    void reset() {selection={};action=Action::Apply;}
+    template<class Fields>
+    bool preview(Fields const& fields,Preview& result) const {
+        result={};
+        if(action!=Action::Apply) return action==Action::Skip || action==Action::ResetProgress;
+        Preview next{};
+        for(size_t i=0;i<cards.size();++i)
+            if(!plan(fields,Topic(i),selection[i],next)) return false;
+        result=next;
+        return true;
+    }
     template<class Fields,class Queue>
     bool confirm(Fields& fields,Queue queue) {
-        Preview preview{};
-        if(!skipping) {
-            for(size_t i=0;i<cards.size();++i)
-                if(!plan(fields,Topic(i),selection[i],preview)) return false;
-            for(size_t i=0;i<count;++i) if(preview[i] && fields[i].value!=*preview[i]) {
-                fields[i].value=*preview[i];
-                queue(i,fields[i].value);
-            }
+        Preview targets{};
+        if(!preview(fields,targets)) return false;
+        for(size_t i=0;i<count;++i) if(targets[i] && fields[i].value!=*targets[i]) {
+            fields[i].value=*targets[i];
+            queue(i,fields[i].value);
         }
+        pendingComplete=action!=Action::ResetProgress;
         reset();
         finishPending=true;
         return true;
