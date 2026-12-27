@@ -37,35 +37,62 @@ try {
             $dump -notmatch 'destroyBlock@GameMode') {
             throw "Wrong DLL for $side"
         }
-        $files = @("manifest.json","$id.dll")
+        $files = [ordered]@{ "manifest.json" = "$folder/manifest.json"; "$id.dll" = "$folder/$id.dll" }
         if ($side -eq "client") {
-            # Regenerate from the public definitions, never from an installed or local pack.
-            $effects = "PhysicsPro-Effects.mcpack"
-            $staged = Join-Path $folder "$effects.$([guid]::NewGuid()).tmp"
-            & $Python -B tools/export_effects.py $staged
+            # A mod resource directory is discovered by LeviLamina. Never bundle a private pack.
+            $pack = Join-Path $out.FullName "effects-$([guid]::NewGuid().ToString('N')).tmp"
+            & $Python -B tools/export_effects.py $pack
             if ($LASTEXITCODE) { throw "Effect pack export failed" }
-            Move-Item -LiteralPath $staged -Destination "$folder/$effects" -Force
-            $files += $effects
+            $effects = [IO.Compression.ZipFile]::OpenRead($pack)
+            try {
+                $prefix = 'resource_packs/PhysicsPro/'
+                foreach ($entry in $effects.Entries) {
+                    $rel = $entry.FullName
+                    if ($rel -notmatch '^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$' -or $rel.Split('/') -contains '..') {
+                        throw "Invalid effect path $rel"
+                    }
+                    $stream = $entry.Open()
+                    $buffer = [IO.MemoryStream]::new()
+                    try {
+                        $stream.CopyTo($buffer)
+                        $files.Add(($prefix + $rel), $buffer.ToArray())
+                    } finally { $buffer.Dispose(); $stream.Dispose() }
+                }
+                $rp = [Text.Encoding]::UTF8.GetString($files[$prefix + 'manifest.json']) | ConvertFrom-Json
+                if ($rp.header.uuid -ne 'ac9581cb-a1cb-4ec9-b68b-8a75eb7f73c3' -or
+                    $rp.modules[0].type -ne 'resources' -or !$files.Contains($prefix + 'particles/ocean_splash.json')) {
+                    throw 'Missing Physics Pro resource pack'
+                }
+            } finally { $effects.Dispose(); [IO.File]::Delete($pack) }
         }
         $name = "$id-$version-$side-windows-x64.zip"
         $temp = Join-Path $out.FullName "$name.$([guid]::NewGuid()).tmp"
         $archive = [IO.Compression.ZipFile]::Open($temp,'Create')
         try {
-            foreach ($file in $files) {
-                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, "$folder/$file", "$id/$file")
+            foreach ($file in $files.Keys) {
+                if ($files[$file] -is [byte[]]) {
+                    $stream = $archive.CreateEntry("$id/$file").Open()
+                    try { $stream.Write($files[$file], 0, $files[$file].Length) } finally { $stream.Dispose() }
+                } else {
+                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $files[$file], "$id/$file")
+                }
             }
         } finally { $archive.Dispose() }
         $archive = [IO.Compression.ZipFile]::OpenRead($temp)
         try {
             if ($archive.Entries.FullName -match '(^|/)collapse\.json$') { throw "Refusing to distribute a world collapse profile" }
             if ($archive.Entries.Count -ne $files.Count) { throw "Unexpected entries" }
-            foreach ($file in $files) {
+            foreach ($file in $files.Keys) {
                 $entry = $archive.GetEntry("$id/$file")
                 if (!$entry) { throw "Missing entry $file" }
                 $stream = $entry.Open()
                 try { $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
                 finally { $stream.Dispose() }
-                if ($actual -ne (Get-FileHash "$folder/$file").Hash) { throw "Corrupt entry $file" }
+                if ($files[$file] -is [byte[]]) {
+                    $source = [IO.MemoryStream]::new($files[$file])
+                    try { $expected = (Get-FileHash -InputStream $source -Algorithm SHA256).Hash } finally { $source.Dispose() }
+                } else { $expected = (Get-FileHash -LiteralPath $files[$file]).Hash }
+                if ($actual -ne $expected) { throw "Corrupt entry $file" }
             }
         } finally { $archive.Dispose() }
         $path = Join-Path $out.FullName $name

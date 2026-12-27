@@ -18,9 +18,9 @@ Minecraft keeps its usual gravity rules by default. Sand and gravel still fall. 
 
 Use an isolated instance. Build the target you need, close Minecraft and extract the matching archive under `mods`. The installed folder should be `mods/fABsPhysicsPro`. Client and server DLLs have different targets. Use only one per installation.
 
-For custom spray, rain, snow and dust, import `PhysicsPro-Effects.mcpack` from the client folder and enable it in the test world’s resource packs. The DLL falls back to built-in effects when a definition is missing. Set `oceanParticleAlpha` in `water-effects.json` to control spray opacity. The default is 0.5.
+LeviLamina loads spray, rain, snow and dust automatically from `mods/fABsPhysicsPro/resource_packs/PhysicsPro/`. If you previously activated the effects pack manually, deactivate that copy to avoid duplicate definitions. The DLL falls back to built-in effects when a definition is missing. Set `oceanParticleAlpha` in `water-effects.json` to control spray opacity. The default is 0.5.
 
-If you have a compatible v190b archive, you can build a local version of the effects pack with the original spray textures. Use this in place of the standard effects pack. Keep it private.
+If you have a compatible v190b archive, you can build a local version of the effects pack with the original spray textures. Extract it in place of the bundled PhysicsPro pack, keeping the manifest at the same path. Keep it private.
 
 ```powershell
 python tools/export_effects.py "PhysicsPro-Local.mcpack" --local-jar "path/to/your.jar"
@@ -56,7 +56,7 @@ For finer water surfaces, turn on `oceanTessellation` in `config/ocean-detail.js
 
 The client computes snow deformation beneath nearby living actors every two ticks. [Snow API v1](include/SnowApi.h) exposes changed density records to renderers. An experimental snow renderer is available through `renderSnow` in `snow-render.json`. The simulation leaves blocks, collisions and saves untouched. In `snow.json`, `snowPhysics` and `snowTracks` default on. `snowTrackDistance` defaults to 48 and `snowTrackEntities` to 6. `snowQuality` selects two samples per axis with 0 and four with 1.
 
-Rain, snow and desert dust follow local conditions. Bedrock weather remains active by default. To try replacement weather, enable the client effects pack and set `replaceStockPrecipitation` in `weather-overlay.json`. In `weather.json`, `weatherParticles` controls the effects and `extraParticlesPerTick` limits the fallback emitter. Set it to zero to disable emission. See [wind and weather tests](reference/WEATHER-FIELD.md).
+Rain, snow and desert dust follow local conditions. Bedrock weather remains active by default. To try replacement weather, set `replaceStockPrecipitation` in `weather-overlay.json`. In `weather.json`, `weatherParticles` controls the effects and `extraParticlesPerTick` limits the fallback emitter. Set it to zero to disable emission. See [wind and weather tests](reference/WEATHER-FIELD.md).
 
 Sprinting actors can kick up debris on loaded solid ground. The client creates a separate `debris.json` with `sprintingPhysicsParticles` enabled and `blockPhysicsRange` set to 96 blocks. Set the range to zero or disable the switch to suppress these effects. The range uses the camera actor's eye position.
 
