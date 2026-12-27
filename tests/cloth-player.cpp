@@ -1,0 +1,168 @@
+// Player attachment of cloth against v190b: part cubes, long falls and dives,
+// chest armour clearance and wading.
+#include "ClothPlayer.h"
+#include "SkinCape.h"
+#include <cstdio>
+#include <map>
+#include <numbers>
+#include <string>
+
+using namespace physics_pro;
+using namespace physics_pro::cloth;
+static int failures=0;
+#define CHECK(x) do {if(!(x)) {++failures;std::printf("FAILED line %d: %s\n",__LINE__,#x);}} while(0)
+
+// HumanoidModel.createMesh: pivot, cube corner and size in model pixels.
+struct Cube {char const* name;Vec pivot,from,size;};
+static Cube const cubes[]{{"head",{0,0,0},{-4,-8,-4},{8,8,8}},{"body",{0,0,0},{-4,0,-2},{8,12,4}},
+    {"right_arm",{-5,2,0},{-3,-2,-2},{4,12,4}},{"left_arm",{5,2,0},{-1,-2,-2},{4,12,4}},
+    {"right_leg",{-1.9,12,0},{-2,0,-2},{4,12,4}},{"left_leg",{1.9,12,0},{-2,0,-2},{4,12,4}}};
+static Box java(Cube const& c) {return {c.from*(1/16.),(c.from+c.size)*(1/16.)};}
+// The box the client used for both arms.
+static Box previous(Cube const& c) {
+    return std::string_view(c.name).ends_with("arm")?Box{{-.125,0.,-.125},{.125,.75,.125}}:java(c);
+}
+static Rotation turn(int axis,double degrees) {
+    double const half=degrees*std::numbers::pi/360.;
+    Rotation q;
+    q.v={};q.v[axis]=std::sin(half);q.w=std::cos(half);
+    return q;
+}
+static Rotation then(Rotation a,Rotation b) {
+    return {a.v*b.w+b.v*a.w+a.v.cross(b.v),a.w*b.w-a.v.dot(b.v)};
+}
+static Pose child(Pose const& body,Vec pivot,Rotation local) {
+    return {body.apply(pivot*(1/16.)),then(body.rotation,local),body.scale};
+}
+template<class BoxOf>
+static std::vector<Collider> rig(Pose const& from,Pose const& to,double arms,BoxOf boxOf) {
+    std::vector<Collider> out;
+    for(auto const& c:cubes) {
+        double const swing=std::string_view(c.name).ends_with("arm")?arms:0;
+        auto const q=turn(0,swing);
+        out.push_back({child(from,c.pivot,q),child(to,c.pivot,q),boxOf(c)});
+    }
+    return out;
+}
+static bool step(Simulation& sim,Pose const& to,std::vector<Collider> const& parts,bool water=false) {
+    Frame frame{to,parts};
+    frame.localPlayer=true;
+    frame.underwater=water;
+    return sim.step(frame);
+}
+
+static void boxes() {
+    for(auto const& c:cubes) {
+        auto const want=java(c),got=playerBox(c.name);
+        CHECK((want.min-got.min).sq()<1e-12 && (want.max-got.max).sq()<1e-12);
+    }
+    // A running pose: both arms swung back beside the cape. A cape point must
+    // not be pushed by a part of the arm that does not exist.
+    auto const cape=skinCapePattern();
+    CHECK(cape);
+    std::puts("Arms swung back: furthest any cape point is from where v190b's cubes leave it, in blocks");
+    double worst=0;
+    for(double degrees:{20.,40.,60.}) {
+        auto const body=playerBody({},0);
+        Simulation want,got,old;
+        CHECK(want.initialize(cape,body) && got.initialize(cape,body) && old.initialize(cape,body));
+        double now=0,before=0;
+        for(int i=0;i<60;++i) {
+            CHECK(step(want,body,rig(body,body,degrees,java)));
+            CHECK(step(got,body,rig(body,body,degrees,[](Cube const& c){return playerBox(c.name);})));
+            CHECK(step(old,body,rig(body,body,degrees,previous)));
+        }
+        for(size_t i=0;i<cape->nodes().size();++i) {
+            now=std::max(now,(*want.position(i)-*got.position(i)).sq());
+            before=std::max(before,(*want.position(i)-*old.position(i)).sq());
+        }
+        std::printf("  %2.0f degrees: previous box %.3f, new box %.3f\n",degrees,std::sqrt(before),std::sqrt(now));
+        CHECK(now<1e-12);
+        worst=std::max(worst,before);
+    }
+    CHECK(worst>1e-4);
+}
+
+// Fall and dive speeds follow the game's own motion: 0.08 gravity, 0.98 drag.
+static void falls() {
+    auto const cape=skinCapePattern();
+    std::puts("Falling 6 s: speed, resets with 3 block limit, resets now, hem moved from its rest pose (both)");
+    double lift[2]{},length[2]{},top=0;
+    int resets[2]{};
+    for(int kind=0;kind<2;++kind) {
+        auto const limit=[&](Vec a,Vec b) {return kind?detached(a,b):(b-a).sq()>9.;};
+        double speed=0,height=1000;
+        auto body=playerBody({0,height,0},0);
+        Simulation sim;
+        CHECK(sim.initialize(cape,body));
+        for(int tick=0;tick<120;++tick) {
+            speed=(speed+.08)*.98;
+            height-=speed;
+            auto const next=playerBody({0,height,0},0);
+            bool const fresh=limit(body.origin,next.origin);
+            if(fresh) {++resets[kind];CHECK(sim.initialize(cape,next));}
+            CHECK(step(sim,next,rig(fresh?next:body,next,0,java)));
+            body=next;
+        }
+        top=speed;
+        for(size_t i=0;i<cape->nodes().size();++i)
+            lift[kind]=std::max(lift[kind],std::sqrt((*sim.position(i)-body.apply(cape->nodes()[i].position)).sq()));
+        for(size_t i=0;i<cape->nodes().size();++i) CHECK(sim.position(i)->valid());
+        // Middle column, pin to hem. v190b stretches at speed as well: it
+        // solves links in file order and never calls its sorting step.
+        for(size_t i=5;i+11<cape->nodes().size();i+=11) length[kind]+=std::sqrt((*sim.position(i+11)-*sim.position(i)).sq());
+    }
+    std::printf("  %.2f blocks per tick, %d, %d, %.3f and %.3f\n",top,resets[0],resets[1],lift[0],lift[1]);
+    std::printf("  cape length %.2f and %.2f, at rest %.2f\n",length[0],length[1],.9375);
+    CHECK(top>3 && resets[0]>0 && resets[1]==0);
+    CHECK(lift[1]>.5 && lift[1]>lift[0]*2);
+    // The limit itself: squared distance above 1000 in one move.
+    CHECK(!detached({},{31.6,0,0}) && detached({},{31.7,0,0}));
+    CHECK(detached({},{std::nan(""),0,0}));
+}
+
+// Chest armour is one pixel thick. Only the pinned edge may lie inside it.
+static void armour() {
+    auto const cape=skinCapePattern();
+    auto shell=java(cubes[1]);
+    shell={shell.min-Vec{1,1,1}*(1/16.),shell.max+Vec{1,1,1}*(1/16.)};
+    unsigned inside=0,pinned=0;
+    for(double pitch:{0.,45.,80.,-45.,-80.}) {
+        auto body=playerBody({},0);
+        body.rotation=then(body.rotation,turn(0,pitch));
+        Simulation sim;
+        CHECK(sim.initialize(cape,body));
+        for(int i=0;i<80;++i) CHECK(step(sim,body,rig(body,body,0,java)));
+        for(size_t i=0;i<cape->nodes().size();++i) {
+            auto const p=body.local(*sim.position(i));
+            bool const in=p.x>shell.min.x && p.x<shell.max.x && p.y>shell.min.y && p.y<shell.max.y &&
+                          p.z>shell.min.z && p.z<shell.max.z;
+            (cape->nodes()[i].locked()?pinned:inside)+=in;
+        }
+    }
+    std::printf("Chest armour, upright to level, both ways: %u free points inside, %u pinned points inside\n",inside,pinned);
+    CHECK(inside==0 && pinned>0);
+}
+
+// Buoyancy and heavy drag belong to submerged eyes, not to wet feet.
+static void wading() {
+    auto const cape=skinCapePattern();
+    double hem[2]{};
+    for(bool water:{false,true}) {
+        auto const body=playerBody({},0);
+        Simulation sim;
+        CHECK(sim.initialize(cape,body));
+        for(int i=0;i<200;++i) CHECK(step(sim,body,rig(body,body,0,java),water));
+        hem[water]=sim.position(cape->nodes().size()-1)->y;
+    }
+    std::printf("Hem height above the feet: %.2f in air, %.2f with the underwater setting\n",hem[0],hem[1]);
+    CHECK(hem[1]-hem[0]>.3);
+}
+int main() {
+    boxes();
+    falls();
+    armour();
+    wading();
+    std::printf("%d checks failed\n",failures);
+    return failures!=0;
+}

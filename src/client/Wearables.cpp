@@ -2,6 +2,8 @@
 #include "WearableMask.h"
 #include "client/WearableSelection.h"
 #include "SkinCape.h"
+#include "ClothPlayer.h"
+#include "mc/world/level/material/Material.h"
 #include "mc/client/renderer/actor/ActorResourceDefinition.h"
 #include "mc/util/MolangScriptArg.h"
 #include "ll/api/memory/Hook.h"
@@ -279,9 +281,7 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
             if(!(sizes.x>.01 && sizes.y>.01 && sizes.z>.01))continue;
             auto q=glm::normalize(glm::quat_cast(glm::dmat3(x/sizes.x,y/sizes.y,z/sizes.z)));
             Pose pose{feet+Vec{o.x,24.+o.y,o.z}*(scale/16.),{{q.x,q.y,q.z},q.w},sizes*scale};
-            Box bounds{{-.25,0.,-.125},{.25,.75,.125}};
-            if(name=="head")bounds={{-.25,-.50,-.25},{.25,0.,.25}};
-            else if(name!="body")bounds={{-.125,0.,-.125},{.125,.75,.125}};
+            Box const bounds=playerBox(name);
             if(pose.valid() && (pose.origin-feet).sq()<12. && bounds.valid())out.try_emplace(std::string(name),Part{pose,bounds});
         }
         if(out.size()>=6)break;
@@ -436,7 +436,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             }
             auto& slot=state.slots[{layer.part,layer.name}];
             auto const pose=it->second.pose;
-            bool fresh=!slot.live || slot.dynamic!=layer.dynamic || (pose.origin-slot.now.origin).sq()>9.;
+            bool fresh=!slot.live || slot.dynamic!=layer.dynamic || detached(slot.now.origin,pose.origin);
             slot.last=fresh?pose:slot.now;slot.now=pose;
             slot.lastFeet=fresh?feet:slot.nowFeet;slot.nowFeet=feet;
             slot.dynamic=layer.dynamic;
@@ -450,7 +450,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                 }
                 Frame frame{pose,parts,boxes};
                 frame.localPlayer=self;
-                frame.underwater=player.isInWater();
+                frame.underwater=player.isUnderLiquid(SharedTypes::v1_26_20::MaterialType::Water);
                 frame.changeInstantly=slot.sneaking!=player.isSneaking();
                 slot.sneaking=player.isSneaking();
                 if(auto effect=wind.state()) {
