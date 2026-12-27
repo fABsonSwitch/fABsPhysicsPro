@@ -1,5 +1,6 @@
 #include "BoatRegistry.h"
 #include "BoatWater.h"
+#include "BoatPoseApi.h"
 #include "SnowTracks.h"
 #include "WeatherScene.h"
 #include "WindDomain.h"
@@ -153,8 +154,15 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             sprintDebris(level,*actor,eye,settings.debris,unit);
         if (!settings.oceanPhysics) continue;
         bool const ripples=settings.surface.oceanRipples && dimensionHere && &actor->getDimension()==dimensionHere;
-        if ((particlesEnabled || ripples) && contacts.observe(actor->getRuntimeID().rawID, wet)) {
-            if(particlesEnabled) emitEntry(vector(actor->getPosition()), actor->getPosDelta().y, unit, emit);
+        if ((particlesEnabled || ripples) && contacts.observe(actor->getRuntimeID().rawID, wet, actor->isUnderLiquid(SharedTypes::v1_26_20::MaterialType::Water))) {
+            if(particlesEnabled) {
+                auto* source=actor->getVehicle();
+                if(!source) source=actor;
+                auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
+                FppBoatPoseV1 pose{};
+                if(api && source->hasRuntimeID()) api->read(source->getRuntimeID().rawID,1.f,&pose);
+                emitEntry(vector(actor->getFeetPos()),actor->getPosDelta().y,unit,emit,pose.y_offset);
+            }
             if(ripples) {
                 auto const& box=actor->getAABB();
                 weatherScene.entry(vector(actor->getFeetPos()),actor->getPosDelta().y,box.max.x-box.min.x);

@@ -187,7 +187,8 @@ public:
         hull.seen = true;
         hull.pose.id = id;
         hull.pose.previous = hull.pose.current;
-        Impact const impact = hull.heave.step(center);
+        auto impact = hull.heave.step(center);
+        impact.surfaceOffset=center;
         boat.inPhysicsAir = hull.heave.airborne;
         double const bow = height(p.x+f.x,p.y,p.z+f.z);
         double const stern = height(p.x-f.x,p.y,p.z-f.z);
@@ -197,9 +198,9 @@ public:
         hull.pitch.step(std::atan2(stern-bow, 2.), boat.inPhysicsAir);
         hull.pose.current = {hull.heave.offset, hull.roll.angle, hull.pitch.angle,
                              hull.heave.velocity, uint32_t(boat.inPhysicsAir), 0};
-        // Bedrock keeps the hull at its original position. Convert the bow to hull-relative height.
+        // The emission origin is the unshifted world position, so add the raw bow height.
         if (!boat.inPhysicsAir && depth(int(std::floor(p.x+f.x)), int(std::floor(p.z+f.z))) > 0)
-            boat.surfaceOffset = (f.y == 0. ? bow : height(p.x+f.x, p.y+f.y, p.z+f.z)) - hull.heave.offset;
+            boat.surfaceOffset = (f.y == 0. ? bow : height(p.x+f.x, p.y+f.y, p.z+f.z));
         return impact;
     }
 
