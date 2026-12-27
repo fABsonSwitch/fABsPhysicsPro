@@ -65,6 +65,8 @@ class SnowTracks {
     struct Track {
         FppSnowBlockV1 block;
         snow_terrain::SnowKind kind;
+        // Player priority belongs to the current publication, not the carved path forever.
+        bool pendingPlayer=false;
         bool matches(snow_terrain::SnowSample sample) const {
             return block.layers==sample.layers && kind==sample.kind;
         }
@@ -110,12 +112,13 @@ class SnowTracks {
                 }
             }
             if(!changed) continue;
-            if(body.player) current.priority=1;
+            bool const player=body.player || (i!=blocks.end() && i->second.pendingPlayer);
+            current.priority=player?1:0;
             if(i==blocks.end() && blocks.size()>=FPP_SNOW_MAX_BLOCKS_V1) {
                 auto const victim=blocks.upper_bound(cursor);
                 blocks.erase(victim==blocks.end()?blocks.begin():victim);
             }
-            blocks.insert_or_assign(key,Track{current,sample.kind});
+            blocks.insert_or_assign(key,Track{current,sample.kind,player});
             dirty=true;
         }
     }
@@ -188,7 +191,10 @@ public:
         if(!dirty) return false;
         out.clear();
         out.reserve(blocks.size());
-        for(auto const& item:blocks) out.push_back(item.second.block);
+        for(auto& item:blocks) {
+            out.push_back(item.second.block);
+            item.second.pendingPlayer=false;
+        }
         dirty=false;
         return true;
     }

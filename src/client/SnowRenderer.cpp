@@ -399,8 +399,13 @@ void updateSnowRenderer(Dimension* dimension,Vector eye) {
         if(!renderer) return;
         auto coordinator=renderer->getRenderChunkCoordinator(dimension->getDimensionId());
         if(!coordinator) return;
+        // Give one imprint per tick an immediate rebuild. Player work drains
+        // first. Never spend this slot on the adjacent halo or LOD refreshes.
+        bool requested=false;
         changes.drain(4,[&](st::Region const& r){
-            coordinator->_setDirty({r.low[0],r.low[1],r.low[2]},{r.high[0],r.high[1],r.high[2]},false,false,false);
+            bool const immediate=!requested && (r.work==st::Work::Player || r.work==st::Work::Track);
+            requested|=immediate;
+            coordinator->_setDirty({r.low[0],r.low[1],r.low[2]},{r.high[0],r.high[1],r.high[2]},immediate,false,false);
             ++regions;
             return true;
         });

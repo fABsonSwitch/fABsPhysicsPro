@@ -5,9 +5,11 @@
 #include <vector>
 
 namespace physics_pro::snow_terrain {
+enum class Work { Lod, TrackHalo, Track, PlayerHalo, Player };
 struct Region {
     Cell low,high;  // inclusive world coordinates inside one 16-block section
     bool player;
+    Work work=Work::Lod;
 };
 
 // A batch has one owner on the level thread. Drain or discard it explicitly
@@ -19,16 +21,20 @@ class Changes {
         return p;
     }
 public:
-    void touch(Cell block,bool player=false) {
+    void touch(Cell block,bool player=false,bool track=false) {
         for(auto v:block) if(v<-INT32_MAX/8 || v>INT32_MAX/8) return;
         Cell low=block,high=block;
         for(int i=0;i<3;++i){--low[i];++high[i];}
-        Cell const first=section(low),last=section(high);
+        Cell const first=section(low),last=section(high),owner=section(block);
         for(int x=first[0];x<=last[0];++x)
         for(int y=first[1];y<=last[1];++y)
         for(int z=first[2];z<=last[2];++z) {
             Cell const key{x,y,z};
+            // Changed density precedes LOD requests. At section boundaries send
+            // the actual imprint before the adjacent one-voxel halo.
             Region r{low,high,player};
+            if(player) r.work=track && key==owner ? Work::Player : Work::PlayerHalo;
+            else if(track) r.work=key==owner ? Work::Track : Work::TrackHalo;
             for(int i=0;i<3;++i) {
                 r.low[i]=std::max(r.low[i],key[i]*16);
                 r.high[i]=std::min(r.high[i],key[i]*16+15);
@@ -37,6 +43,7 @@ public:
             if(!inserted) {
                 auto& old=it->second;
                 old.player|=r.player;
+                old.work=std::max(old.work,r.work);
                 for(int i=0;i<3;++i) {
                     old.low[i]=std::min(old.low[i],r.low[i]);
                     old.high[i]=std::max(old.high[i],r.high[i]);
@@ -48,9 +55,9 @@ public:
     template<class Accept>
     size_t drain(size_t budget,Accept&& accept) {
         size_t sent=0,attempts=0;
-        for(bool urgent:{true,false}) {
+        for(auto work:{Work::Player,Work::PlayerHalo,Work::Track,Work::TrackHalo,Work::Lod}) {
             for(auto i=regions.begin();i!=regions.end() && attempts<budget;) {
-                if(i->second.player!=urgent) {++i;continue;}
+                if(i->second.work!=work) {++i;continue;}
                 ++attempts;
                 if(accept(i->second)) {
                     ++sent;
@@ -94,13 +101,13 @@ public:
         auto a=old.data.begin(),b=data.begin();
         while(a!=old.data.end() || b!=data.end()) {
             if(b==data.end() || (a!=old.data.end() && key(*a)<key(*b))) {
-                out.touch(key(*a),false);
+                out.touch(key(*a),false,true);
                 ++a;
             } else if(a==old.data.end() || key(*b)<key(*a)) {
-                out.touch(key(*b),b->priority!=0);
+                out.touch(key(*b),b->priority!=0,true);
                 ++b;
             } else {
-                if(!equivalent(*a,*b)) out.touch(key(*b),b->priority!=0);
+                if(!equivalent(*a,*b)) out.touch(key(*b),b->priority!=0,true);
                 ++a;
                 ++b;
             }
