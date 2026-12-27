@@ -94,9 +94,28 @@ def water(text, vertex, waves, foam, paths):
     if(fppCoverage>0.0) {
         // The v190b getWaveNormal branch blends the complete lightmap
         // colour into both translucent outputs before fixed-function blending.
+        vec4 fppBase=gl_FragData[0];
         vec4 fppWhitecap=vec4(fppFftLight,1.0);
         gl_FragData[0]=mix(gl_FragData[0],fppWhitecap,fppCoverage);
         gl_FragData[1]=mix(gl_FragData[1],fppWhitecap,fppCoverage);
+        // Daylight reflections can wash out a lightmap-only crest. Keep
+        // the original bubble mask and add reflected light on those pixels
+        // only. Convert back to straight alpha for the water blend.
+        vec4 fppClock=texelFetch2D(colortex22,ivec2(1,0),0);
+        if(fppClock.w>=0.0) {
+            float distanceToNoon=abs(fppClock.x-6000.0);
+            float day=1.0-smoothstep(5500.0,7700.0,min(distanceToNoon,24000.0-distanceToNoon));
+            float c=clamp(fppCoverage,0.0,1.0);
+            // Keep the brightest bubbles distinct from the surrounding
+            // reflections even at grazing angles. Zero stays transparent.
+            float opacity=1.0-(1.0-c)*(1.0-c)*(1.0-c);
+            opacity+=0.35*opacity*(1.0-opacity);
+            vec3 diffuse=max(Indirect_lighting+Direct_lighting,vec3(0.0))*0.1;
+            vec3 lit=max(fppFftLight*8.0,diffuse*2.4);
+            float alpha=mix(fppBase.a,1.0,opacity);
+            vec3 rgb=mix(fppBase.rgb*fppBase.a,lit,opacity)/max(alpha,1e-6);
+            gl_FragData[0]=mix(gl_FragData[0],vec4(rgb,alpha),day);
+        }
     }
 #endif
 """, paths)
@@ -115,6 +134,8 @@ def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5), wind=F
         raise ValueError("Unexpected custom image declarations")
     def render(name, row=0):
         text = expand(name, n, heading, row, controls)
+        if wind and name == "clock.fsh":
+            return text.replace("#version 400 compatibility", "#version 400 compatibility\n#define FPP_SYNC")
         if wind and row and name == "transform.csh":
             return text.replace("#define FPP_ROW 1", "#define FPP_ROW 1\n#define FPP_WIND")
         return text
@@ -164,7 +185,7 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
         props += foam_mips.BIND
         props += "customTexture.fppFftFoam = texture/fpp-fft-foam.png\n"
     if wind:
-        props += "\nimage.fppWindSignal = fppWindHeading RGBA RGBA32F FLOAT false false 1 1\n"
+        props += "\nimage.fppWindSignal = fppWindHeading RGBA RGBA32F FLOAT false false 2 1\n"
         changed[ripples.RECEIVE] = ripples.wind_receiver(src.read(ripples.RECEIVE).decode())
     changed[PROPS] = props
     for stage in ("vsh", "fsh"):
@@ -173,6 +194,8 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
         defines = "\n#define FPP_FFT_VERTEX" if vertex else ""
         if foam_jar:
             defines += "\n#define FPP_FFT_FOAM"
+            if wind and not vertex:
+                defines += "\n#define FPP_SYNC"
         changed[entry] = sub(src.read(entry).decode(), "#define FPP_DEPTH", "#define FPP_DEPTH"+defines, 1)
         changed[program] = water(src.read(program).decode(), vertex, waves, bool(foam_jar), paths)
     return changed
@@ -204,7 +227,7 @@ def export(source, destination, origin=(0, 0), heading=122., resolution=256,
             with ZipFile(result, "w", compression=ZIP_DEFLATED) as out:
                 marker = b"FPP-ripples" if ripple_size is not None else b""
                 if wind:
-                    marker += b"FPP-wind"
+                    marker += b"FPP-windFPP-sync"
                 out.comment = marker + struct.pack("<iifI", *origin, heading, resolution) + SIGNATURE
                 for path in src.namelist():
                     out.writestr(path, changed.pop(path) if path in changed else src.read(path))

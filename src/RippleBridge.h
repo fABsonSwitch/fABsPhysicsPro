@@ -18,6 +18,15 @@ struct WindMarker {
     }
 };
 
+// Two UV fields plus seven high bits carry the integrated ocean time in
+// 1/256 seconds. Stop sending at the limit instead of wrapping a running sea.
+inline std::optional<Marker> phaseMarker(double seconds,bool enhanced) {
+    if(!(seconds>=0. && seconds<524288.)) return {};
+    auto const code=uint32_t(seconds*256.);
+    return Marker{2.f*(code&1023u),2.f*((code>>10)&1023u),251.f/255.f,140.f/255.f,
+                  float(128u+(code>>20))/255.f,(enhanced?253.f:252.f)/255.f};
+}
+
 // One texel per Surface v1 slot and a separate bank for adjacent sequences.
 // The first protocol accepts only the three existing Java profile pairs.
 inline std::optional<Marker> marker(FppRippleV1 const& p,uint64_t sequence,uint32_t slot) {

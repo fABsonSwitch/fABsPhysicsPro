@@ -43,6 +43,7 @@ struct ClientEffects {
     bool renderSnow=false;
     bool oceanTessellation=true;
     int oceanTessellationDistance=64;
+    bool enhancedSeafoam=true;
     liquid::Settings liquidSettings{};
     std::shared_ptr<debris::RuleBook> blocks;
     SnowAppearance appearance{};

@@ -6,6 +6,8 @@ try {
     $id = "fABsPhysicsPro"
     $version = [regex]::Match((Get-Content common.lua -Raw), 'local version = "([^"]+)"').Groups[1].Value
     if (!$version) { throw "Missing version" }
+    $runtime = [regex]::Match((Get-Content src/Mod.cpp -Raw), 'constexpr auto version\s*=\s*"([^"]+)"').Groups[1].Value
+    if ($runtime -cne $version) { throw "Runtime and water library versions must match common.lua" }
     $out = New-Item -ItemType Directory -Path dist -Force
     $hashes = foreach ($side in "client","server") {
         $folder = (Resolve-Path "$side/bin/$id").Path

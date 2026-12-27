@@ -24,6 +24,7 @@ static void schema() {
             assert(tabs.insert(last).second);
         }
         auto const& c=spec.control;
+        if(std::string_view(spec.path)=="/oceanRainDropParticles") assert(c.initial==1);
         assert(c.accepts(c.initial) && c.accepts(c.low) && c.accepts(c.high));
         assert(!c.accepts(c.low-1) && !c.accepts(c.high+1));
         assert(!c.accepts(std::numeric_limits<double>::infinity()));
@@ -160,6 +161,7 @@ static void persistence() {
     auto read=[&](char const* name) {return Json::parse(contents(dir/name));};
     write("mobs.json",{{"version",1},{"ragdolls",false},{"breakable",true},{"extra",{{"name","kept"}}}});
     write("config.json",{{"version",1},{"oceanPhysics",true},{"oceanParticles",true}});
+    write("ocean-detail.json",{{"version",1},{"oceanTessellation",true},{"oceanTessellationDistance",80}});
     write("weather.json",{{"version",3}});
     write("projectiles.bin",Json::object());
     auto blocks=physics_pro::debris::config::defaults();
@@ -188,6 +190,14 @@ static void persistence() {
     blocks["client"]["blockSettings"]["Physics Type"]=5;
     assert(read("block-debris.json")==blocks && read("projectiles.json").at("egg").at("impact")==0);
     assert(store.save(report)==0);
+    auto foam=indexOf("ocean-detail.json","/enhancedSeafoam");
+    assert(store.fields[foam].visible && store.fields[foam].value==1);
+    assert(!read("ocean-detail.json").contains("enhancedSeafoam"));
+    store.fields[foam].value=0;
+    assert(store.save(report)==1 && errors.empty());
+    auto detail=read("ocean-detail.json");
+    assert(detail.at("enhancedSeafoam")==false && detail.at("oceanTessellationDistance")==80);
+    fs::remove(dir/"ocean-detail.json");
     auto ocean=indexOf("config.json","/oceanPhysics");
     store.fields[ocean].value=0;
     write("config.json",{{"version",2},{"oceanPhysics",true}});
@@ -296,6 +306,7 @@ static void persistence() {
 static void liveControls() {
     Changes update;
     physics_pro::ClientEffects state{};
+    assert(state.enhancedSeafoam);
     state.blocks=std::make_shared<physics_pro::debris::RuleBook>();
     for(size_t i=0;i<std::size(options);++i) {
         auto const& field=options[i];
@@ -306,6 +317,7 @@ static void liveControls() {
         }
         assert(update.set(i,field.control.low) && update.set(i,field.control.high));
         if(std::string_view(field.path)=="/fishingLineLength")assert(update.set(i,5.5));
+        if(std::string_view(field.path)=="/enhancedSeafoam")assert(update.set(i,0));
     }
     assert(update.dirty.count()==std::size(bindings));
     update.apply(state);
@@ -314,6 +326,7 @@ static void liveControls() {
     assert(state.blocks->settings.range==512 && state.blocks->settings.maxObjects==30000);
     assert(state.weather.weatherRainParticleAmount==1000 && state.snow.snowTrackDistance==240);
     assert(state.oceanTessellationDistance==512 && state.liquidSettings.liquidComputeSoundVolume==2);
+    assert(!state.enhancedSeafoam);
     assert(state.snow.snowQuality==0 && !state.renderSnow);
     state.blocks.reset();
     update.apply(state);

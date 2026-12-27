@@ -5,7 +5,7 @@ struct SurfaceConfig {
     bool nativePrecipitation = true;
     bool oceanRipples = true;
     float oceanRainPuddleAmount = 0.5f;
-    bool oceanRainDropParticles = false;
+    bool oceanRainDropParticles = true;
     float particleRainOpacity = 1.f;
     float particleSnowOpacity = 1.f;
     float particleDustOpacity = 1.f;

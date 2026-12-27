@@ -93,6 +93,7 @@ def check(source, jars, gpu):
                 for target in ("gl_FragData[0]", "gl_FragData[1]"):
                     assert fsh.count(f"{target}=mix({target},fppWhitecap,fppCoverage);") == (2 if jar else 0)
                 assert fsh.count("vec4 fppWhitecap=vec4(fppFftLight,1.0);") == (2 if jar else 0)
+                assert fsh.count("if(fppClock.w>=0.0)") == (2 if jar else 0)
                 assert "fppSpectrum" not in vsh+fsh and "fppOpenWater" not in vsh+fsh
                 assert "colortex23" in fsh and "fppDepth" in vsh
                 if jar:
@@ -107,7 +108,9 @@ def check(source, jars, gpu):
         wind = folder/"wind.zip"
         fft.export(source, wind, resolution=128, ripple_size=512, wind=True)
         with ZipFile(wind) as z:
-            assert z.comment.startswith(b"FPP-ripplesFPP-wind")
+            assert z.comment.startswith(b"FPP-ripplesFPP-windFPP-sync")
+            assert b"stamp.z<0.5" in z.read("shaders/world0/deferred4.fsh")
+            assert b"RGBA32F FLOAT false false 2 1" in z.read(fft.PROPS)
             assert b"imageStore(fppWindSignal" in z.read(fft.ripples.RECEIVE)
             assert b"image.fppWindSignal" in z.read(fft.PROPS)
             assert sum(b"#define FPP_WIND" in z.read(n) for n in z.namelist() if n.endswith(".csh")) == 1

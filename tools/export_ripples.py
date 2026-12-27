@@ -23,15 +23,23 @@ def wind_receiver(text):
         raise ValueError("Unknown particle receiver")
     return text.replace(entry, """layout(rgba32f) uniform writeonly image2D fppWindSignal;
 bool fppReceiveRipple() {
-    if (all(equal(floor(gl_Color*255.0+0.5),vec4(251,139,243,253)))) {
+    vec4 tag=floor(gl_Color*255.0+0.5);
+    bool syncTag=tag.r==251.0 && tag.g==140.0 && tag.b>=128.0 && (tag.a==252.0 || tag.a==253.0);
+    if (syncTag || all(equal(tag,vec4(251,139,243,253)))) {
         vec2 uv=gl_MultiTexCoord0.xy*2048.0;
         vec2 q=floor(uv+0.5);
         vec2 tile=floor(q*0.5);
         if(any(lessThan(tile,vec2(0))) || any(greaterThan(tile,vec2(1023))) ||
            any(greaterThan(abs(uv-q),vec2(0.16)))) return false;
         if(all(equal(q,tile*2.0))) {
-            float angle=(tile.x+1024.0*tile.y)*(360.0/1048576.0);
-            imageStore(fppWindSignal,ivec2(0),vec4(angle,float(frameCounter),0.0,731.0));
+            float value=tile.x+1024.0*tile.y;
+            if(syncTag) {
+                float seconds=value/256.0+(tag.b-128.0)*4096.0;
+                imageStore(fppWindSignal,ivec2(1,0),vec4(seconds,float(frameCounter),tag.a-252.0,732.0));
+            } else {
+                float angle=value*(360.0/1048576.0);
+                imageStore(fppWindSignal,ivec2(0),vec4(angle,float(frameCounter),0.0,731.0));
+            }
         }
         return true;
     }""")

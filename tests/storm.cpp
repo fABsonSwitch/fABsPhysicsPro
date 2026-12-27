@@ -50,7 +50,8 @@ int main() {
         ++contacts;
         return WeatherHit::Water;
     };
-    auto noSplash=[](Vector){assert(false);};
+    int drops=0;
+    auto splash=[&](Vector p){assert(p.y<=63.);++drops;};
     auto phase=[&](int ticks,float rain,float thunder,Precipitation type) {
         int emitted=0;
         for(int i=0;i<ticks;++i) {
@@ -62,7 +63,7 @@ int main() {
             float const strength=state->strength;
             auto const cameraWind=wind.camera(-11,68,-12,1.f,strength);
             assert(cameraWind.tick==time && cameraWind.volume>=0 && cameraWind.volume<=1);
-            scene.advance(camera,surface,true,water,random,noSplash);
+            scene.advance(camera,surface,true,water,random,splash);
             int const density=state->density;
             int const volume=exposedVolume(-11,68,-12,[](int,int){return 63;});
             int const limit=WeatherBudget::liveTarget(volume,density,FPP_MAX_WEATHER_V1);
@@ -96,15 +97,18 @@ int main() {
     assert(scene.liveCount()>0 && contacts>0);
     assert(phase(1,0,0,Precipitation::None)==0 && scene.liveCount()>0);
     assert(phase(100,0,0,Precipitation::None)==0 && !scene.liveCount());
-    assert(contacts==rainRipples);
+    assert(contacts==rainRipples && drops==contacts);
+    int const rainDrops=drops;
     assert(phase(110,1,1,Precipitation::Snow)>0);
     assert(phase(500,0,0,Precipitation::None)==0 && !scene.liveCount());
     assert(phase(110,1,1,Precipitation::Dust)>0);
     assert(phase(500,0,0,Precipitation::None)==0 && !scene.liveCount());
     config.windPhysics=false;
+    assert(drops==rainDrops);
+    surface.oceanRainDropParticles=false;
     assert(phase(140,0.5f,1,Precipitation::Rain)==720);
     assert(phase(100,0,1,Precipitation::None)==0 && !scene.liveCount());
-    assert(contacts==rainRipples);
+    assert(contacts==rainRipples && drops==rainDrops);
     std::cout<<time<<" synthetic weather ticks, "<<rain<<" rain launches, "<<storm
              <<" storm launches, "<<rainRipples<<" water contacts and clean decay passed\n";
 }

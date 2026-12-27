@@ -108,9 +108,10 @@ inline constexpr Option options[]={
     {"Ocean","targeting.json","/oceanAdjustHitbox","Adjust block targeting",toggle(false),"Moves the local targeting ray with the waves."},
     {"Ocean","ocean-detail.json","/oceanTessellation","Ocean tessellation",toggle(true),"Subdivide nearby water for smoother waves."},
     {"Ocean","ocean-detail.json","/oceanTessellationDistance","Tessellation distance (blocks)",integer(64,16,512)},
+    {"Ocean","ocean-detail.json","/enhancedSeafoam","Enhanced seafoam",toggle(true),"Brighten daylight whitecaps on Advanced Bliss 3LR. Turn off for Java lighting. Requires the water adapter and effects pack."},
     {"Ocean","surface.json","/oceanRipples","Water ripples",toggle(true)},
     {"Ocean","surface.json","/oceanRainPuddleAmount","Rain ripple probability",slider(.5),"Requires weather particles and water ripples."},
-    {"Ocean","surface.json","/oceanRainDropParticles","Rain splash particles",toggle(false)},
+    {"Ocean","surface.json","/oceanRainDropParticles","Rain splash particles",toggle(true),"Show droplets when rain strikes water. Independent of rain ripple probability."},
 
     {"Liquids","liquids.json","/liquidPhysics","Liquid physics",toggle(true),"Simulate droplets locally on the CPU."},
     {"Liquids","liquids.json","/cpuParticleBudget","Live droplet limit",integer(3072,1,4096)},

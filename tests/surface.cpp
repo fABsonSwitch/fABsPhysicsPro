@@ -43,6 +43,12 @@ int main() {
     scene.collect(frame);
     assert(!frame.particle_count);
     auto drop=[&](){assert(scene.launch(Precipitation::Rain,{0,1,0},{0,-0.6,0},config,zero));};
+    assert(config.oceanRainDropParticles);
+    drop();
+    scene.advance({},config,true,water,high,splash);
+    assert(splashes==1);
+    splashes=0;
+    config.oceanRainDropParticles=false;
     drop();
     scene.advance({},config,true,water,zero,splash);
     scene.collect(frame);

@@ -41,7 +41,9 @@ inline bool readOceanTag(std::istream& pack,ExportedOcean& output) {
         offset+=tag.size();
         return true;
     };
+    result.phaseSignal=fft && prefix("FPP-sync");
     result.windHeading=fft && prefix("FPP-wind");
+    if(result.phaseSignal && !result.windHeading) return false;
     result.ripples=prefix(rippleTag);
     result.relay=result.ripples && prefix("FPP-layered");
     result.liquid=prefix("FPP-liquid");

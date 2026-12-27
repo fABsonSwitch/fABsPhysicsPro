@@ -67,7 +67,9 @@ if __name__ == "__main__":
                         help="FFT grid side per cascade (default 256 at full ocean detail)")
     parser.add_argument("--heading", type=float, default=122.)
     parser.add_argument("--foam-jar", type=Path)
+    cache.export_bliss.foam_options(parser)
     args = parser.parse_args()
-    cfg = cache.Settings(mode="fft", origin=args.origin, resolution=args.resolution, heading=args.heading)
+    cfg = cache.Settings(mode="fft", origin=args.origin, resolution=args.resolution, heading=args.heading,
+                         foam_amount=args.foam_amount, foam_opacity=args.foam_opacity)
     for name, status in prepare(args.packs, args.output, cfg, args.foam_jar):
         print(name, status)

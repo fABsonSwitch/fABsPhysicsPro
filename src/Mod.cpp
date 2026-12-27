@@ -40,7 +40,7 @@ public:
     }
     bool load() {
         auto& mod=*ll::mod::NativeMod::current();
-        constexpr auto version="0.1.0-dev.158";
+        constexpr auto version="0.1.0-dev.161";
         mod.getLogger().info("fABs’ Physics Pro | Boat API v1 | {}",version);
 #ifdef LL_PLAT_C
         try {
@@ -72,6 +72,7 @@ public:
             int version = 1;
             bool oceanTessellation = true;
             int oceanTessellationDistance = 64;
+            bool enhancedSeafoam = true;
         } detail;
         struct Targeting {
             int version = 1;
@@ -131,7 +132,7 @@ public:
                 mod.getLogger().error("Cannot read version 1 boat or mob settings. File left unchanged.");
                 return false;
             }
-            if (!ll::config::loadConfig(detail, mod.getConfigDir() / "ocean-detail.json") ||
+            if (!loadAdditive(detail,"ocean-detail.json") ||
                 detail.oceanTessellationDistance<16 || detail.oceanTessellationDistance>512) {
                 mod.getLogger().error("Ocean detail distance must be between 16 and 512 blocks. File left unchanged.");
                 return false;
@@ -224,7 +225,7 @@ public:
         bool const clothPresent=fabric.capePhysics;
         bool const projectilesPresent=std::filesystem::exists(mod.getConfigDir()/"projectiles.bin");
         leads::setup(fabric.leashPhysics,fabric.leashLength);
-        if (!startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks,appearance,fabric})) {
+        if (!startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,detail.enhancedSeafoam,liquids,blocks,appearance,fabric})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();

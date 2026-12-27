@@ -182,19 +182,28 @@ struct OceanWind {
         }
         if(!marker) return;
         pack.heading=marker->degrees();
+    }
+    void send(Level& level,Actor& camera,Vector eye,ExportedOcean const& pack,double seconds,bool enhanced) {
+        if(!marker || !pack.windHeading || !pack.fftSide) return;
+        static HashedString const signal(ripple::markerEffect);
         if(++ticks>30 && ticks%10!=0) return;
         auto const forward=camera.getViewVector(1.f);
         auto const proxy=ripple::carrier({eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z});
         if(!proxy) return;
-        auto const packet=marker->packet();
         auto& vars=*camera.mMolangVariables;
         auto set=[&](char const* name,float value){
             vars.setMolangVariable(HashedString(name),::MolangScriptArg(value));
         };
-        set("variable.fpp_ru",packet.u); set("variable.fpp_rv",packet.v);
-        set("variable.fpp_rr",packet.r); set("variable.fpp_rg",packet.g);
-        set("variable.fpp_rb",packet.b); set("variable.fpp_ra",packet.a);
-        level.addParticleEffect(signal,Vec3{float(proxy->x),float(proxy->y),float(proxy->z)},vars);
+        auto submit=[&](ripple::Marker const& packet) {
+            set("variable.fpp_ru",packet.u); set("variable.fpp_rv",packet.v);
+            set("variable.fpp_rr",packet.r); set("variable.fpp_rg",packet.g);
+            set("variable.fpp_rb",packet.b); set("variable.fpp_ra",packet.a);
+            level.addParticleEffect(signal,Vec3{float(proxy->x),float(proxy->y),float(proxy->z)},vars);
+        };
+        submit(marker->packet());
+        if(pack.phaseSignal) {
+            if(auto const stamp=ripple::phaseMarker(seconds,enhanced)) submit(*stamp);
+        }
         ++submitted;
     }
 };
@@ -603,6 +612,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         oceanWind.update(level,*camera,eye,pack);
         ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1),
                     rain, thunder, pack, level.getTime());
+        oceanWind.send(level,*camera,eye,pack,ocean.simulationTime(),settings.enhancedSeafoam);
         if (!settings.pack.tickClock) ocean.anchorAt(eye.x, eye.z);
         else updateWaterCamera(*active,eye.x,eye.y,eye.z,pack,ocean.waveState(),ocean.spectrum());
     }

@@ -28,6 +28,19 @@ int main() {
         && pack.relay && pack.windHeading && pack.triangles && pack.liquid);
     assert(check("FPP-tris-v1"+tag(128),pack) && !pack.triangles);
     assert(!check("FPP-wind"+tag(128).substr(11),pack));
+    assert(!pack.phaseSignal);
+    assert(!check("FPP-sync"+tag(128).substr(11),pack));
+    assert(check("FPP-layeredFPP-ripplesFPP-windFPP-sync"+tag(256).substr(11),pack)
+        && pack.phaseSignal && pack.windHeading && pack.relay);
+    for(double t : {0.,.0385,521.2345,4095.99,4096.,98765.4,524287.75}) {
+        for(bool enabled : {false,true}) {
+            auto const p=ripple::phaseMarker(t,enabled);
+            assert(p && int(std::round(p->a*255))==(enabled?253:252));
+            double const decoded=(p->u*.5+p->v*512.+(std::round(p->b*255)-128)*1048576.)/256.;
+            assert(std::abs(t-decoded)<1./256.);
+        }
+    }
+    assert(!ripple::phaseMarker(-1,true) && !ripple::phaseMarker(NAN,false) && !ripple::phaseMarker(524288.,true));
     for(int i=0;i<36000;++i) {
         float const input=float(i)/100.f;
         ripple::WindMarker const wind(input);

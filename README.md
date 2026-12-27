@@ -48,6 +48,10 @@ The [FFT exporter](reference/FFT-GPU.md) and [layered ripple exporter](reference
 
 For finer water surfaces, turn on `oceanTessellation` in `config/ocean-detail.json`. The distance defaults to 64 blocks. Leave it off if you see gaps or frame drops. See [water mesh tests](reference/OCEAN-SUBDIVISION.md).
 
+Under **Ocean** in ModMenuBE, **Rain splash particles** adds droplets where rain hits water. It starts on for new installations. Existing settings are preserved. **Rain ripple probability** controls the separate rings on the surface.
+
+**Enhanced seafoam** brightens daylight whitecaps with the Advanced Bliss 3LR adapter, foam texture and effects pack. Switch it off to use the original lighting.
+
 ## Client effects and mod integrations
 
 [Wind API v1](include/WindApi.h) lets both client and server sample the Overworld wind field for a supplied tick, position, rain and thunder. The client also exposes live camera wind, roof exposure, gain and pitch. Optional [wind audio](reference/WIND-AUDIO.md) requires a local sound pack and a positive `windVolume` in `wind-audio.json`. The default is off.

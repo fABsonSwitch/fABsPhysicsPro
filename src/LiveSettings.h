@@ -45,6 +45,8 @@ inline constexpr Binding bindings[]={
         [](ClientEffects& s,double v){assign(s.oceanTessellation,v);}),
     bindSetting("ocean-detail.json","/oceanTessellationDistance",
         [](ClientEffects& s,double v){assign(s.oceanTessellationDistance,v);}),
+    bindSetting("ocean-detail.json","/enhancedSeafoam",
+        [](ClientEffects& s,double v){assign(s.enhancedSeafoam,v);}),
     bindSetting("surface.json","/oceanRipples",
         [](ClientEffects& s,double v){assign(s.surface.oceanRipples,v);}),
     bindSetting("surface.json","/oceanRainPuddleAmount",

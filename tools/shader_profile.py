@@ -100,8 +100,8 @@ def _tag(comment):
         prefix = prefix.removeprefix(b"FPP-tris-v2").removeprefix(b"FPP-liquid")
         if b"FPP-ripples" in prefix:
             prefix = prefix.removeprefix(b"FPP-layered").removeprefix(b"FPP-ripples")
-            if fft:
-                prefix = prefix.removeprefix(b"FPP-wind")
+            if fft and prefix.startswith(b"FPP-wind"):
+                prefix = prefix.removeprefix(b"FPP-wind").removeprefix(b"FPP-sync")
         return "invalid" if prefix else mode
     if comment == b"fABsPhysicsPro/Bliss-depth-v1":
         return "legacy"

@@ -126,6 +126,7 @@ class BoatWater {
     std::vector<PoseFrame> frames;
 public:
     fft::Frame const& spectrum() const { return spectral; }
+    double simulationTime() const { return contacts ? contacts->simulationTime() : 0.; }
     FppWaveStateV1 const& waveState() const { return state; }
 
     void anchorAt(double x, double z) {

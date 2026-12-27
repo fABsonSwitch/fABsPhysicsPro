@@ -106,6 +106,8 @@ public:
         worker.join();
     }
     bool unavailable() const {return failed.load();}
+    // Tick thread only. A completed contact grid may lag the clock by a tick.
+    double simulationTime() const {return clock.seconds;}
     Frame advance(int gameTime,float rain,float thunder) {
         int const now=(gameTime%24000+24000)%24000;
         bool const reset=previous<0 || (age<4 && previous<4 && now>20);

@@ -9,10 +9,17 @@ uniform float rainStrength;
 uniform float thunderStrength;
 uniform float frameTime;
 uniform int worldTime;
+#ifdef FPP_SYNC
+uniform int frameCounter;
+uniform sampler2D fppWindHeading;
+#endif
 layout(location = 0) out vec4 fppState;
 void main() {
     vec4 s=texelFetch(colortex22,ivec2(0),0);
     vec4 t=texelFetch(colortex22,ivec2(1,0),0);
+    // Carry the live lighting preference in the warm-up tag's sign. This
+    // avoids another bound sampler in the translucent water pass.
+    t.w=abs(t.w);
     int now=(worldTime%24000+24000)%24000;
     bool fresh=s.w!=619.0 || !(t.w>=438.0 && t.w<=441.0) || !(s.x>=0.0);
     if(fresh || (t.w<441.0 && t.x<4.0 && now>20)) {
@@ -32,6 +39,19 @@ void main() {
         t.y=(advance-s.x)-change;
         s.x=advance;
     }
+#ifdef FPP_SYNC
+    // Reloading a pack resets its local clock. The contact simulation keeps
+    // integrating weather and ignores time commands. Recover its phase once
+    // a new signal arrives, without retriggering on ordinary tick jitter.
+    vec4 stamp=texelFetch(fppWindHeading,ivec2(1,0),0);
+    if(stamp.w==732.0 && stamp.z<0.5) t.w=-t.w;
+    float age=float(frameCounter)-stamp.y;
+    if(stamp.w==732.0 && age>=0.0 && age<=1.0 && stamp.x>=0.0 && stamp.x<524288.0 &&
+       abs(s.x-stamp.x)>0.12) {
+        s.x=stamp.x;
+        t.yz=vec2(0.0);
+    }
+#endif
     t.x=float(now);
     t.z=elapsed==0 ? min(0.05,t.z+max(0.0,frameTime)) : 0.0;
     fppState=gl_FragCoord.x<1.0 ? s : t;
