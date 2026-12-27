@@ -1,0 +1,185 @@
+#pragma once
+#include "PhysicsMenuSchema.h"
+#include "BlockDebrisConfig.h"
+#include "MobRules.h"
+#include <map>
+#include <string>
+#include <vector>
+
+namespace physics_pro::menu {
+namespace fs=std::filesystem;
+using Json=nlohmann::json;
+using namespace std::string_view_literals;
+
+struct Field {
+    bool visible=false;
+    double saved=0,value=0;
+    bool dirty() const {return visible && saved!=value;}
+};
+
+inline void require(bool valid,char const* why) {
+    if(!valid) throw std::runtime_error(why);
+}
+
+inline std::string contents(fs::path const& path) {
+    if(!fs::exists(path) && path.filename()=="projectiles.json") return {};
+    require(fs::is_regular_file(path) && !fs::is_symlink(path),"expected a regular file");
+    auto length=fs::file_size(path);
+    require(length>0 && length<=16*1024*1024,"invalid file length");
+    std::string bytes(size_t(length),'\0');
+    std::ifstream in(path,std::ios::binary);
+    require(in.read(bytes.data(),std::streamsize(length)) && in.peek()==EOF,"cannot read file");
+    return bytes;
+}
+
+inline void validate(std::string_view file,Json const& data) {
+    require(data.is_object(),"expected a JSON object");
+    if(file=="block-debris.json") {
+        (void)debris::config::parse(data);
+    } else if(file=="mob-rules.json") {
+        require(data.at("format")=="fABsPhysicsPro/mob-rules-v1" &&
+            ragdoll::rules::fromJava(data.at("client"),data.at("mobs"),data.at("animations")).has_value(),
+            "invalid mob rules");
+        if(data.contains("families")) {
+            require(data.at("families").is_object(),"invalid family table");
+            for(auto const& [name,value]:data.at("families").items())
+                require(ragdoll::rules::validKey(name) && (value=="humanoid" || value=="player" ||
+                    value=="quadruped" || value=="creeper" || value=="spider"),"invalid mob family");
+        }
+    } else if(file=="item-depths.json") {
+        auto const& depths=data.at("depths");
+        require(data.at("format")=="fABsPhysicsPro/item-depths-v1" && depths.is_object() &&
+                !depths.empty() && depths.size()<=65536,"invalid item depths");
+        for(auto const& [name,n]:depths.items())
+            require(name.size()<=512 && n.is_number() && n>=0 && n<=64,"invalid depth");
+    } else if(file=="projectiles.json") {
+        for(auto name:{"snowball","egg","enderpearl"})
+            require(!data.contains(name) || data.at(name).is_object(),"invalid projectile settings");
+    } else if(file!="physics_cloth_config.json") {
+        auto const& version=data.at("version");
+        require(version.is_number_integer() && (version==1 || (file=="liquids.json" && version==2)),
+                "unknown settings version");
+    }
+}
+
+inline double fieldValue(Option const& option,Json const& data) {
+    Json::json_pointer path(option.path);
+    auto const& control=option.control;
+    if(option.path=="/mobPhysicsType"sv && (!data.contains(path) || data.at(path)==-1))
+        return control.decode(data.value("breakable",false) ? 6 : 0);
+    if(!data.contains(path)) {
+        auto file=std::string_view(option.file);
+        require(file=="mobs.json" || file=="projectiles.json" || file=="item-depths.json" ||
+                file=="physics_cloth_config.json" || option.path=="/client/soundVolume"sv,
+                "missing required field");
+        return control.initial;
+    }
+    auto const& v=data.at(path);
+    if(control.kind==Kind::Toggle) return v.get<bool>() ? 1 : 0;
+    require(control.kind==Kind::Slider ? v.is_number() : v.is_number_integer(),"wrong numeric type");
+    double n=control.decode(v.get<double>());
+    require(std::isfinite(n) && (control.kind!=Kind::Choice || control.accepts(n)),"invalid choice");
+    return n;
+}
+
+inline void edit(Json& data,Option const& option,double value) {
+    auto const& control=option.control;
+    require(control.accepts(value),"invalid menu value");
+    auto& field=data[Json::json_pointer(option.path)];
+    if(control.kind==Kind::Toggle) field=value!=0;
+    else if(control.kind==Kind::Slider) field=value;
+    else field=int64_t(control.encode(value));
+}
+
+// Keep the original bytes until commit. A concurrently edited or removed file wins.
+inline void replaceFile(fs::path const& path,std::string const& original,std::string const& updated) {
+    require(updated.size()<=16*1024*1024,"settings exceed size limit");
+    auto folder=path;
+    folder+=".menu-tmp";
+    require(fs::create_directory(folder),"settings write already in progress");
+    auto temp=folder/"settings";
+    try {
+        std::ofstream out(temp,std::ios::binary);
+        out.exceptions(std::ios::failbit|std::ios::badbit);
+        out<<updated;
+        out.close();
+        require(contents(path)==original,"file changed outside the menu");
+        fs::rename(temp,path);
+    } catch(...) {
+        std::error_code ec;
+        fs::remove(temp,ec);
+        fs::remove(folder,ec);
+        throw;
+    }
+    std::error_code ec;
+    fs::remove(folder,ec);
+}
+
+struct Store {
+    fs::path directory;
+    std::map<std::string_view,std::string> originals;
+    std::array<Field,std::size(options)> fields{};
+
+    void load(std::string_view file,bool importedMobs) {
+        auto bytes=contents(directory/file);
+        auto data=bytes.empty()?Json::object():Json::parse(bytes,nullptr,true,true);
+        validate(file,data);
+        auto pending=fields;
+        for(size_t i=0;i<fields.size();++i) {
+            auto const& option=options[i];
+            if(option.file!=file) continue;
+            if(importedMobs && file=="mobs.json" && option.path!="/ragdolls"sv && option.path!="/mobTriangleShader"sv)
+                continue;
+            auto value=fieldValue(option,data);
+            // Preserve custom values outside the practical slider range.
+            pending[i]={option.control.accepts(value),value,value};
+        }
+        originals.emplace(file,std::move(bytes));
+        fields=pending;
+    }
+
+    template<class Report>
+    void open(fs::path const& dir,Report report) {
+        directory=dir;
+        fields={};
+        originals.clear();
+        bool const imported=fs::is_regular_file(dir/"mob-rules.json");
+        std::map<std::string_view,bool> seen;
+        for(auto const& option:options) {
+            std::string_view file=option.file;
+            if(!seen.emplace(file,true).second) continue;
+            try {
+                if(file=="projectiles.json") {
+                    if(!fs::is_regular_file(dir/"projectiles.bin")) continue;
+                } else if(!fs::exists(dir/file)) continue;
+                if(file=="physics_cloth_config.json" && !fs::is_directory(dir/"cloth")) continue;
+                load(file,imported);
+            } catch(std::exception const& e) {report(file,e.what());}
+        }
+    }
+
+    template<class Report>
+    size_t save(Report report) {
+        size_t written=0;
+        for(auto& [file,bytes]:originals) {
+            try {
+                Json data;
+                for(size_t i=0;i<fields.size();++i) {
+                    if(file!=options[i].file || !fields[i].dirty()) continue;
+                    if(data.is_null()) data=bytes.empty()?Json::object():Json::parse(bytes,nullptr,true,true);
+                    edit(data,options[i],fields[i].value);
+                }
+                if(data.is_null()) continue;
+                validate(file,data);
+                auto updated=data.dump(4)+"\n";
+                replaceFile(directory/file,bytes,updated);
+                bytes=std::move(updated);
+                for(size_t i=0;i<fields.size();++i)
+                    if(file==options[i].file) fields[i].saved=fields[i].value;
+                ++written;
+            } catch(std::exception const& e) {report(file,e.what());}
+        }
+        return written;
+    }
+};
+}

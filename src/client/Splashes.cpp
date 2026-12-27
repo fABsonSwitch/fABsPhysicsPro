@@ -4,6 +4,10 @@
 #include "client/ThrowableEffects.h"
 #include "client/Wearables.h"
 #include "client/Banners.h"
+#include "client/Leads.h"
+#include "client/Fishing.h"
+#include "client/PhysicsMenu.h"
+#include "LiveSettings.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisAudio.h"
 #include "client/BlockDebrisGrabInput.h"
@@ -294,6 +298,23 @@ void movementRipples(Actor& actor, bool boat, bool airborne, Vector const* recov
 
 void onTick(ll::event::ClientLevelTickEvent& event) {
     std::lock_guard lock(sceneGuard);
+    menu::Changes changes;
+    if(menu::take(changes)) {
+        auto before=settings.fabric;
+        changes.apply(settings);
+        auto const& now=settings.fabric;
+        if(before.leashPhysics!=now.leashPhysics || before.leashLength!=now.leashLength) {
+            leads::reset();
+            leads::setup(now.leashPhysics,now.leashLength);
+        }
+        fishing::tune(now.fishingLineLength);
+        banners::tune(now.bannerPhysicsRange,now.clothSmoothShading);
+        liquid::setVolume(settings.liquidSettings.liquidComputeSoundVolume);
+        if(blocksActive && settings.blocks)settings.blocks->apply(blocksClient.world.config);
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Applied {} live settings. Fishing line {} blocks, smooth banners {}, snow track range {}",
+            changes.dirty.count(),now.fishingLineLength,now.clothSmoothShading,settings.snow.snowTrackDistance);
+    }
     auto& level = event.level();
     bool const custom = hasCustomBoats();
     bool const particlesEnabled = settings.oceanParticles && settings.oceanPhysics;
@@ -417,7 +438,13 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
                    settings.pack.tickClock && settings.pack.liquid);
     bool const scan=settings.oceanPhysics || settings.debris.sprintingPhysicsParticles || sampleSnow;
-    auto actors=(scan || throwable::active())?level.getRuntimeActorList():std::vector<Actor*>{};
+    auto actors=(scan || leads::active() || fishing::active() || throwable::active())?level.getRuntimeActorList():std::vector<Actor*>{};
+    if(auto game=ll::service::getClientInstance()) {
+        if(auto* owner=game->getLocalPlayer();owner && &owner->getLevel()==&level) {
+            if(leads::active())leads::tick(*owner,dimensionHere,settings.weather,field,actors);
+            if(fishing::active())fishing::tick(*owner,dimensionHere,settings.weather,field,actors);
+        }
+    }
     banners::tick(level,dimensionHere,settings.weather,field);
     wearables::tick(level,dimensionHere,settings.weather,field);
     throwable::tick(level,dimensionHere,actors);
@@ -625,6 +652,8 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    fishing::reset();
+    leads::reset();
     banners::reset();
     wearables::reset();
     throwable::reset();

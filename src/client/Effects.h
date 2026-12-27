@@ -16,6 +16,16 @@ struct WaterEffects {
     float oceanSplashVolumeNew = 1.f;
     bool localSplashPack = false;
 };
+struct Fabric {
+    int version=1;
+    bool bannerPhysics=true;
+    float bannerPhysicsRange=48.f;
+    bool leashPhysics=true;
+    float leashLength=3.f;
+    bool fishingRodPhysics=true;
+    float fishingLineLength=12.f;
+    bool clothSmoothShading=false;
+};
 struct ClientEffects {
     bool oceanPhysics, oceanParticles;
     DebrisConfig debris;
@@ -32,8 +42,9 @@ struct ClientEffects {
     bool oceanTessellation=false;
     int oceanTessellationDistance=64;
     liquid::Settings liquidSettings{};
-    std::shared_ptr<debris::RuleBook const> blocks;
+    std::shared_ptr<debris::RuleBook> blocks;
     SnowAppearance appearance{};
+    Fabric fabric{};
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();

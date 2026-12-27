@@ -26,6 +26,7 @@ struct Settings {
             liquidComputeSoundVolume>=0 && std::isfinite(liquidComputeSoundVolume);
     }
 };
+void setVolume(float value);
 bool start(Settings const&);
 void update(Level&,WeatherScene&,bool,bool);
 void reset();

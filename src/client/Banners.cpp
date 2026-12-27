@@ -33,6 +33,8 @@ std::map<Key,Flag> flags;
 BlockSource* region{};
 std::mutex guard;
 std::atomic_bool enabled{};
+double radius=48.;
+bool smooth{};
 std::shared_ptr<ActorResourceDefinition> resource;
 Vec viewer;
 uint64_t tickId{};
@@ -80,7 +82,7 @@ bool prepare(BlockSource& source,IVanillaRenderBlockActorComponent& component,Bl
         }
         ++stats.wall;
     } else return false;
-    if(!b::active(site,viewer))return false;
+    if(!b::active(site,viewer,radius))return false;
     Key key{pos.x,pos.y,pos.z};
     if(flags.size()>=24 && !flags.contains(key))return false;
     ++stats.plain;
@@ -100,7 +102,7 @@ bool prepare(BlockSource& source,IVanillaRenderBlockActorComponent& component,Bl
     bool valid=flag.cloth.draw(partial,{&layer,1},[&](cloth::mesh::Triangle const& tri,Vec tint,float alpha){
         for(auto const& v:tri.vertices)
             batch.vertices.push_back({v.position,v.normal,tint*debris::particles::directional(v.normal),{.5,.5},alpha});
-    });
+    },smooth);
     if(!valid)return false;
     // Fit gentle curves to a single sprite. Keep both original triangles
     // when contact folds a cell too far out of its tangent plane.
@@ -204,7 +206,12 @@ void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& fi
         if(flag.initialized){++stats.steps;stats.hits+=flag.cloth.stats().worldContacts;}
     }
 }
-bool start(){
+void tune(double range,bool smoothing){
+    std::lock_guard lock(guard);
+    radius=range;smooth=smoothing;
+}
+bool start(double range,bool smoothing){
+    radius=range;smooth=smoothing;
     if(FlagPass::hook()<0)return false;
     enabled=true;return true;
 }

@@ -89,6 +89,7 @@ void draw(Level& level,LocalPlayer& player,ClientSimulation& active) {
 }
 }
 
+void setVolume(float value){volume=value;}
 bool start(Settings const& cfg) {
     sim.reset();
     useInput.clear();

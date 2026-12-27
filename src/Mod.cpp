@@ -8,6 +8,9 @@ namespace physics_pro::dropped {bool start();bool stop();}
 #include "client/ThrowableEffects.h"
 #include "client/Wearables.h"
 #include "client/Banners.h"
+#include "client/Leads.h"
+#include "client/Fishing.h"
+#include "client/PhysicsMenu.h"
 #include "client/BlockDebrisRender.h"
 #include "BlockDebrisConfig.h"
 #include "client/CameraWater.h"
@@ -34,7 +37,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.104");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.109");
         return true;
     }
     bool enable() {
@@ -76,11 +79,12 @@ public:
         } display;
         WaterEffects water;
         liquid::Settings liquids;
-        std::shared_ptr<debris::RuleBook const> blocks;
+        std::shared_ptr<debris::RuleBook> blocks;
         struct WindSound {
             int version = 1;
             float windVolume = 0.f;
         } wind;
+        Fabric fabric;
         DebrisConfig debris;
         WeatherConfig weather;
         SnowConfig snow;
@@ -91,6 +95,13 @@ public:
             auto const path = mod.getConfigDir() / "config.json";
             std::filesystem::create_directories(path.parent_path());
             // New v1 options are additive. Keep old files and user choices intact.
+            if(!ll::config::loadConfig(fabric,mod.getConfigDir()/"cloth.json") ||
+               !(fabric.bannerPhysicsRange>=0.f && fabric.bannerPhysicsRange<=512.f &&
+                 fabric.leashLength>=.1f && fabric.leashLength<=30.f &&
+                 fabric.fishingLineLength>=.1f && fabric.fishingLineLength<=30.f)) {
+                mod.getLogger().error("Invalid cloth settings. File left unchanged.");
+                return false;
+            }
             auto loadMobs=[&] {
                 using Json=nlohmann::ordered_json;
                 auto const file=mod.getConfigDir()/"mobs.json";
@@ -200,9 +211,8 @@ public:
         bool const items=std::filesystem::exists(mod.getConfigDir()/"item-masks.json");
         bool const clothPresent=std::filesystem::exists(mod.getConfigDir()/"physics_cloth_config.json");
         bool const projectilesPresent=std::filesystem::exists(mod.getConfigDir()/"projectiles.bin");
-        if ((clothPresent || projectilesPresent || items || mobs.ragdolls || config.oceanPhysics || blocks || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
-             (snow.snowPhysics && (snow.snowTracks || display.renderSnow))) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks,appearance})) {
+        leads::setup(fabric.leashPhysics,fabric.leashLength);
+        if (!startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks,appearance,fabric})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();
@@ -211,7 +221,8 @@ public:
 #endif
         if (!debris::collapse::enable()) {disable();return false;}
 #ifdef LL_PLAT_C
-        if(!banners::start()) {disable();return false;}
+        if(fabric.fishingRodPhysics && !fishing::start(fabric.fishingLineLength)) {disable();return false;}
+        if(fabric.bannerPhysics && !banners::start(fabric.bannerPhysicsRange,fabric.clothSmoothShading)) {disable();return false;}
         if(clothPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !wearables::start())) {disable();return false;}
         if(projectilesPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !throwable::start())) {disable();return false;}
         if(items && (!debris::enableRender(debris::RenderMode::Atlas) || !item_effects::start())) {disable();return false;}
@@ -219,11 +230,18 @@ public:
         if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce,mobs.mobPhysicsType,mobs.mobTriangleShader && pack.tickClock && pack.triangles,mobs.jointBlood))) {disable();return false;}
 #endif
         enableBoats();
+#ifdef LL_PLAT_C
+        menu::start(mod.getConfigDir());
+#endif
         return true;
     }
     bool disable() {
+#ifdef LL_PLAT_C
+        menu::stop();
+#endif
         if (!debris::collapse::disable()) return false;
 #ifdef LL_PLAT_C
+        if(!fishing::stop())return false;
         if(!banners::stop())return false;
         wearables::stop();
         if (!throwable::stop()) return false;

@@ -1,0 +1,28 @@
+# Client settings in ModMenuBE
+
+Open **fABs’ Physics Pro → Config** in ModMenuBE. Changes are saved when you save or close the settings screen. Controls marked **\*** need a Minecraft restart. Other settings apply at the next simulation tick, or when play resumes if the game is paused. Changing line length restarts the line simulation and leaves the hook in place. Block defaults apply to future effects and preserve per-block overrides. **Reset this tab** restores the native defaults for the visible settings on that tab. The menu is optional. Without ModMenuBE, edit the same files in the mod’s config directory while Minecraft is closed.
+
+A fresh installation has 61 controls across eight tabs. The client detects optional assets and imported settings at startup.
+
+| Tab | Controls and files |
+| --- | --- |
+| General | Sprint particles in `debris.json`. Dropped items appear with a populated `item-depths.json`. Block object limits, simulation speed and break particles use `block-debris.json`. |
+| Blocks | With `block-debris.json`, choose the default effect, range, lifetime, variance and scale. Individual block rules still apply. |
+| Mobs | Enable local death effects and triangle shading in `mobs.json`. When present, `mob-rules.json` controls the default mode, lifetime, variance, limit and joint settings. Otherwise the menu uses the mode and joint settings in `mobs.json`, including the old breakable fallback. |
+| Ocean | Waves, spray, buoyancy, targeting, tessellation and rain impacts use `config.json`, `water-effects.json`, `buoyancy.json`, `targeting.json`, `ocean-detail.json` and `surface.json`. Wave rendering depends on a compatible Arke pack. |
+| Liquids | The CPU solver uses `liquids.json`. Existing version 1 files stay at version 1. |
+| Cloth | Banners, leads and fishing lines use `cloth.json`. Wearable options appear with `physics_cloth_config.json` and a `cloth` directory. Matching models and assignments are required. |
+| Projectiles | With `projectiles.bin`, choose the model, impact and shading for snowballs, eggs and ender pearls. The first edit creates `projectiles.json` if needed. |
+| Snow | Tracks, experimental terrain and appearance use `snow.json`, `snow-render.json` and `snow-shapes.json`. Enable terrain rendering to see the simulated surface. |
+| Weather | Wind, density, opacity and weather replacement use `weather.json`, `surface.json` and `weather-overlay.json`. |
+| Sounds | Volume and pack options use `wind-audio.json`, `water-effects.json`, `liquids.json` and optionally `block-debris.json`. The local wind and splash sounds require their audio packs. |
+
+## Scope and checks
+
+The settings groups follow the supplied Fabric and Forge v190b 26.4 screens. Bedrock uses its own defaults and bounds. Some sliders use a smaller practical range than the file reader allows. A custom value outside that range stays in the file and its control is hidden. Key bindings, world collapse permissions, asset imports and individual rule tables remain outside this client menu.
+
+Only files with changed values are written. The menu checks the original file again before replacing it. If the file changed externally or a write fails, check the LeviLamina log and reopen Minecraft. A saved file retains unknown JSON fields but may change indentation and member order and lose comments.
+
+[Portable tests](../tests/physics-menu.cpp) check identifiers, categories, bounds and choice mappings. Include nlohmann/json to also exercise persistence, imported mob rule priority, old settings, nested block and projectile values, unknown fields and concurrent edits in a temporary directory. The live binding check covers 42 settings. Java wave height, speed and foam settings still depend on the exported shader profile.
+
+In a local 26.60.14 client with ModMenuBE 0.3.0, 83 controls appeared across ten tabs. A line length of 5.5 and smooth banner shading persisted through a restart. Resetting Cloth during a cast applied the default length of 12 and disabled smooth shading. The snow track distance changed from 48 to 95 and back without a world reload. All 19 backed-up files matched their initial JSON values afterward. Other controls still need individual gameplay checks.
