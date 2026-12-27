@@ -25,7 +25,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.27");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.28");
         return true;
     }
     bool enable() {
@@ -47,6 +47,10 @@ public:
             int version = 1;
             bool replaceStockPrecipitation = false;
         } overlay;
+        struct SnowDisplay {
+            int version = 1;
+            bool renderSnow = false;
+        } display;
         WaterEffects water;
         struct WindSound {
             int version = 1;
@@ -70,6 +74,10 @@ public:
             }
             if (!ll::config::loadConfig(buoyancy, mod.getConfigDir() / "buoyancy.json")) {
                 mod.getLogger().error("Cannot read version 1 buoyancy settings. File left unchanged.");
+                return false;
+            }
+            if (!ll::config::loadConfig(display, mod.getConfigDir() / "snow-render.json")) {
+                mod.getLogger().error("Invalid version 1 snow display settings. File left unchanged.");
                 return false;
             }
             if (!ll::config::loadConfig(overlay, mod.getConfigDir() / "weather-overlay.json")) {
@@ -118,8 +126,8 @@ public:
             }
         }
         if ((config.oceanPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
-             (snow.snowPhysics && snow.snowTracks)) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation})) {
+             (snow.snowPhysics && (snow.snowTracks || display.renderSnow))) &&
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();

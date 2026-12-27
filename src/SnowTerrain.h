@@ -7,6 +7,7 @@
 
 namespace physics_pro::snow_terrain {
 using namespace snow_surface;
+using snow_surface::Cell;
 
 struct Style {
     int quality=0;

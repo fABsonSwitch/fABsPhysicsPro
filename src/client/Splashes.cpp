@@ -4,6 +4,7 @@
 #include "WeatherScene.h"
 #include "WindDomain.h"
 #include "WindAudio.h"
+#include "SnowRenderer.h"
 #include "PrecipitationGate.h"
 #include "client/Effects.h"
 #include "client/CameraWater.h"
@@ -169,6 +170,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         updatePrecipitationGate(dimensionHere, settings.surface.nativePrecipitation &&
             settings.weather.weatherParticles && weatherScene.liveCount() > 0);
     if (!settings.oceanPhysics && !settings.debris.sprintingPhysicsParticles && !sampleSnow) {
+        if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
         if(camera) publishSurface(weatherScene); else clearSurface();
         return;
     }
@@ -311,6 +313,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         finishSnow(*snowDimension);
         if (tracks.collect(snowFrame)) publishSnow(snowFrame);
     }
+    if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
     if(camera) publishSurface(weatherScene); else clearSurface();
     contacts.finish();
     finishWaterActors();
@@ -326,6 +329,14 @@ void resetScene() {
         ll::mod::NativeMod::current()->getLogger().info(
             "Precipitation totals - {} views, {} replaced, {} ticks missing effects",
             stats.frames,stats.replaced,stats.missingPack);
+    }
+    if (settings.renderSnow) {
+        updateSnowRenderer(nullptr,{});
+        auto const s = snowRendererStats();
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Snow mesh - {} seen, {} replaced, skipped layout {} shape {} data {}, {} regions, mode {} vertices {} count {} indices {} metadata {}",
+            s.seen,s.replaced,s.layoutSkipped,s.shapeSkipped,s.dataSkipped,s.regions,
+            s.mode,s.positions,s.count,s.indices,s.metadata);
     }
     pickAttempted=false;
     advanceSplashAudio(0);
@@ -357,11 +368,14 @@ bool startEffects(ClientEffects config) {
     if (subscription && config.replaceStockPrecipitation && config.surface.nativePrecipitation &&
         config.weather.weatherParticles && !enablePrecipitationGate())
         ll::mod::NativeMod::current()->getLogger().warn("Stock precipitation layer remains active");
+    if (subscription && config.renderSnow && config.snow.snowPhysics &&
+        !enableSnowRenderer({config.snow.snowQuality}))
+        ll::mod::NativeMod::current()->getLogger().warn("Snow mesh unavailable on this client");
     return subscription != nullptr;
 }
 
 bool stopEffects() {
-    if(!disableWaterPick() || !disablePrecipitationGate()) return false;
+    if(!disableWaterPick() || !disablePrecipitationGate() || !disableSnowRenderer()) return false;
     auto& bus = ll::event::EventBus::getInstance();
     if (subscription && !bus.removeListener(subscription)) return false;
     subscription.reset();
