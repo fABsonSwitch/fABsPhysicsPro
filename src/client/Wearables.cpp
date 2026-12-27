@@ -1,4 +1,5 @@
 #include "Wearables.h"
+#include "WearableMask.h"
 #include "client/WearableSelection.h"
 #include "SkinCape.h"
 #include "mc/client/renderer/actor/ActorResourceDefinition.h"
@@ -28,6 +29,7 @@
 #include "mc/world/item/Item.h"
 #include "mc/client/world/actor/animation/ClientAnimationComponent.h"
 #include "mc/world/actor/animation/BoneOrientation.h"
+#include "mc/world/actor/animation/BoneTransformType.h"
 #include "mc/world/actor/RenderParams.h"
 #include "mc/client/model/models/DataDrivenGeometry.h"
 #include "mc/client/model/models/DataDrivenModel.h"
@@ -95,7 +97,9 @@ struct Mask {
 };
 std::atomic_uint64_t bonesHidden{},armorHidden{},playerFrames{};
 std::atomic_uint busy{};
-bool frameHook{},armorHook{};
+bool frameHook{},armorHook{},geometryHook{};
+std::atomic_uint64_t geometryCalls{},lateEdits{};
+std::atomic_uint64_t legEdits{},localEdits{},localRestored{},scaledMatrices{},freshMatrices{};
 Mask maskFor(Actor& actor) {
     Mask mask;
     if(!actor.isPlayer() || !actor.hasRuntimeID() || actor.isInvisible())return mask;
@@ -120,33 +124,80 @@ struct PoseScope {
         std::shared_ptr<AnimationComponent> component;
         SkeletalHierarchyIndex key;
         size_t index;
-        glm::mat4 original,masked;
+        glm::mat4 original;
+        masking::DrawScale scale;
+        glm::mat4 pin(glm::mat4 const& m) const {
+            if(scale.active)return scale.pin(original,m);
+            return masking::DrawScale::basis(m)==0.f ? original : m;
+        }
     };
+    static inline thread_local PoseScope* current{};
+    PoseScope* previous=current;
+    PoseScope(){current=this;}
     std::vector<Saved> edits;
-    void apply(Actor& actor,Mask const& mask) {
+    // A draw callback can sample the rig inside the geometry scope. Never
+    // feed the hidden draw pose back into the attachment simulation.
+    static glm::mat4 unmasked(AnimationComponent const* component,SkeletalHierarchyIndex key,
+                              size_t index,glm::mat4 const& matrix) {
+        for(auto* scope=current;scope;scope=scope->previous)
+            for(auto it=scope->edits.rbegin();it!=scope->edits.rend();++it)
+                if(it->component.get()==component && it->key==key && it->index==index)
+                    return it->pin(matrix);
+        return matrix;
+    }
+    static Vec3& localScale(BoneOrientation& bone) {
+        return *bone.mTransform->mData[size_t(BoneTransformType::Scale)];
+    }
+    void apply(Actor& actor,Mask const& mask,std::vector<BoneOrientation>* requested=nullptr) {
         if(mask.bones.empty() || !actor.mAnimationComponent)return;
         for(auto& [key,bones]:*actor.mAnimationComponent->mBoneOrientations) {
+            if(requested && requested!=&bones)continue;
             for(size_t i=0;i<bones.size();++i) {
                 auto& bone=bones[i];
-                if(!a::includesPart(mask.bones,a::visibilityPart(bone.mName->getString())))continue;
+                auto const name=masking::part(bone.mName->getString());
+                if(!a::includesPart(mask.bones,name))continue;
+                if(std::any_of(edits.begin(),edits.end(),[&](auto const& item){
+                    return item.component.get()==actor.mAnimationComponent.get() && item.key==key && item.index==i;
+                }))continue;
                 auto& matrix=*bone.mMatrix->_m;
-                auto collapsed=matrix;
-                for(unsigned j=0;j<3;++j)collapsed[j]=glm::vec4(0.f);
-                if(matrix==collapsed)continue;
-                edits.push_back({actor.mAnimationComponent,key,i,matrix,collapsed});
-                matrix=collapsed;
+                bool const leg=name=="right_leg" || name=="left_leg";
+                bool const pair=leg && a::includesPart(mask.bones,name=="right_leg"?"right_pants":"left_pants");
+                bool const overlay=name=="right_pants" || name=="left_pants" || name=="cape" ||
+                                   name=="hat" || name=="right_sleeve" || name=="left_sleeve";
+                edits.push_back({actor.mAnimationComponent,key,i,matrix,{}});
+                // A new matrix replaces the cached matrix during V2 evaluation.
+                // Change the scale input for complete leg replacements and
+                // leaf overlays only. Never shrink a torso or a held item.
+                if(requested && (pair || overlay) && edits.back().scale.shrink(localScale(bone))) {
+                    ++localEdits;
+                    if(leg)++legEdits;
+                } else {
+                    for(unsigned j=0;j<3;++j)matrix[j]=glm::vec4(0.f);
+                }
                 ++bonesHidden;
+                if(requested)++lateEdits;
             }
         }
     }
     ~PoseScope() {
-        for(auto const& edit:edits) {
+        current=previous;
+        for(auto pos=edits.rbegin();pos!=edits.rend();++pos) {
+            auto const& edit=*pos;
             auto const& component=edit.component;
             auto& rigs=*component->mBoneOrientations;
             auto it=rigs.find(edit.key);
             if(it==rigs.end() || it->second.size()<=edit.index)continue;
-            auto& matrix=*it->second[edit.index].mMatrix->_m;
-            if(matrix==edit.masked)matrix=edit.original;
+            auto& bone=it->second[edit.index];
+            auto& matrix=*bone.mMatrix->_m;
+            if(edit.scale.active) {
+                if(!edit.scale.restore(localScale(bone)))continue;
+                ++localRestored;
+                if(matrix!=edit.original) {
+                    if(masking::DrawScale::basis(matrix)<=masking::DrawScale::factor*32.f)++scaledMatrices;
+                    else ++freshMatrices;
+                }
+            }
+            matrix=edit.pin(matrix);
         }
     }
 };
@@ -160,9 +211,23 @@ LL_TYPE_INSTANCE_HOOK(ClothFrame,ll::memory::HookPriority::Normal,DataDrivenRend
         Actor* actor=entry.mActor;
         if(!actor || !actor->isPlayer())continue;
         ++playerFrames;
-        pose.apply(*actor,maskFor(*actor));
+        if(!geometryHook)pose.apply(*actor,maskFor(*actor));
     }
     return origin(data);
+}
+// The player pose is evaluated while V2 builds the frame. Hide the final
+// geometry after that evaluation, retaining its unmasked pose for cloth pins.
+LL_TYPE_INSTANCE_HOOK(ClothGeometry,ll::memory::HookPriority::Normal,ClientAnimationComponent,
+    &ClientAnimationComponent::getBoneOrientationsFromGeometry,std::vector<::BoneOrientation>&,
+    ::DataDrivenGeometry const& geometry) {
+    auto& bones=origin(geometry);
+    auto* scope=PoseScope::current;
+    if(!scope || !enabled || !visible)return bones;
+    auto* actor=mRenderParams->mActor;
+    if(!actor || !actor->isPlayer() || actor->mAnimationComponent.get()!=this)return bones;
+    ++geometryCalls;
+    scope->apply(*actor,maskFor(*actor),&bones);
+    return bones;
 }
 LL_TYPE_INSTANCE_HOOK(ClothArmor,ll::memory::HookPriority::Normal,DataDrivenModel,
     &DataDrivenModel::renderAttachableNoChecks,void,ItemStack const& item,
@@ -205,7 +270,7 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
             auto const name=a::playerPart(rawName);
             if(name!="body" && name!="head" && name!="left_arm" && name!="right_arm" &&
                name!="left_leg" && name!="right_leg")continue;
-            auto const& m=*b.mMatrix->_m;
+            auto const& m=PoseScope::unmasked(anim,index,size_t(&b-bones.data()),*b.mMatrix->_m);
             auto axis=[&](int i){return glm::dvec3{c*m[i][0]+s*m[i][2],-double(m[i][1]),s*m[i][0]-c*m[i][2]};};
             auto x=axis(0),y=axis(1),z=axis(2),o=axis(3);
             Vec sizes{glm::length(x),glm::length(y),glm::length(z)};
@@ -499,6 +564,13 @@ bool start() {
         if(!pieces.empty()) {
             if(!frameHook)frameHook=ClothFrame::hook()>=0;
             if(!frameHook)return false;
+            bool const replacements=std::any_of(catalog.begin(),catalog.end(),[](auto const& row){
+                return !row.second.hideParts.empty();
+            });
+            if(replacements) {
+                if(!geometryHook)geometryHook=ClothGeometry::hook()>=0;
+                if(!geometryHook)return false;
+            }
             if(!catalog.empty() && !armorHook)armorHook=ClothArmor::hook()>=0;
             if(!catalog.empty() && !armorHook)return false;
         }
@@ -511,12 +583,18 @@ bool start() {
 }
 bool stop() {
     bool log=enabled.exchange(false);
+    if(geometryHook && !ClothGeometry::unhook())return false;
+    geometryHook=false;
     if(armorHook && !ClothArmor::unhook())return false;
     armorHook=false;
     if(frameHook && !ClothFrame::unhook())return false;
     frameHook=false;
     if(busy.load())return false;
     std::lock_guard lock(guard);
+    if(log)ll::mod::NativeMod::current()->getLogger().info("Wearable geometry {} refreshed masks {}",
+        geometryCalls.exchange(0),lateEdits.exchange(0));
+    if(log)ll::mod::NativeMod::current()->getLogger().info("Wearable leg scales {} local {} restored {} rebuilt small {} rebuilt full {}",
+        legEdits.exchange(0),localEdits.exchange(0),localRestored.exchange(0),scaledMatrices.exchange(0),freshMatrices.exchange(0));
     if(log)ll::mod::NativeMod::current()->getLogger().info("Wearable player frames {} bone masks {} armor masks {}",
         playerFrames.exchange(0),bonesHidden.exchange(0),armorHidden.exchange(0));
     if(log) ll::mod::NativeMod::current()->getLogger().info(
