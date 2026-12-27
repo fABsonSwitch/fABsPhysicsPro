@@ -1,0 +1,200 @@
+#pragma once
+#include "DynamicBlocks.h"
+#include "BlockDebrisSprites.h"
+#include <mutex>
+
+namespace physics_pro::vegetation {
+using vines::Vec;
+using vines::Cell;
+using vines::Pose;
+using debris::draw::UV;
+using debris::particles::Sprite;
+using Key=std::array<int,3>;
+inline Key key(Cell p) {return {p.x,p.y,p.z};}
+inline Key section(Cell p) {return {p.x>>4,p.y>>4,p.z>>4};}
+inline constexpr size_t maxFaces=24,maxColumn=64,maxParts=512;
+// Only ask for hardware states on vanilla chain/lantern families. A custom
+// namespace keeps its own rule even if its short name is "chain".
+inline bool linkedBreak(dynamic_blocks::Rule const* rule) {
+    return rule && rule->type==dynamic_blocks::Type::Vine && rule->linked;
+}
+enum class Fixture : uint8_t { None,Chain,Lantern };
+inline Fixture fixture(std::string_view id) {
+    if(!id.ends_with("chain") && !id.ends_with("lantern")) return Fixture::None;
+    auto const kind=hardware::classify(id,{true,true,false,0});
+    if(kind==hardware::Kind::Chain) return Fixture::Chain;
+    if(kind==hardware::Kind::Lantern) return Fixture::Lantern;
+    return Fixture::None;
+}
+inline uint8_t blockLight(uint8_t cell,uint8_t emission) {
+    return std::min<uint8_t>(15,std::max(cell,emission));
+}
+// The first (2r+1)^2 samples cover a square of radius r exactly once.
+inline std::pair<int,int> offset(unsigned n) {
+    if(!n) return {};
+    int const r=(int(std::sqrt(double(n)))+1)/2;
+    int const i=int(n)-(2*r-1)*(2*r-1);
+    int const along=i%(2*r)-r;
+    switch(i/(2*r)) {
+    case 0:return {along,-r};
+    case 1:return {r,along};
+    case 2:return {-along,r};
+    default:return {-r,-along};
+    }
+}
+// A render thread can lag the tick thread. Keep a short grace period only
+// after this model has completed a successful submission. Fail closed when
+// the render pass explicitly rejects a batch or the source ceases to exist.
+struct Receipt {
+    uint64_t sent{},confirmed{};
+    bool ready(uint64_t tick,bool present,uint64_t displayed,int result) {
+        if(!present || result<0) {sent=confirmed=0;return false;}
+        if(sent && sent==displayed && result>0) confirmed=tick;
+        if(tick-confirmed>3) confirmed=0;
+        return confirmed!=0;
+    }
+};
+struct Vertex {Vec p;UV uv;uint32_t color=0xffffffffu;};
+struct Mesh {
+    Vec center{},size{};
+    std::vector<Sprite> quads;
+};
+inline bool same(Mesh const& a,Mesh const& b) {
+    if(a.quads.size()!=b.quads.size()) return false;
+    for(size_t i=0;i<a.quads.size();++i) {
+        auto const& x=a.quads[i];auto const& y=b.quads[i];
+        if((x.center-y.center).sq() || (x.right-y.right).sq() || (x.up-y.up).sq() ||
+           (x.color-y.color).sq() || x.halfWidth!=y.halfWidth || x.halfHeight!=y.halfHeight ||
+           x.lo.u!=y.lo.u || x.lo.v!=y.lo.v || x.hi.u!=y.hi.u || x.hi.v!=y.hi.v) return false;
+    }
+    return true;
+}
+// One particle can express an orthogonal rectangle with independent U/V.
+// Accept any starting corner, UV flip and winding. Decline the whole block
+// if even one quad would require approximating its silhouette or texture.
+inline std::optional<Mesh> capture(std::span<Vertex const> vertices) {
+    if(vertices.empty() || vertices.size()%4 || vertices.size()>4*maxFaces) return {};
+    Mesh mesh;
+    mesh.quads.reserve(vertices.size()/4);
+    vines::Box box{vertices[0].p,vertices[0].p};
+    for(size_t i=0;i<vertices.size();i+=4) {
+        UV lo{1,1},hi{};
+        Vec rgb{};
+        for(auto const& v:vertices.subspan(i,4)) {
+            if(!(v.uv.u>=0 && v.uv.u<=1 && v.uv.v>=0 && v.uv.v<=1)) return {};
+            for(int k=0;k<3;++k) if(!(v.p[k]>=-1 && v.p[k]<=2)) return {};
+            mesh.center=mesh.center+v.p;
+            box.include(v.p);
+            lo.u=std::min(lo.u,v.uv.u);lo.v=std::min(lo.v,v.uv.v);
+            hi.u=std::max(hi.u,v.uv.u);hi.v=std::max(hi.v,v.uv.v);
+            rgb=rgb+Vec{double(v.color&255),double((v.color>>8)&255),double((v.color>>16)&255)};
+        }
+        if(!(hi.u>lo.u && hi.v>lo.v)) return {};
+        Vec corner[4]{};
+        unsigned mask=0;
+        for(auto const& v:vertices.subspan(i,4)) {
+            if((v.uv.u!=lo.u && v.uv.u!=hi.u) || (v.uv.v!=lo.v && v.uv.v!=hi.v)) return {};
+            unsigned const index=unsigned(v.uv.u==hi.u)+2*unsigned(v.uv.v==hi.v);
+            corner[index]=v.p;
+            mask|=1u<<index;
+        }
+        if(mask!=15 || (corner[0]+corner[3]-corner[1]-corner[2]).sq()>1.e-9) return {};
+        auto const right=corner[1]-corner[0],up=corner[0]-corner[2];
+        if(right.sq()<1.e-8 || up.sq()<1.e-8 || std::abs(right.unit().dot(up.unit()))>1.e-4) return {};
+        Sprite sprite{(corner[0]+corner[3])*.5,right.unit(),up.unit(),right.cross(up).unit(),
+                      rgb*(1./1020.),std::sqrt(right.sq())*.5,std::sqrt(up.sq())*.5,1.,lo,hi};
+        if(!debris::particles::valid(sprite)) return {};
+        mesh.quads.push_back(sprite);
+    }
+    mesh.center=mesh.center*(1./double(vertices.size()));
+    mesh.size=box.size();
+    return mesh;
+}
+using Model=std::shared_ptr<Mesh const>;
+// The worker owns the tessellator. The tick owns permission to hide an
+// unchanged range, based on a completed render of this exact model.
+class Slot {
+    mutable std::mutex guard;
+    Model captured;
+    bool allowed{},retired{},failed{};
+public:
+    uint64_t const state;
+    std::optional<uint64_t> const alternate;
+    Fixture const kind;
+    uint8_t const emission;
+    explicit Slot(uint64_t identity,Fixture type=Fixture::None,uint8_t light=0,
+                  std::optional<uint64_t> toggle={})
+        :state(identity),alternate(toggle),kind(type),emission(light) {}
+    bool accepts(uint64_t id) const {return state==id || alternate==id;}
+    bool covers(uint64_t id) const {
+        if(!alternate || !accepts(id)) return false;
+        std::lock_guard lock(guard);
+        return allowed && !failed && !retired && captured;
+    }
+    Model read() const {
+        std::lock_guard lock(guard);
+        return retired || failed?nullptr:captured;
+    }
+    bool observe(uint64_t identity,std::optional<Mesh> next) {
+        std::lock_guard lock(guard);
+        if(retired) return false;
+        if(state!=identity || !next) {
+            failed=true;
+            allowed=false;
+            return false;
+        }
+        if(failed) return false;
+        if(!captured || !same(*captured,*next)) {
+            captured=std::make_shared<Mesh const>(std::move(*next));
+            allowed=false;
+        }
+        return allowed;
+    }
+    bool rejected() const {std::lock_guard lock(guard);return failed;}
+    bool permit(Model const& shown) {
+        std::lock_guard lock(guard);
+        bool const enable=!retired && !failed && shown && shown==captured;
+        bool const changed=allowed!=enable;
+        allowed=enable;
+        return changed;
+    }
+    bool retire() {
+        std::lock_guard lock(guard);
+        retired=true;
+        return std::exchange(allowed,false);
+    }
+};
+struct Sample {
+    Model mesh;
+    Pose before,after;
+    double scale=1.,alpha=1.;
+    uint8_t sky=15,light=0;
+    bool twoSided{};
+};
+inline bool append(debris::particles::Build& output,Sample const& part,double t) {
+    if(!part.mesh || part.mesh->quads.size()*(part.twoSided?2:1)+output.faces.size()>debris::particles::faceCap ||
+       !(t>=0 && t<=1 && part.scale>0 && part.scale<=1 && part.alpha>0 && part.alpha<=1)) return false;
+    auto const q=ragdoll::dynamics::blend(part.before.rotation,part.after.rotation,t);
+    Vec const p=part.before.position*(1.-t)+part.after.position*t;
+    auto const start=output.faces.size();
+    for(auto face:part.mesh->quads) {
+        face.center=p+q.apply((face.center-part.mesh->center)*part.scale);
+        face.right=q.apply(face.right);
+        face.up=q.apply(face.up);
+        face.normal=q.apply(face.normal);
+        face.halfWidth*=part.scale;
+        face.halfHeight*=part.scale;
+        face.sky=part.sky;face.blockLight=part.light;face.alpha=part.alpha;
+        if(!debris::particles::valid(face)) {output.faces.resize(start);return false;}
+        output.faces.push_back(face);
+        if(part.twoSided) {
+            // Terrain UV handedness and particle back-face culling are independent.
+            face.right=face.right*(-1.);
+            face.normal=face.normal*(-1.);
+            std::swap(face.lo.u,face.hi.u);
+            output.faces.push_back(face);
+        }
+    }
+    return output.faces.size()>start;
+}
+} // namespace physics_pro::vegetation

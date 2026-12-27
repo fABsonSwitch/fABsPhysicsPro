@@ -127,6 +127,7 @@ static void dynamics() {
     assert(c.advance(.05,world).steps==2 && near(c.pose(3)->position,{.5,4.5,.5}));
     world.actor=MovingBox{{{-.5,2.25,0},{.05,2.75,1}},{2,0,0}};
     assert(c.advance(.025,world).contacts>0 && c.pose(1)->position.x>.5);
+    assert(near(*c.worldPoint(0,{.5,0,.5}),*c.hookPosition()));
     world.actor.reset();
     for(int i=0;i<1000;++i) assert(c.advance(.05,world).steps==2);
     assert(near(c.pose(3)->position,{.5,4.5,.5},.01));

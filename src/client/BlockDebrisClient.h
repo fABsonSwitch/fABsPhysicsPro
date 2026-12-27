@@ -1,5 +1,6 @@
 #pragma once
 #include "BlockDebris.h"
+#include "client/Vegetation.h"
 #include "client/CameraWater.h"
 #include "DebrisFlow.h"
 #include "ll/api/event/EventBus.h"
@@ -34,7 +35,8 @@ struct Queue {
         if(e.layer()!=0 || !e.newBlock().isAir() || e.previousBlock().isAir()) return;
         auto& region=e.blockSource();
         auto const& block=e.previousBlock();
-        if(!region.getLevel().isClientSide() || block.getMaterial().mLiquid || excluded(block.getTypeName())) return;
+        if(!region.getLevel().isClientSide() || block.getMaterial().mLiquid || excluded(block.getTypeName()) ||
+           vegetation::ownsBreak(block)) return;
         auto const& p=e.pos();
         AABB local;
         auto shape=bounds(block.getBlockType().getVisualShape(block,local));

@@ -1,8 +1,11 @@
 #include "BoatRegistry.h"
+#include <chrono>
+#include <filesystem>
 #include "RagdollCapture.h"
 #include "client/ItemEffects.h"
 #include "client/ThrowableEffects.h"
 #include "client/Wearables.h"
+#include "client/Vegetation.h"
 #include "client/Banners.h"
 #include "client/Leads.h"
 #include "client/Fishing.h"
@@ -66,6 +69,24 @@ WaterContacts contacts;
 BoatWater ocean;
 ClientEffects settings{};
 bool pickAttempted{};
+// Optional single-player render-view throughput. Counts world views, not GPU presents.
+bool logViews{};
+struct ViewSample {
+    std::chrono::steady_clock::time_point start{};
+    uint64_t count{};
+    void poll() {
+        using namespace std::chrono;
+        auto now=steady_clock::now();
+        double seconds=duration<double>(now-start).count();
+        if(seconds<10.) return;
+        auto total=precipitationGateStats().frames;
+        if(start!=steady_clock::time_point{} && seconds<11. && total>count)
+            ll::mod::NativeMod::current()->getLogger().info(
+                "World views {} over {:.2f}s, {:.1f}/s",total-count,seconds,(total-count)/seconds);
+        start=now;
+        count=total;
+    }
+} viewSample;
 struct PendingSplash { SplashCue cue; int ticks; };
 std::deque<PendingSplash> sounds;
 std::uintptr_t soundDimension{};
@@ -298,6 +319,7 @@ void movementRipples(Actor& actor, bool boat, bool airborne, Vector const* recov
 
 void onTick(ll::event::ClientLevelTickEvent& event) {
     std::lock_guard lock(sceneGuard);
+    if(logViews) viewSample.poll();
     menu::Changes changes;
     if(menu::take(changes)) {
         auto before=settings.fabric;
@@ -438,13 +460,17 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
                    settings.pack.tickClock && settings.pack.liquid);
     bool const scan=settings.oceanPhysics || settings.debris.sprintingPhysicsParticles || sampleSnow;
-    auto actors=(scan || leads::active() || fishing::active() || throwable::active())?level.getRuntimeActorList():std::vector<Actor*>{};
+    bool const plants=vegetation::active();
+    auto actors=(scan || plants || leads::active() || fishing::active() || throwable::active())?level.getRuntimeActorList():std::vector<Actor*>{};
+    bool plantTick=false;
     if(auto game=ll::service::getClientInstance()) {
         if(auto* owner=game->getLocalPlayer();owner && &owner->getLevel()==&level) {
             if(leads::active())leads::tick(*owner,dimensionHere,settings.weather,field,actors);
+            if(plants) {vegetation::tick(*owner,dimensionHere,settings.weather,field,actors);plantTick=true;}
             if(fishing::active())fishing::tick(*owner,dimensionHere,settings.weather,field,actors);
         }
     }
+    if(plants && !plantTick) vegetation::reset();
     banners::tick(level,dimensionHere,settings.weather,field);
     wearables::tick(level,dimensionHere,settings.weather,field);
     throwable::tick(level,dimensionHere,actors);
@@ -652,10 +678,12 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    viewSample={};
     fishing::reset();
     leads::reset();
     banners::reset();
     wearables::reset();
+    vegetation::reset();
     throwable::reset();
     item_effects::reset();
     ragdoll::native::reset();
@@ -805,6 +833,9 @@ void resetScene() {
 }
 
 bool startEffects(ClientEffects config) {
+    std::error_code ec;
+    logViews=config.replaceStockPrecipitation && std::filesystem::is_regular_file(
+        ll::mod::NativeMod::current()->getConfigDir()/"sample-views.enabled",ec);
     settings = config;
     if(settings.renderSnow && settings.snow.snowPhysics)
         snowDensity=snow_terrain::SnowModulation(settings.snow.snowQuality==0 ? 2 : 4);

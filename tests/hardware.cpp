@@ -1,5 +1,6 @@
 #include "Hanging.h"
 #include "Hinges.h"
+#include "HardwareCapture.h"
 #include <cassert>
 #include <cstdio>
 using namespace physics_pro::hardware;
@@ -176,7 +177,72 @@ static void doors() {
     assert(leaf.detach({},loose,{.5f}) && loose.motion().remaining()==5.5f && !loose.motion().anchor());
     assert(!loose.setOpen({},true) && loose.advance(.025,scene).contacts>0);
 }
+static capture::Model panel(Box shape) {
+    // Opposite complete local faces give the same captured box as a full
+    // six-quad leaf with its shared top/bottom culled.
+    auto mesh=std::make_shared<physics_pro::vegetation::Mesh>();
+    auto const s=shape.size();
+    mesh->center=shape.center();
+    mesh->size=s;
+    for(int side:{-1,1}) {
+        physics_pro::vegetation::Sprite f{};
+        f.center=shape.center()+Vec{0,0,s.z*side*.5};
+        f.right={1,0,0};f.up={0,1,0};
+        f.halfWidth=s.x*.5;f.halfHeight=s.y*.5;
+        mesh->quads.push_back(f);
+    }
+    return mesh;
+}
+static void captures() {
+    for(auto kind:{Leaf::Door,Leaf::Trapdoor}) for(auto facing:{Facing::North,Facing::South,Facing::East,Facing::West})
+    for(bool side:{false,true}) for(bool opened:{false,true}) {
+        auto const door=kind==Leaf::Door;
+        LeafState const bind{kind,facing,opened,door && side,!door && side};
+        auto current=bind;
+        current.open=!opened;
+        auto const g=geometry(bind),target=geometry(current);
+        assert(capture::matches(g,capture::expected(bind)));
+        auto half=g;
+        if(door) half.max.y=1.;
+        auto face=panel(half);
+        std::array<capture::Model,2> models{face,face};
+        auto measured=capture::bounds(std::span{models}.first(door?2:1));
+        assert(measured && capture::matches(*measured,g));
+        auto upright=bind;
+        upright.open=true;
+        auto inferred=capture::resolve(kind,opened,bind.right,bind.top,*measured,geometry(upright));
+        assert(inferred && inferred->facing==facing);
+        if(!door && !opened) assert(!capture::resolve(kind,opened,false,bind.top,g));
+        auto const h=hinge(bind);
+        auto const q=rotation(h.axis,h.opening*(opened?-1.:1.));
+        Vec const origin{32,-10,-72};
+        for(unsigned i=0;i<(door?2u:1u);++i) {
+            Vec from=g.center(),to=target.center();
+            if(door) from.y=to.y=.5+double(i);
+            auto first=capture::relative({origin+g.center(),{}},bind,current.open,g.center(),to);
+            auto end=capture::relative({origin+target.center(),q},bind,current.open,g.center(),to);
+            assert(near(first.position,origin+from) && near(end.position,origin+to));
+            assert(near(end.rotation.apply({1,0,0}),{1,0,0}));
+            assert(near(first.rotation.apply(to-h.pivot),from-h.pivot));
+        }
+    }
+    assert(!capture::bounds({}));
+    auto a=panel({{0,0,0},{1,1,.1875}}),b=panel({{0,0,.8125},{1,1,1}});
+    assert(!capture::bounds(std::array{a,b}) && !capture::bounds(std::array{a,capture::Model{}}));
+    assert(!capture::resolve(Leaf::Door,false,false,false,{}));
+    assert(capture::signRotation(180)==8 && capture::signRotation(-90)==12 && capture::signRotation(360)==0);
+    assert(!capture::signRotation(NAN) && !capture::signRotation(84));
+    Vec center{10000.5,74.5,-6111.5},camera{9998.25,76.,-6109.1};
+    capture::SignDraw sign{99,center,{center,{}},{center+Vec{0,.1,.25},rotation(Axis::X,.4)}};
+    auto t=capture::transform(sign,99,1.,camera);
+    assert(t && near(t->translation+t->rotation.apply(center-camera),sign.after.position-camera));
+    Vec const letter{.25,.125,.03};
+    assert(near(t->translation+t->rotation.apply(center+letter-camera),
+                sign.after.position-camera+sign.after.rotation.apply(letter)));
+    assert(!capture::transform(sign,18,1.,camera) && !capture::transform(sign,99,1.1,camera));
+    assert(!capture::transform(sign,99,.5,{}));
+}
 int main() {
-    names();suspensions();signs();doors();
+    names();suspensions();signs();doors();captures();
     std::puts("Chains, lanterns, signs and all 32 hinged state transitions passed");
 }

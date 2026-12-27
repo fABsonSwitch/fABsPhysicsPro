@@ -180,9 +180,9 @@ class Chain {
             b.pose.position=b.pose.position+b.v*dt;
             b.pose.rotation.advance(b.w,dt);
         }
-        // Limit cumulative extension on tall plants, while leaving contacts
-        // in charge when an obstacle blocks the projection.
-        if(!released && hits.empty()) for(size_t i=0;i<size();++i) {
+        // The root is kinematic even if a different segment is in contact.
+        // It never contributes a contact row. Leave obstructed limbs to the solver.
+        if(!released) for(size_t i=0;i<(hits.empty()?size():size_t(1));++i) {
             auto const& a=parent(i);
             auto& b=parts[i].body;
             auto const& j=parts[i].joint.link.joint;

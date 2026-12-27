@@ -7,6 +7,7 @@ namespace physics_pro::dropped {bool start();bool stop();}
 #include "client/ItemEffects.h"
 #include "client/ThrowableEffects.h"
 #include "client/Wearables.h"
+#include "client/Vegetation.h"
 #include "client/Banners.h"
 #include "client/Leads.h"
 #include "client/Fishing.h"
@@ -37,7 +38,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.109");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.115");
         return true;
     }
     bool enable() {
@@ -223,6 +224,8 @@ public:
 #ifdef LL_PLAT_C
         if(fabric.fishingRodPhysics && !fishing::start(fabric.fishingLineLength)) {disable();return false;}
         if(fabric.bannerPhysics && !banners::start(fabric.bannerPhysicsRange,fabric.clothSmoothShading)) {disable();return false;}
+        if(!vegetation::start(mod.getConfigDir()/"dynamic-blocks.json") ||
+           (vegetation::active() && !debris::enableRender(debris::RenderMode::Atlas))) {disable();return false;}
         if(clothPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !wearables::start())) {disable();return false;}
         if(projectilesPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !throwable::start())) {disable();return false;}
         if(items && (!debris::enableRender(debris::RenderMode::Atlas) || !item_effects::start())) {disable();return false;}
@@ -244,6 +247,7 @@ public:
         if(!fishing::stop())return false;
         if(!banners::stop())return false;
         wearables::stop();
+        if(!vegetation::stop())return false;
         if (!throwable::stop()) return false;
         if (!item_effects::stop()) return false;
         if (!dropped::stop()) return false;
