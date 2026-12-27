@@ -14,6 +14,27 @@ int main() {
     assert(!crossesWater({2.,64.,-1.5},{2.,62.,0.5},target));
     assert(!crossesWater({2.,64.,-1.5},{2.,-100.,-1.5},target));
     assert(!crossesWater({2.,64.,-1.5},{2.,NAN,-1.5},target));
+    // Isolate the precipitation gate from weather density and collision timing.
+    auto rainTest=[](float amount,float pick,bool enabled,bool drops) {
+        WeatherScene pool;
+        pool.begin(1);
+        SurfaceConfig settings;
+        settings.oceanRipples=enabled;
+        settings.oceanRainPuddleAmount=amount;
+        settings.oceanRainDropParticles=drops;
+        auto random=[pick](){return pick;};
+        assert(pool.launch(Precipitation::Rain,{0,63.,0},{0,-1.,0},settings,random));
+        bool splashed=false;
+        pool.advance({0,64.,0},settings,true,
+            [](Vector,Vector){return WeatherHit::Water;},random,[&](Vector){splashed=true;});
+        assert(pool.liveCount()==0 && splashed==drops);
+        return pool.ripples().size();
+    };
+    assert(rainTest(0.f,0.f,true,false)==0);
+    assert(rainTest(.5f,.499f,true,false)==1);
+    assert(rainTest(.5f,.5f,true,true)==0);
+    assert(rainTest(1.f,.999f,true,true)==1);
+    assert(rainTest(1.f,.25f,false,true)==0);
     WeatherScene scene;
     WindDomain wind;
     WeatherBudget budget;

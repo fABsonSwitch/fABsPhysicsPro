@@ -35,3 +35,9 @@ Seven compute stages select and schedule layers, deposit additive impulses and u
 In dev.34 the 128 FFT export with a 512 ripple grid and private effects pack loaded under Bliss 3LR. Two wet explosions and one air explosion produced three notifications and two accepted water events. Water generated 3,600 droplets in total and sent all 3,600. A broad plume was visible on both submerged blasts. The air control showed ordinary explosion smoke alone. The HUD displayed 25 FPS before and after the second plume. This does not capture short frame stalls.
 
 The emitter accepts up to four sources per tick and samples up to 2,000 droplets across those sources. It also limits world reads and shape queries. Water effects for simultaneous or partially unloaded blasts can therefore differ. Layer transitions and the final on-screen impulse texture still need separate checks.
+
+### Active texture check, 27 December 2026
+
+Dev.44 and a private Bliss 3LR test export displayed the three existing 512² ripple fields in the final pass at 3440×1440. Colour sign and gain were changed only in the diagnostic strip. In the ocean layer, thunder produced distinct expanding rings followed by overlap. After clearing, the remaining waves faded to an inactive field. Boat travel and reversal produced moving rings. A submerged explosion produced a large separate ring with visible spray. The air control produced smoke and left the field inactive. A diving player produced a centred impulse, followed by a moving source while swimming.
+
+The client recorded two explosion events, one wet, 867 packets, one unmatched layer, zero over budget and zero missing effects. The unmatched input has no identified source. The observation establishes texture updates, not a pixel comparison of the scene or a live test of stacked pools. [Storm tests](../tests/storm.cpp) also exercise zero and full rain probabilities, the strict 0.5 threshold, disabling ripples and independent splash selection.
