@@ -13,14 +13,16 @@ namespace physics_pro::liquid {
 // spawn batches via flow. No environmental water scans or vanilla overrides.
 class ClientFlowAudio {
     uintptr_t world{};
-    static void play(FlowCue const& cue) {
+    void play(FlowCue const& cue) {
         auto client=ll::service::getClientInstance();
         if(!client) return;
         auto engine=client->getSoundEngine();
         auto const p=cue.position;
-        engine->play(eventName,Vec3{float(p.x),float(p.y),float(p.z)},cue.volume,cue.pitch,std::nullopt);
+        if(engine->play(eventName,Vec3{float(p.x),float(p.y),float(p.z)},cue.volume,cue.pitch,std::nullopt)!=0)
+            ++started;
     }
 public:
+    uint64_t started{};
     FlowAudio flow;
     static Vector listener(Vector eye) {
         auto client=ll::service::getClientInstance();
@@ -30,17 +32,18 @@ public:
     }
     void levelTick(uintptr_t dimension,std::optional<Vector> camera={}) {
         if(dimension!=world || !dimension) {
+            started=0;
             flow.clear();
             world=dimension;
         }
-        if(dimension) flow.levelTick(play,camera);
+        if(dimension) flow.levelTick([this](FlowCue const& cue){play(cue);},camera);
     }
     size_t step(Backend state,Vector eye,float volume=1.f,float seconds=timeStep) {
         if(!world) return 0;
         static thread_local std::minstd_rand generator{std::random_device{}()};
         return flow.advance(seconds,state,eye,volume,[] {
             return std::generate_canonical<float,24>(generator);
-        },play);
+        },[this](FlowCue const& cue){play(cue);});
     }
     void reset() {levelTick(0);}
 };

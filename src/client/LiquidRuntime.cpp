@@ -119,10 +119,17 @@ bool start(Settings const& cfg) {
 }
 void reset() {
     useInput.clear();
+    if(sim && generated) {
+        auto const& audio=sim->flowAudio();
+        auto const& count=audio.flow.stats;
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Liquid audio nearby {} delayed {} out of range {} moved away {} started {}",
+            count.close,count.delayed,count.outOfRange,count.movedAway,audio.started);
+    }
     if(sim) sim->clear();
     if(actions || generated)
         ll::mod::NativeMod::current()->getLogger().info(
-            "Liquid actions {} generated {} drawn {} retired {} contacts {} cues {}",
+            "Liquid actions {} generated {} drawn {} retired {} fluid contacts {} cues {}",
             actions,generated,drawn,retired,contacts,sounds);
     if(actions || hookUses)
         ll::mod::NativeMod::current()->getLogger().info(

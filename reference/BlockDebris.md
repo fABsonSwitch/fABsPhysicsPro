@@ -12,6 +12,8 @@ The extended form is `client.tick(player, configure, onEntry)`. The configuratio
 
 ## Java evidence
 
+The v190b PhysicsUpdater returns an empty mesh list for BaseFireBlock before model lookup. Removing fire or soul fire produces no rigid fragments. Campfires, burning solid blocks and unrelated namespaced blocks retain their normal debris rules.
+
 The supplied Fabric and Forge 26.4 v190b archives match byte for byte for PhysicsUpdater, BlockSetting, BlockPhysicsType, BasicRigidBody, DynamicsWorld, IRigidBody, ConvexRigidBody, PhysicsEntity, PhysicsMod and all 33 fracture OBJ files. PhysicsWorld differs between loaders. Its inspected mesh-spawn method has the same instructions with a different constant-pool index. Both StarterClient variants create the ordinary material with static and dynamic friction 1 and restitution 0.
 
 - The inspected Fabric settings use 10,000 maximum objects, a 96-block range, playback 1, gravity (0, −9.81, 0) and buoyancy (0, 2, 0) for all three dimensions. PhysicsWorld passes a 25 ms step to DynamicsWorld. BasicRigidBody disables gravity while submerged, adds the configured buoyancy and 4.6 times the flow, and applies linear and angular damping 2.355. A present ocean force overrides the ordinary test. Its nonnegative Y indicates immersion. The extra force per unit mass is buoyancy times wave Y with horizontal components reduced by three times wave X and Z. First water entry above 4.52 blocks/s vertically is eligible for effects.

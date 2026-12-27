@@ -54,7 +54,7 @@ inline bool inRange(Vec eye,Vec block,double range) {
 }
 inline bool excluded(std::string_view name) {
     if(name.starts_with("minecraft:")) name.remove_prefix(10);
-    return name.empty() || name=="air" || name=="tnt" || name=="piston_head" ||
+    return name.empty() || name=="air" || name=="fire" || name=="soul_fire" || name=="tnt" || name=="piston_head" ||
         name=="piston_arm_collision" || name=="sticky_piston_arm_collision" ||
         name=="moving_block" || name=="barrier" || name=="structure_void";
 }

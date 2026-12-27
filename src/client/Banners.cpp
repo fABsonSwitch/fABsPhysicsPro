@@ -2,6 +2,7 @@
 #include "Banners.h"
 #include "Performance.h"
 #include "ClothBanner.h"
+#include "BannerPatternReader.h"
 #include "BlockDebrisWindClient.h"
 #include "BlockDebrisClient.h"
 #include "BlockDebrisParticles.h"
@@ -26,7 +27,9 @@ using Key=std::array<int,3>;
 struct Flag {
     b::Placement site;
     b::Banner cloth;
-    unsigned color;
+    motifs::Signature signature;
+    std::unique_ptr<motifs::Design> design;
+    uint64_t nextRead{};
     uint64_t seen{};
     bool initialized{};
 };
@@ -41,16 +44,9 @@ std::shared_ptr<ActorResourceDefinition> resource;
 Vec viewer;
 uint64_t tickId{};
 debris::native::Terrain terrain;
-struct Stats {uint64_t plain{},pattern{},hits{},steps{},submitted{},failed{},wind{},wall{};} stats;
+struct Stats {uint64_t plain{},pattern{},patternReady{},patternReads{},hits{},steps{},submitted{},failed{},wind{},wall{};} stats;
 void clear(){flags.clear();resource.reset();region=nullptr;tickId=0;}
 
-Vec dye(unsigned index) {
-    // Bedrock banner dye 0 is ink black. Java CommonColors starts at white.
-    static constexpr unsigned palette[]={0xf9fffe,0xf9801d,0xc74ebd,0x3ab3da,0xfed83d,0x80c71f,0xf38baa,0x474f52,
-        0x9d9d97,0x169c9c,0x8932b8,0x3c44aa,0x835432,0x5e7c16,0xb02e26,0x1d1d21};
-    auto rgb=palette[15-index];
-    return Vec{double(rgb>>16),double((rgb>>8)&255),double(rgb&255)}*(1./255.);
-}
 void beam(Batch& batch,cloth::Pose const& pose,Vec lo,Vec hi) {
     Vec p[8];
     for(int i=0;i<8;++i)p[i]=pose.apply(Vec{i&1?hi.x:lo.x,i&2?hi.y:lo.y,i&4?hi.z:lo.z}*(1./16.));
@@ -67,7 +63,8 @@ bool prepare(BlockSource& source,IVanillaRenderBlockActorComponent& component,Bl
     if(!region || &region->getDimension()!=&source.getDimension() || !resource || !(partial>=0. && partial<=1.))return false;
     auto const& actor=static_cast<BannerBlockActor const&>(component.getBlockActor());
     unsigned color=actor.mBaseColor;
-    if(!actor.mPatterns->empty() || color>15 || actor.mBannerType!=BannerBlockType::Default) {
+    auto const signature=motifs::identify(color,actor.mPatterns.get(),actor.mColors.get());
+    if(!signature || actor.mBannerType!=BannerBlockType::Default) {
         ++stats.pattern;return false;
     }
     b::Placement site{pos.x,pos.y,pos.z};
@@ -87,10 +84,18 @@ bool prepare(BlockSource& source,IVanillaRenderBlockActorComponent& component,Bl
     if(!b::active(site,viewer,radius))return false;
     Key key{pos.x,pos.y,pos.z};
     if(flags.size()>=flagLimit && !flags.contains(key))return false;
-    ++stats.plain;
     auto& flag=flags[key];
+    if(flag.signature!=*signature) {
+        flag.signature=*signature;
+        flag.design.reset();
+        flag.nextRead=0;
+    }
     if(flag.site.mount!=site.mount || flag.site.rotation!=site.rotation)flag.initialized=false;
-    flag.site=site;flag.seen=tickId;flag.color=color;
+    flag.site=site;flag.seen=tickId;
+    if(signature->count) {
+        if(!flag.design){++stats.pattern;return false;}
+        ++stats.patternReady;
+    } else ++stats.plain;
     if(!flag.initialized)return false;
     batch.definition=resource;batch.triangulated=false;batch.solid=true;
     auto pole=b::beamPose(site);
@@ -98,7 +103,7 @@ bool prepare(BlockSource& source,IVanillaRenderBlockActorComponent& component,Bl
         beam(batch,pole,b::post.min,b::post.max);
         beam(batch,pole,b::rail.min,b::rail.max);
     } else beam(batch,pole,{-10,-20.5,9.5},{10,-18.5,11.5});
-    b::Layer layer{0,dye(color)};
+    b::Layer layer{0,flag.design ? Vec{1,1,1}:motifs::tint(motifs::dye(color))};
     auto start=batch.vertices.size();
     bool valid=flag.cloth.draw(partial,{&layer,1},[&](cloth::mesh::Triangle const& tri,Vec tint,float alpha){
         for(auto const& v:tri.vertices)
@@ -127,6 +132,7 @@ bool prepare(BlockSource& source,IVanillaRenderBlockActorComponent& component,Bl
         v[2].position=v[4].position=center+x-y;
         v[5].position=center-x-y;
     }
+    if(flag.design && !flag.design->paint(batch.vertices,start))return false;
     // Bedrock culls the back of an emitter-oriented sprite. Only cloth
     // needs an opposite winding: the wooden beams are closed boxes.
     auto const end=batch.vertices.size();
@@ -178,8 +184,21 @@ void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& fi
     auto scene=terrain.begin(source);
     static WindNoise const noise(windSeed("overworld"));
     debris::wind::Reader wind(*player,dim,config,field);
+    unsigned reads=0;
     for(auto& [key,flag]:flags) {
         auto const& at=flag.site;
+        if(flag.signature.count) {
+            if(flag.nextRead<=tickId && reads<2) {
+                ++reads;++stats.patternReads;
+                flag.design.reset();
+                try {
+                    if(auto group=client->getTextureGroup())
+                        flag.design=readDesign(source,BlockPos(at.x,at.y,at.z),flag.signature,*group);
+                } catch(std::exception const&) {}
+                flag.nextRead=tickId+(flag.design?200:20);
+            }
+            if(!flag.design)continue;
+        }
         if(!flag.initialized && !flag.cloth.initialize(at))continue;
         b::Environment env;
         env.gameTime=level.getCurrentTick().tickID;
@@ -227,6 +246,8 @@ bool stop(){
     ll::mod::NativeMod::current()->getLogger().info(
         "Banner plain {} wall {} pattern kept {} steps {} wind {} world {} draws {} rejected {}",
         stats.plain,stats.wall,stats.pattern,stats.steps,stats.wind,stats.hits,stats.submitted,stats.failed);
+    if(stats.patternReads) ll::mod::NativeMod::current()->getLogger().info(
+        "Banner pattern reads {} ready passes {}",stats.patternReads,stats.patternReady);
     clear();stats={};
     return true;
 }

@@ -57,6 +57,7 @@ int main() {
     for(int x:{10,11,16,17}) assert(f.add({x,0,0}));
     f.accepted({11,0,0},512);
     assert(step()==3 && played.size()==1 && f.waitingCount()==2 && played[0].position.x==10.5);
+    assert(f.stats.close==1 && f.stats.delayed==2 && f.stats.outOfRange==1);
     for(int i=0;i<4;++i) f.levelTick(play);
     assert(played.size()==1);
     f.levelTick(play);
@@ -88,6 +89,7 @@ int main() {
     assert(step(Backend::Ready,1,1)==1 && f.waitingCount()==1);
     for(int i=0;i<7;++i) f.levelTick(play,Vector{-3.5,.5,.5});
     assert(!f.waitingCount() && played.size()==1);
+    assert(f.stats.movedAway==1 && f.stats.delayed==1 && !f.stats.outOfRange);
     f.clear();
     for(int x:{31,32,33}) f.add({x,0,0});
     f.accepted({31,0,0},512);

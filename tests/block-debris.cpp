@@ -84,6 +84,15 @@ int main() {
     w.clear();e.model.max.y=1;
     assert(spawn(Mode::Crumbled).spawned>=29);
     assert(spawn(Mode::Off).spawned==0);
+    for(auto name : {"minecraft:fire","fire","minecraft:soul_fire","soul_fire"}) {
+        e.name=name;
+        assert(spawn(Mode::Fractured).skipped==1);
+    }
+    for(auto name : {"minecraft:campfire","minecraft:soul_campfire","custom:fire","custom:soul_fire"}) {
+        e.name=name;
+        w.clear();
+        assert(spawn(Mode::Blocky).spawned==1);
+    }
     e.name="minecraft:tnt";
     assert(spawn(Mode::Blocky).skipped==1);
     e.name="minecraft:stone";

@@ -93,6 +93,7 @@ public:
         return stick(player.getSelectedItem()) || stick(player.getOffhandSlot());
     }
     explicit ClientSimulation(Config cfg=clientDefaults()):solver(cfg) {}
+    ClientFlowAudio const& flowAudio() const {return audio;}
     float baseRadius() const {return solver.settings().radius;}
     void setGravity(V value) {solver.setGravity(value);}
     void clear() {

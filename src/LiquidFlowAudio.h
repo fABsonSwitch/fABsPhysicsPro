@@ -47,6 +47,9 @@ inline bool audible(FlowCue const& cue,double distance) {
     return distance<=16.*std::max(1.f,cue.volume);
 }
 enum class Backend { Waiting, Ready, Unsupported, Failed };
+struct FlowStats {
+    uint64_t close{},delayed{},outOfRange{},movedAway{};
+};
 class FlowAudio {
     // Bounded client-only snapshot. One owner for source and timing changes.
     std::array<BlockKey,256> sources{};
@@ -57,12 +60,13 @@ class FlowAudio {
     double cooldown=0;
     bool anchored=false;
 public:
+    FlowStats stats{};
     size_t activeCount() const {return active;}
     std::span<BlockKey const> activeSources() const {return {sources.data(),active};}
     size_t waitingCount() const {return queued;}
     uint32_t pendingCount() const {return pending;}
     double remaining() const {return cooldown;}
-    void clear() {active=queued=pending=0; cooldown=0.; anchored=false;}
+    void clear() {stats={};active=queued=pending=0; cooldown=0.; anchored=false;}
     bool add(BlockKey key) {
         if(!key.valid()) return false;
         for(size_t i=0;i<active;++i) if(sources[i]==key) return true;
@@ -109,9 +113,15 @@ public:
             float const pitch=.92f+.16f*draw;
             double const distance=flowDistance(p,eye);
             FlowCue const cue{p,gain,pitch};
-            if(!std::isfinite(distance) || distance>INT32_MAX || !audible(cue,distance)) continue;
-            if(distance<=10.) play(cue);
-            else if(queued<scheduled.size()) scheduled[queued++]={cue,int((distance/40.)*20.)};
+            if(!std::isfinite(distance) || distance>INT32_MAX || !audible(cue,distance)) {
+                ++stats.outOfRange;
+                continue;
+            }
+            if(distance<=10.) {++stats.close;play(cue);}
+            else if(queued<scheduled.size()) {
+                ++stats.delayed;
+                scheduled[queued++]={cue,int((distance/40.)*20.)};
+            }
             else continue;
             ++dispatched;
         }
@@ -125,6 +135,7 @@ public:
             auto item=scheduled[i];
             if(--item.ticks>0) scheduled[keep++]=item;
             else if(!listener || audible(item.cue,flowDistance(item.cue.position,*listener))) play(item.cue);
+            else ++stats.movedAway;
         }
         queued=keep;
     }

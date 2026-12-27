@@ -98,12 +98,15 @@ class Solver {
     Kernels kernel;
     BlockKey anchor{};
     uint32_t cursor=0,sequence=0,segment=0,pending=0,overwritten=0;
-    struct Node {BlockKey key;int next;float lambda;V delta;uint32_t begin,end;};
+    struct Node {BlockKey key;int slot;float lambda;V delta;uint32_t begin,end;};
     // Density and correction read identical positions within one iteration.
     // Reuse the exact accepted gradients and artificial-pressure terms, not
     // stale cell membership after the next position update.
     struct Neighbor {int index; V gradient; float artificial;};
-    static constexpr size_t neighborLimit=262144;
+    // Cache the complete 192-term correction for a full native CPU budget.
+    // This storage grows with actual overlap, never with the requested cap.
+    static constexpr int stencilLimit=4096;
+    static constexpr size_t neighborLimit=size_t(stencilLimit)*192;
     std::vector<Neighbor> neighbors;
     VoxelFrame voxelFrame;
     std::vector<Particle> particles;
@@ -143,26 +146,79 @@ class Solver {
     BlockKey gridCell(V p) const {
         return cell({p.x/kernel.h,p.y/kernel.h,p.z/kernel.h});
     }
+    // The hash chains now contain occupied cells, not individual particles.
+    // Compute each cell's set of nonempty neighbors once. Neighbors are always
+    // visited z/y/x, then in ascending particle order within that cell.
+    struct Cell {
+        BlockKey key;
+        int next;
+        unsigned begin,end;
+    };
+    struct Visit {unsigned begin,end; unsigned char x,y,z;};
+    struct Stencil {
+        unsigned count;
+        Visit visits[27];
+    };
+    struct Packed {
+        V p;int index;
+    };
+    std::vector<Cell> cells;
+    std::vector<Stencil> stencils;
+    std::vector<Packed> packed;
+    int findCell(BlockKey key) const {
+        for(int j=head[bucket(key)];j>=0;j=cells[j].next)
+            if(cells[j].key==key) return j;
+        return -1;
+    }
     void index() {
         size_t n=64;
         while(n<particles.size()*4) n*=2;
         head.assign(n,-1);
         grid.resize(particles.size());
+        if(cells.size()<particles.size()) cells.resize(particles.size());
+        int used=0;
+        packed.resize(particles.size());
         for(int i=int(particles.size())-1;i>=0;--i) {
-            auto const& p=particles[i];
-            if(p.life<=0) continue;
             auto& g=grid[i];
-            g.key=gridCell(p.position);
-            auto& first=head[bucket(g.key)];
-            g.next=first;first=i;
+            g.key=gridCell(particles[i].position);
+            int idx=findCell(g.key);
+            if(idx<0) {
+                auto& first=head[bucket(g.key)];
+                idx=used++;
+                auto& slot=cells[idx];
+                slot.key=g.key;slot.next=first;slot.end=0;
+                first=idx;
+            }
+            g.slot=idx;
+            ++cells[idx].end;
+        }
+        // Prefix sums give exclusive ends. Scatter backwards to retain the
+        // original ascending order within each cell and the exact float sums.
+        unsigned at=0;
+        for(int i=0;i<used;++i) {
+            auto& slot=cells[i];
+            at+=slot.end;
+            slot.begin=slot.end=at;
+        }
+        for(int i=int(particles.size())-1;i>=0;--i)
+            packed[--cells[grid[i].slot].begin]={particles[i].position,i};
+        auto const cached=std::min(stencilLimit,used);
+        if(stencils.size()<size_t(cached)) stencils.resize(cached);
+        for(int i=0;i<cached;++i) {
+            auto const& slot=cells[i];
+            auto& stencil=stencils[i];
+            stencil.count=0;
+            for(int z=0;z<3;++z) for(int y=0;y<3;++y) for(int x=0;x<3;++x) {
+                auto const index=findCell(plus(slot.key,{x-1,y-1,z-1}));
+                if(index>=0)
+                    stencil.visits[stencil.count++]={cells[index].begin,cells[index].end,uint8_t(x),uint8_t(y),uint8_t(z)};
+            }
         }
     }
     template<class Fn>
     void nearParticles(size_t i,Fn fn) const {
         V const p=particles[i].position;
         auto const q=gridCell(p);
-        // Both Java pressure stages reject cells outside the support sphere
-        // even after the previous iteration has shifted their particles.
         float dist[3][3]{};
         int const coord[]={q.x,q.y,q.z};
         for(int axis=0;axis<3;++axis) for(int dir=0;dir<3;++dir) {
@@ -171,16 +227,32 @@ class Solver {
             dist[axis][dir]=d*d;
         }
         int visited=0;
-        for(int z=-1;z<=1;++z) for(int y=-1;y<=1;++y) for(int x=-1;x<=1;++x) {
-            if(dist[0][x+1]+dist[1][y+1]+dist[2][z+1]>=kernel.h2) continue;
-            BlockKey const target=plus(q,{x,y,z});
-            for(int j=head[bucket(target)];j>=0;j=grid[j].next) {
-                if(size_t(j)==i || grid[j].key!=target) continue;
-                V const r=p-particles[j].position;
+        auto visit=[&](unsigned first,unsigned last) {
+            for(unsigned k=first;k<last;++k) {
+                auto const j=packed[k].index;
+                if(size_t(j)==i) continue;
+                V const r=p-packed[k].p;
                 float const d=r.square();
                 if(d>=kernel.h2) continue;
                 fn(j,r,d);
-                if(++visited>=192) return;
+                if(++visited>=192) return false;
+            }
+            return true;
+        };
+        // The pressure correction or collision sweep may have moved this
+        // particle. Query the new center against the *original* index.
+        int const idx=q==grid[i].key?grid[i].slot:findCell(q);
+        if(idx>=0 && idx<stencilLimit) {
+            auto const& slot=stencils[idx];
+            for(unsigned k=0;k<slot.count;++k) {
+                auto const& h=slot.visits[k];
+                if(dist[0][h.x]+dist[1][h.y]+dist[2][h.z]<kernel.h2 && !visit(h.begin,h.end)) return;
+            }
+        } else {
+            for(int z=0;z<3;++z) for(int y=0;y<3;++y) for(int x=0;x<3;++x) {
+                if(dist[0][x]+dist[1][y]+dist[2][z]>=kernel.h2) continue;
+                int const j=findCell(plus(q,{x-1,y-1,z-1}));
+                if(j>=0 && !visit(cells[j].begin,cells[j].end)) return;
             }
         }
     }
@@ -299,6 +371,8 @@ public:
         if(particles.empty()) return result;
         index();
         for(int iteration=0;iteration<2;++iteration) {
+            // Keep the Java step's cell membership, refresh only positions.
+            if(iteration) for(auto& item:packed) item.p=particles[item.index].position;
             pressure();
             for(size_t i=0;i<particles.size();++i) {
                 auto& p=particles[i];
