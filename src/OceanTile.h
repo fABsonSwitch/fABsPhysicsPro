@@ -23,6 +23,11 @@ class OceanTile {
     std::uintptr_t owner{};
     std::array<unsigned,side> rows{};
     std::array<unsigned char,span*span> columns{};
+    // Each entry certifies a horizontal search for one vertex X and world row.
+    // A later vertex on the same X can extend the radius without rescanning it.
+    struct Strip { unsigned char radius, best; };
+    bool stripsReady{};
+    std::array<Strip,span*(side+1)> strips{};
     std::array<unsigned char,(side+1)*(side+1)> corners{};
 public:
     void begin(std::uintptr_t region,int x,int y,int z) {
@@ -33,6 +38,7 @@ public:
             originX=x-i; originZ=z-j; layer=y;
             rows.fill(0);
             columns.fill(255);
+            stripsReady=false;
             corners.fill(255);
         }
         rows[j]|=1u<<i;
@@ -49,12 +55,54 @@ public:
             return c;
         };
         int limit=at(0,0);
-        for (int r=1;r<limit;++r) {
-            for (int a=0;a<r;++a) {
-                int const b=r-a;
-                limit=std::min(limit,r+std::min({at(a,b),at(b,-a),at(-a,-b),at(-b,a)}));
-                if(limit==r) break;
+        // Adjacent exact values bound the new clearance to within one.
+        int bound=range+1,lower=0;
+        auto neighbour=[&](int u,int v) {
+            int const m=corners[v*(side+1)+u];
+            if(m<=range) {
+                bound=std::min(bound,m);
+                lower=std::max(lower,m-1);
             }
+        };
+        if(limit>3) {
+            if(i) neighbour(i-1,j);
+            if(j) neighbour(i,j-1);
+            if(i<side) neighbour(i+1,j);
+            if(j<side) neighbour(i,j+1);
+            limit=std::min(limit,bound+1);
+        }
+        if(limit==lower) return result=static_cast<unsigned char>(limit);
+        // Preserve nearest-first probing on sparse surfaces without adjacent data.
+        if(bound>range || limit<=3) {
+            for (int r=1;r<limit;++r) {
+                for (int a=0;a<r;++a) {
+                    int const b=r-a;
+                    limit=std::min(limit,r+std::min({at(a,b),at(b,-a),at(-a,-b),at(-b,a)}));
+                    if(limit==r) break;
+                }
+            }
+            return result=static_cast<unsigned char>(limit);
+        }
+        if(!stripsReady) {
+            strips.fill({0,range});
+            stripsReady=true;
+        }
+        auto row=[&](int dz,int distance) {
+            auto& strip=strips[(j+range+dz)*(side+1)+i];
+            int best=strip.best,dx=strip.radius;
+            if(!dx) {
+                best=at(0,dz);
+                dx=1;
+            }
+            for(;dx<std::min(best,limit-distance);++dx)
+                best=std::min(best,dx+std::min(at(dx,dz),at(-dx,dz)));
+            strip={static_cast<unsigned char>(dx),static_cast<unsigned char>(best)};
+            limit=std::min(limit,best+distance);
+        };
+        if(limit>1) row(0,0);
+        for(int r=1;r<limit;++r) {
+            row(r,r);
+            if(r<limit) row(-r,r);
         }
         result=static_cast<unsigned char>(limit);
         return limit;

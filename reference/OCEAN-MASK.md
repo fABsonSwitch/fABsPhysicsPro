@@ -42,3 +42,9 @@ cl.exe /nologo /std:c++20 /EHsc /O2 /fp:strict /utf-8 /W4 /WX /Isrc /Iinclude te
 ```
 
 The native test passed 52,020 exact comparisons against two independently filtered fields at nine ranges from 2 to 96. Moving-window comparisons matched 166,410 vertex weights from cold rebuilds. Additional cases cover signed coordinates, ceiling and depth gates, waterlogged and flowing surfaces, column and negative chunk invalidation, partial fills and world changes. The synthetic radius-64 camera moved one block on each of 1,000 updates with one explicit column invalidation per update. The rolling mask read 246,999 columns. Rebuilding from scratch on each step would read 39,601,000. The measured run took 77.9 ms including ten fresh comparison builds, using a cheap mathematical read callback. This does not measure Bedrock I/O or rendering.
+
+## Terrain workers
+
+[OceanTile](../src/OceanTile.h) filters water corners during chunk construction. At each corner the required clearance is the minimum of raw column clearance plus Manhattan distance, capped at 32. Moving one block changes this minimum by at most one. Completed neighboring corners therefore bound the next search. In each horizontal strip the worker remembers the first unvisited radius and the lowest cost found. Later searches extend that radius only as needed. Shallow or isolated samples retain the nearest-first scan. The cache belongs to one worker and resets on a change of owner, section, layer or a repeated block.
+
+[The tile test](../tests/ocean-tile.cpp) compares 163,840 corner values with the independent rolling mask. It checks shuffled visits, adjoining section edges, layer changes and deep/shallow rebuilds. An open 16×16 section must visit exactly 4,257 distinct columns including the search halo. These checks cover meshing work. Shading, liquid filtering and display throughput have separate costs.

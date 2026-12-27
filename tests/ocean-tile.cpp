@@ -47,6 +47,16 @@ int main() {
                 }
             }
             assert(reads<=81*81);
+            // No extra halo reads outside the union of radius-31 diamonds.
+            if(seed==0) assert(reads==4257);
+        }
+    }
+    // Revisit the same section with a shallow pass between two deep ones.
+    // A strip discovered on the first pass must never leak into the third.
+    for(int depth:{32,2,14,32}) {
+        for(int z=0;z<16;++z) for(int x=0;x<16;++x) {
+            tile.begin(1,x,62,z);
+            assert(tile.clearance(x,z,[&](int,int,int){return depth;})==depth);
         }
     }
     tile.begin(1,0,62,0);
