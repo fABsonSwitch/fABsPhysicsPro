@@ -1,0 +1,28 @@
+# 52–53 · Suspended blocks and hinged leaves
+
+Compared the supplied Fabric and Forge v190b 26.4 archives. ConfigVines, VineHelper, VineSetting, DoorSetting, TrapdoorSetting, HangingSignSetting, Ragdoll, DynamicRagdoll, VineRagdoll, DoorRagdoll, TrapdoorRagdoll, HangingSignRagdoll and MixinHangingSignRenderer had identical class hashes. The Fabric profile's physics_vines_client_config.json agrees with the default settings below.
+
+| Assembly | Hitbox scale | Stiffness / damping | Reference constraint |
+| --- | --- | --- | --- |
+| Vertical chain or hanging lantern | 1.5, 1, 1.5 | 60 / 40 | Top hook, root collision mask zero, recheck released neighbors |
+| Ceiling hanging sign | 0.9 uniform | 45 / 45 | Top hook overrides drive to 10 / 5 |
+| Door | 0.85 uniform | 1580 / 8 | One rigid leaf, Y hinge |
+| Trapdoor | 0.85 uniform | 1580 / 8 | North/south X hinge, west/east Z hinge |
+
+All four have linked physics enabled. Door and trapdoor collision defaults on. Joint acceleration drives use a 100000 force limit. Vine and freely hanging sign joints share the ±0.3926991 radian soft twist stop with spring 60 / 10. No explicit swing cone was found.
+
+## Acquisition and motion
+
+Use `Hanging.h` and `Hinges.h` in `physics_pro::hardware`. Both use the same portable `Hardware.h` solver. Capture actual local geometry, UVs, cutouts, tint and lighting per state. Keep the stock renderer when geometry, variants or live state cannot be resolved.
+
+- `classify(id, State)` accepts vertical chains, suspended lanterns and ceiling signs only. VineHelper maps ChainBlock and LanternBlock subclasses to iron_chain and lantern. Supported names include Bedrock chain, soul_lantern and the ordinary, oxidized and waxed copper variants. Horizontal chain and standing lantern are excluded. `connects` permits vertical mixed chain/lantern stacks or mixed wood ceiling signs. HangingSignSetting excludes wall hanging signs. Supply the actual attached flag and normalized 0–15 rotation. An unattached sign only swings about X at rotations 0 or 8, otherwise about Z. An attached sign keeps all three angular drives. HangingSignRagdoll.createHook replaces the configured drive at the top.
+- Call `Suspension::initialize(bottomToTop)` with contiguous Segment records. Each record carries local mesh mean, bounds size and an opaque model key. Indices then run from hook to tip. `extend` adds at the bottom and `refresh` updates a compatible mesh. Rebuild on constraint changes. `moveAnchor(worldPosition)` interpolates a bounded translation across the next simulated steps. Java creates a kinematic anchor. This additional input tests a moving support without claiming Java follows any specific piston event.
+- `leafKind(id)` covers 12 wood families, iron and eight copper states for each leaf type, including Bedrock wooden_door and trapdoor aliases. The same 12 wood families have ceiling signs. Poplar was absent from the inspected Java defaults. `HingedLeaf::initialize(lowerCell, initial, geometry)` takes the actual acquired orientation, including initially open geometry. The box is local to the lower block and spans both halves for doors. DoorSetting rejects the upper half as a seed and uses a fixed connection for its visual mesh. Keep lower and upper textures separate under the same transform. Trapdoor top indicates placement on the upper half.
+- `setOpen(lowerCell, open)` drives relative to the bind state. Door opening is +90° on a left hinge or −90° on a right hinge. Bottom trapdoors use +90° north/east or −90° south/west. Top placement reverses the sign. Initial open reverses the drive on closing. Repeating the bind state targets zero. DoorSetting's open-face reflection reduces to the same fixed pivot line, 3/32 or 29/32 into the block. Trapdoor pivots use those offsets with the free coordinate centered along the equivalent line. Its PhysX 0.003 linear distance spring (900 / 20) is approximated here by an exactly fixed pivot.
+- Both wrappers support `setFrozen`, `advance(seconds, scene)`, `motion().pose(index, partial)`, `motion().appearance()` and `detach(changedCell, emptyFallenObject, cutSample)`. Use `worldPoint(index, local, partial)` for suspensions and `worldPoint(lowerLocal, partial)` for leaves. Preserve sign text and lantern light with the transformed geometry. The shared scene.visit, fluid, wind, cut samples, loaded range and nearest-object policy follow [Vines](Vines.md). Skip the assembly's vanilla block shapes in the collision query. For a cut, queue client-only rescans on fallen `recheck(i)` cells. No native world mutation is performed.
+
+## Bedrock checks and limits
+
+Pinned 26.60.14 VanillaStates exposes MCAPI PillarAxis, HangingBit, AttachedBit, DoorHingeBit, UpperBlockBit, UpsideDownBit, OpenBit, Direction, FacingDirection and StandingRotation. PillarAxis::Y is 0. Rotation is marked MCNAPI. Inspect the relevant decoded states before converting the Bedrock facing, ceiling attachment and rotation values to the Java conventions above. Block-name matches alone are insufficient.
+
+MSVC C++20 /O2 /fp:strict /W4 /WX passed tests/hardware.cpp. Coverage includes 32 hinged bind-state transitions, reversal mid-motion, interpolated pivot invariance, contact on/off and restored after release, all 16 sign rotations, mixed sign stacks, blocked scene reads, moving anchors, lantern contact, growth and cuts. The solver reuses oriented-box contacts and angular rows at 25 ms with 24 passes, a 256-part limit and a 250 ms catch-up cap. PhysX trajectories, two-way actor response, self-contact, live event timing, text and emissive rendering are unverified. No native hookup, suppression, installation or graphical checks were performed.
