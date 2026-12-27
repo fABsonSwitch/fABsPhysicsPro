@@ -55,6 +55,7 @@ struct RuleBook {
     std::map<std::string,BlockRule,std::less<>> blocks;
     std::map<std::string,std::string,std::less<>> aliases;
     bool stockParticles=false,cracks=true,serverParticles=true;
+    float soundVolume=1.f;
     std::string lookupName(std::string_view key) const {
         std::string name=key.find(':')==std::string_view::npos ? "minecraft:"+std::string(key) : std::string(key);
         if(auto it=aliases.find(name);it!=aliases.end()) return it->second;

@@ -150,7 +150,7 @@ public:
     // No hooks or output effects. The caller supplies presentation and any
     // optional per-block settings or water-entry forwarding on the tick thread.
     template<class Configure,class Splash>
-    ClientStats tick(LocalPlayer& player,Configure&& configure,Splash&& splash) {
+    ClientStats tick(LocalPlayer& player,Configure&& configure,Splash&& splash,StepEvents* events=nullptr) {
         ClientStats result;
         if(!queue || !world.config.enabled || !player.getLevel().isClientSide()) {reset();return result;}
         auto& dim=player.getDimension();
@@ -173,7 +173,7 @@ public:
         auto const eye=player.getEyePos();
         result.spawn=world.spawn(changes,{eye.x,eye.y,eye.z});
         auto view=terrain.begin(dim.getBlockSourceFromMainChunkSource());
-        result.motion=world.advance(.05,n,view,splash);
+        result.motion=world.advance(.05,n,view,splash,events);
         result.reads=view.reads;result.live=world.bodies().size();
         return result;
     }

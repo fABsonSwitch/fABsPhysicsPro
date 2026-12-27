@@ -1,5 +1,6 @@
 #include "BoatRegistry.h"
 #include "client/BlockDebrisClient.h"
+#include "client/BlockDebrisAudio.h"
 #include "BlockDebrisWater.h"
 #include "client/BlockDebrisMiningClient.h"
 #include "client/BlockDebrisRender.h"
@@ -70,6 +71,11 @@ uint64_t markerSequence{},sentMarkers{};
 uint64_t blastDrops{},blastGenerated{};
 uint64_t droplets{},collisions{},unavailablePaths{};
 debris::Client blocksClient;
+debris::sound::ClientFeedback blockAudio;
+struct SplashAudioStats {
+    unsigned requests{},muted{},outOfRange{},delayed{},started{},failed{};
+};
+SplashAudioStats splashAudio;
 debris::mining::Observer miningObserver;
 debris::mining::Observer::Stats miningTotals{};
 uint64_t blastCount{},blastBodies{};
@@ -162,19 +168,25 @@ void emitRippleSignals(Level& level,Actor& camera) {
 void playSplash(SplashCue const& cue) {
     if (auto client=ll::service::getClientInstance()) {
         auto engine=client->getSoundEngine();
-        engine->play("fabsphysicspro.water.splash",native(cue.position),cue.volume,cue.pitch,std::nullopt);
+        if(engine->play("fabsphysicspro.water.splash",native(cue.position),cue.volume,cue.pitch,std::nullopt)!=0)
+            ++splashAudio.started;
+        else ++splashAudio.failed;
     }
 }
 
 void scheduleSplash(ImpactKind kind,Impact impact,Vector feet,double lift,Vector eye) {
     if (!settings.water.localSplashPack || !impact.count) return;
+    ++splashAudio.requests;
     auto cue=splashCue(kind,impact,feet,lift,settings.water.oceanSplashVolumeNew,unit());
-    if (!cue) return;
+    if (!cue) {++splashAudio.muted;return;}
     auto p=cue->position;
     double distance=std::hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z);
-    if (!(distance<=16.*std::max(1.f,cue->volume)) || distance>INT32_MAX) return;
+    if (!(distance<=16.*std::max(1.f,cue->volume)) || distance>INT32_MAX) {++splashAudio.outOfRange;return;}
     if (distance<=10.) playSplash(*cue);
-    else if (sounds.size()<256) sounds.push_back({*cue,int(distance/2.)});
+    else if (sounds.size()<256) {
+        sounds.push_back({*cue,int(distance/2.)});
+        ++splashAudio.delayed;
+    }
 }
 
 void advanceSplashAudio(std::uintptr_t key) {
@@ -279,13 +291,14 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         auto client=ll::service::getClientInstance();
         auto* local=client ? client->getLocalPlayer() : nullptr;
         if(local && &local->getLevel()==&level) {
+            blockAudio.begin(settings.blocks->soundVolume);
             auto stats=blocksClient.tick(*local,*settings.blocks,[&](debris::Impact hit) {
                 if(!settings.oceanPhysics || !dimensionHere || &local->getDimension()!=dimensionHere) return;
                 auto e=debris::waterEntry(hit,blocksClient.world.bodies(),settings.surface.oceanRipples,particlesEnabled);
                 if(e.ripple) weatherScene.addImpulse(*e.ripple);
                 if(e.splash.count) scheduleSplash(ImpactKind::Entry,e.splash,e.position,0.,eye);
                 if(e.spray) blockSpray.push_back(e);
-            });
+            },&blockAudio);
             blockEvents+=stats.observed;
             droppedEvents+=stats.dropped;
             fragments+=stats.spawn.spawned;
@@ -579,6 +592,16 @@ void resetScene() {
     miningObserver.reset();
     miningTotals={};
     blastCount=blastBodies=0;
+    auto const& s=blockAudio.stats;
+    if(s.crossings) ll::mod::NativeMod::current()->getLogger().info(
+        "Block audio contacts {} lookups {} started {} missing {} limited {} unavailable {}",
+        s.crossings,s.lookups,s.played,s.missing,s.limited,s.unavailable);
+    blockAudio.reset();
+    if(splashAudio.requests) ll::mod::NativeMod::current()->getLogger().info(
+        "Splash audio requests {} muted or invalid {} out of range {} delayed {} started {} failed {}",
+        splashAudio.requests,splashAudio.muted,splashAudio.outOfRange,splashAudio.delayed,
+        splashAudio.started,splashAudio.failed);
+    splashAudio={};
     blocksClient.reset();
     liquid::reset();
     relay.reset();

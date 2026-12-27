@@ -71,6 +71,7 @@ struct Body {
     double life{},duration{},despawn{},u{},v{},uvSize=1;
     unsigned still{};
     bool wet=false,sleeping=false,transientParticle=false;
+    uint64_t lastSoundNs{};
     double volume() const {return collision->volume*size.x*size.y*size.z;}
     double mass() const {return .1*volume();}
     double scale() const {return despawn>0 ? std::clamp(life/despawn,0.,1.) : 1.;}
@@ -96,6 +97,14 @@ struct Fluid {
     std::optional<Vec> wave{};
 };
 struct Impact {Vec position;double radius,speed;uint64_t id;};
+// Optional fixed-step interaction with local debris only. All references are
+// borrowed for the duration of the call. A null partner represents terrain.
+struct StepEvents {
+    virtual ~StepEvents()=default;
+    virtual void drive(std::span<Body>,double) {}
+    virtual void contact(Body&,Body*,Vec,Vec,double) {}
+    virtual void finishStep() {}
+};
 struct Stats {
     uint32_t accepted{},skipped{},spawned{},limited{},retired{},sleeping{},wet{},entered{},contacts{},steps{};
     uint32_t pairs{},pairLimit{};
@@ -176,7 +185,7 @@ class World {
     }
     // Sweep broad phase with an explicit work bound. A compact interior
     // sphere approximates convex contacts between separate pieces.
-    void contacts(Stats& result) {
+    void contacts(Stats& result,StepEvents* events) {
         if(active.size()<2) return;
         proxies.clear();
         for(size_t i=0;i<active.size();++i) {
@@ -215,19 +224,26 @@ class World {
                 b.velocity=b.velocity+correction*share;
                 a.angular=a.angular+n.cross(shear)*((1.-share)/std::max(.025,l.radius));
                 b.angular=b.angular+n.cross(shear)*(share/std::max(.025,r.radius));
+                if(events) {
+                    double const reduced=share*b.mass();
+                    events->contact(a,&b,a.position+n*((distance+l.radius-r.radius)*.5),
+                                    correction*reduced,impulse*reduced/dt);
+                }
                 ++result.pairs;
             }
         }
     }
     // Swept axial motion resolves full blocks and individual collision boxes.
     template<class Scene>
-    static bool move(Body& b,Scene& scene,Stats& result) {
+    static bool move(Body& b,Scene& scene,Stats& result,StepEvents* events) {
         Vec half=b.extent(),p=b.position,step=b.velocity*dt;
         Bounds area{p-half,p+half};
         area.include(p+step-half);area.include(p+step+half);
         Vec pad{.001,.001,.001};
         area.min=area.min-pad;area.max=area.max+pad;
         bool grounded=false;
+        Vec contactPoint{},strongest{};
+        double normalImpulse=0;
         // Rotation can enter terrain even when buoyancy already points away
         // from it. Prefer the previous support plane over an adjacent seam.
         Vec const priorHalf=b.extent(b.prior);
@@ -276,11 +292,20 @@ class World {
                 auto slip=b.velocity*(std::min(1.,normalSpeed/std::max(1.e-9,tangent)));
                 b.velocity=b.velocity-slip;
                 Vec n{};n[axis]=-sign;
+                if(events) {
+                    auto const impulse=(n*normalSpeed-slip)*b.mass();
+                    normalImpulse+=normalSpeed*b.mass();
+                    if(impulse.sq()>strongest.sq()) {
+                        strongest=impulse;
+                        contactPoint=p-n*half[axis];
+                    }
+                }
                 b.angular=(b.angular+n.cross(slip)*(1./std::max(.025,half[axis])))*.8;
                 grounded=true;
             }
         }
         b.position=p;
+        if(events && grounded) events->contact(b,nullptr,contactPoint,strongest,normalImpulse/dt);
         if(grounded && b.velocity.sq()<.0004 && b.angular.sq()<.0025) {
             if(++b.still>=12) {b.velocity={};b.angular={};b.sleeping=true;}
         } else {b.still=0;b.sleeping=false;}
@@ -336,7 +361,7 @@ public:
         return result;
     }
     template<class Scene,class Splash>
-    Stats advance(double seconds,unsigned dimension,Scene& scene,Splash&& splash) {
+    Stats advance(double seconds,unsigned dimension,Scene& scene,Splash&& splash,StepEvents* events=nullptr) {
         Stats result;
         if(!config.enabled || dimension>=3 || !(seconds>0) || !std::isfinite(seconds) ||
             !(config.playback>0) || !std::isfinite(config.playback)) return result;
@@ -368,12 +393,14 @@ public:
             auto const forces=blasts.step(active);
             result.explosions+=forces.fired;
             result.blastBodies+=forces.affected;
-            contacts(result);
+            if(events) events->drive(active,dt);
+            contacts(result,events);
             for(auto& b:active) {
                 if(b.life<=1.e-10) continue;
                 b.rotation.advance(b.angular,dt);
-                if(!move(b,scene,result)) {b.life=0;++result.retired;}
+                if(!move(b,scene,result,events)) {b.life=0;++result.retired;}
             }
+            if(events) events->finishStep();
             std::erase_if(active,[](Body const& b){return !(b.life>1.e-10);});
         }
         for(auto const& b:active) {result.sleeping+=b.sleeping;result.wet+=b.wet;}

@@ -26,6 +26,16 @@ static Json fixture() {
 }
 int main(int argc,char** argv) {
     auto defaults=cfg::parse(cfg::defaults());
+    assert(defaults.soundVolume==1 && cfg::parse(fixture()).soundVolume==1);
+    auto sound=fixture();
+    for(double volume:{0.,.01,.75,1.,2.}) {
+        sound["client"]["soundVolume"]=volume;
+        assert(close(cfg::parse(sound).soundVolume,volume));
+    }
+    for(double volume:{-1.,2.01}) {
+        sound["client"]["soundVolume"]=volume;
+        rejects([&]{(void)cfg::parse(sound);});
+    }
     assert(defaults.animations.size()==3 && defaults.blocks.empty() && defaults.settings.range==96);
     for(auto const& dim:defaults.settings.dimension) assert(dim.gravity.y==-9.81 && dim.buoyancy.y==2.);
     auto value=fixture();
@@ -99,6 +109,7 @@ int main(int argc,char** argv) {
         cfg::importJava(source,native);
         auto path=native/cfg::nativeName;
         auto actual=cfg::load(path);
+        assert(close(actual.soundVolume,cfg::read(source/cfg::clientName).value("soundVolume",1.)));
         cfg::exportJava(path,source,exported);
         for(auto name:{cfg::clientName,cfg::blocksName,cfg::animationsName})
             assert(cfg::read(source/name)==cfg::read(exported/name));

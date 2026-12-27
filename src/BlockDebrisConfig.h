@@ -26,7 +26,7 @@ inline Json defaults() {
     }
     Json primary={{"Physics Type",0},{"Lifetime",4.},{"Lifetime Variance",3.},{"Scale",1.},{"Animation",-1}};
     Json client={{"blockSettings",primary},{"blockPhysicsRange",96.},{"maxPhysicsObjects",10000},
-        {"playbackSpeed",1.},{"minecraftBlockBreakParticles",false},{"crackPhysicsParticles",true},
+        {"playbackSpeed",1.},{"soundVolume",1.},{"minecraftBlockBreakParticles",false},{"crackPhysicsParticles",true},
         {"serverBlockPhysicsParticles",true},{"customizedGravities",gravity},{"customizedBuoyancies",buoyancy}};
     Json animations=Json::array();
     auto add=[&](int id,char const* name,int curve,double speed,int type) {
@@ -114,6 +114,7 @@ inline RuleBook parse(Json const& data) {
     book.settings.range=number(client.at("blockPhysicsRange"),0,1.e12,"blockPhysicsRange");
     book.settings.maxObjects=uint32_t(integer(client.at("maxPhysicsObjects"),0,2147483647,"maxPhysicsObjects"));
     book.settings.playback=number(client.at("playbackSpeed"),0,1.e6,"playbackSpeed");
+    if(client.contains("soundVolume")) book.soundVolume=float(number(client.at("soundVolume"),0,2,"soundVolume"));
     book.stockParticles=client.at("minecraftBlockBreakParticles").get<bool>();
     book.cracks=client.at("crackPhysicsParticles").get<bool>();
     book.serverParticles=client.at("serverBlockPhysicsParticles").get<bool>();
@@ -148,6 +149,7 @@ inline Json fromJava(Path const& directory) {
     auto source=read(directory/clientName);
     Json client=Json::object();
     for(auto key:keys) client[key]=source.at(key);
+    if(source.contains("soundVolume")) client["soundVolume"]=source.at("soundVolume");
     Json value={{"format",schema},{"client",std::move(client)},{"aliases",Json::object()},
                 {"blocks",read(directory/blocksName)},{"animations",read(directory/animationsName)}};
     (void)parse(value);
@@ -174,6 +176,7 @@ inline void exportJava(Path const& nativeFile,Path const& original,Path const& d
     (void)parse(data);
     auto client=read(original/clientName);
     for(auto key:keys) client[key]=data.at("client").at(key);
+    if(data.at("client").contains("soundVolume")) client["soundVolume"]=data.at("client").at("soundVolume");
     fresh(destination);
     save(destination/clientName,client);
     save(destination/blocksName,data.at("blocks"));

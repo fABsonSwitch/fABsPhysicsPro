@@ -30,3 +30,9 @@ Both MixinEntity paths use feet Y plus the integrated physics offset. BasicRigid
 `LiquidComputeSystem.playFlowSound` uses Java's built-in `minecraft:block.water.ambient` in the blocks category. The corresponding Bedrock event is `liquid.water` in [Mojang's vanilla sound definitions](https://raw.githubusercontent.com/Mojang/bedrock-samples/main/resource_pack/sounds/sound_definitions.json). The RP leaves that event alone.
 
 Require a pending sound position, expired cooldown, configured liquid volume ≥ 0.01 and nonempty active source list. At each active block center use gain `(0.6 + 0.4 × min(1, pendingSpawnCount / 512)) × liquidVolume` and independent pitch `0.92 + 0.16 × random`. Apply the same distance delay. Set a shared cooldown of 0.75 seconds after the pass and decrement by nonnegative elapsed seconds. These sources belong to the liquid simulation. Avoid playing at every ordinary water block.
+
+## Playback checks
+
+Dev.47 with a private splash pack at gain 1 recorded a water entry and three successive boat drops. The listener was 22, 12 and 7 horizontal blocks from the drops. A pitch search over the first 100 ms of the three local sample files found normalized correlations of 0.85 at 12 blocks and 0.97 at 7 blocks. The nearer match was louder. No comparable match occurred at 22 blocks. Repeating with dev.48 at gain 0 produced a maximum correlation of 0.45 and zero custom event starts. Both runs recovered all three falls. These observations do not measure an exact attenuation curve or playback delay.
+
+With splash gain still zero, a stick on the same block face started and stopped one flow source. A distinct flowing-water sound was audible during the active interval. The log recorded 182 flow cues. Only two of five short click attempts registered, so quick input still needs investigation. System volume was unchanged.
