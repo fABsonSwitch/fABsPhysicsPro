@@ -164,12 +164,18 @@ if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bliss",type=Path)
     parser.add_argument("--bliss-3lr",type=Path)
+    parser.add_argument("--makeup",type=Path)
+    parser.add_argument("--spooklementary",type=Path)
     parser.add_argument("--foam-jar",type=Path)
     args = parser.parse_args()
     if args.foam_jar and not args.bliss_3lr:
         parser.error("--foam-jar requires --bliss-3lr for the combined test")
     if not unittest.main(argv=[sys.argv[0]],exit=False).result.wasSuccessful():
         sys.exit(1)
+    for path in (args.makeup,args.spooklementary):
+        if path:
+            local(path,cache.Settings(origin=(608,-3552)))
+            assert cache.prepare(path,cache.Settings(mode="fft"))["status"]=="fallback"
     if args.bliss:
         local(args.bliss,cache.Settings())
     if args.bliss_3lr:

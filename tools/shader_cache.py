@@ -19,6 +19,8 @@ import export_debris
 import export_fft
 import export_layered
 import export_liquid
+import export_makeup
+import export_spooklementary
 import export_photon
 import export_particle_fog
 import export_ripples
@@ -81,7 +83,7 @@ def _json(obj):
 
 def _tools():
     # Include every shader helper, even if unused by a particular combination.
-    modules = [export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
+    modules = [export_makeup, export_spooklementary, export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
                export_ripples, export_sky, export_photon, export_particle_fog, shader_profile]
     paths = [Path(__file__), *(Path(m.__file__) for m in modules)]
     paths += [p for p in (ROOT/"shaders").iterdir() if p.suffix in shader_profile.TEXT]
@@ -161,16 +163,15 @@ def _classic(exporter):
 
 
 def _verify(raw, cfg, family):
-    photon = family in shader_profile.PHOTON.values()
-    comp = family in export_complementary.PROFILES.values()
-    name = "complementary" if comp else "photon" if photon else "bliss"
+    name = next((k for k,v in shader_profile.CLASSIC.items() if family in v.values()), "bliss")
+    comp = name == "complementary"
     info = _check(raw)
     if (info["family"] != name+"-adapted-layout" or info["issues"] or info["java_api_calls"] != comp or
             info["export_tag"] != cfg.mode):
         raise ValueError("Unexpected adapter profile")
     prefix = ((b"FPP-tris-v2" if cfg.debris else b"") + (b"FPP-liquid" if cfg.liquid != "off" else b"") +
               (b"FPP-layeredFPP-ripples" if cfg.ripple_size else b"") + (b"FPP-wind" if cfg.wind else b""))
-    if photon or comp:
+    if name != "bliss":
         prefix = ("FPP-"+name).encode("ascii")
     if cfg.mode == "fft":
         tag = struct.pack("<iifI", *cfg.origin, cfg.heading, cfg.resolution) + export_fft.SIGNATURE
@@ -224,6 +225,8 @@ def prepare(source, settings=Settings(), *, foam_jar=None, cache_dir=CACHE):
     report = {"family": profile["family"], "effect_support": "unverified", "source": str(source),
               "source_sha256": sha256(raw).hexdigest(), "status": "fallback", "path": str(source)}
     build = {"export_photon.py": _classic(export_photon),
+             "export_makeup.py": _classic(export_makeup),
+             "export_spooklementary.py": _classic(export_spooklementary),
              "export_complementary.py": _classic(export_complementary),
              "export_bliss.py": _build}.get(profile["exporter_candidate"])
     if build is None:
