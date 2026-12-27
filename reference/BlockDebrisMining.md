@@ -12,6 +12,10 @@ The [portable converter](../src/BlockDebrisMining.h) also includes the Java pack
 
 Java cancels the original crack only after creating a replacement. It cancels a destroy particle call on non-air particle mode or whenever minecraftBlockBreakParticles is false. The portable function suppressBreak models that decision only. Do not cancel a combined Bedrock sound and particle event. Neither the generic level-event observer nor the typed client block-change listener can suppress the stock effect safely. Validate observed, valid and admitted counts against a slow survival mine from each face. Verify especially that stock sound, crack overlay, block change, item drop and progress remain intact.
 
+## Live observations
+
+The dev.63 observer admitted one directed mining chip. In a separate Creative test, two completed breaks generated two block changes and 93 fragments without dropped events. The dev.64 diagnostic client saw a destroy event and visible stone debris. Probes scoped to the event found no manual emitter, new engine particle or Level terrain submission. This does not establish that the stock effect is absent. A global filter would also affect unrelated effects, so stock particle suppression remains open.
+
 ## Debris water entry
 
 Both BasicRigidBody implementations match. On a new non-kinematic entry with ocean simulation active, either ripples or particles enabled and absolute vertical speed strictly over 4.52, [waterEntry](../src/BlockDebrisWater.h) can emit a signed strength −1 ripple. OceanRippleImpulse.radial passes +1 and its constructor negates that argument. Its radius is twice the mesh radius with a 0.35 lower bound. Softness is 0.28 and width 0.42. PhysicsRenderable uses the maximum mesh vertex length times the largest visual scale component, independent of body rotation. The helper resolves the body by ID inside the advance callback. It never retains the body array.
