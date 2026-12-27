@@ -51,6 +51,16 @@ struct Rules {
     }
 };
 
+enum class TextureSource {Own,PlayerSkin,Unsupported};
+inline TextureSource textureSource(Rules const& r) {
+    if(r.specialTexture.empty()) return TextureSource::Own;
+    return r.specialTexture=="minecraft:playerskin" ? TextureSource::PlayerSkin : TextureSource::Unsupported;
+}
+// Custom PNGs are flipped at Java import. A live player skin keeps the mesh V.
+inline double textureV(TextureSource source,double v) {
+    return std::clamp(source==TextureSource::PlayerSkin ? v : 1.-v,0.,1.);
+}
+
 struct Wearable {
     std::string name;
     Rules rules;

@@ -12,6 +12,15 @@ int main(int argc,char** argv) {
     assert(catalog["suit"].read(a::Json::parse(R"({"category":"Body","parts":["body"],"breaks":["all"]})")));
     assert(catalog["wings"].read(a::Json::parse(R"({"category":"Elytra","parts":["body"]})")));
     assert(!catalog["wings"].read(a::Json::parse(R"({"parts":4})")));
+    assert(a::textureSource(catalog.at("hood"))==a::TextureSource::PlayerSkin);
+    assert(a::textureSource(catalog.at("robe"))==a::TextureSource::Own);
+    a::Rules other;
+    other.specialTexture="other:unknown";
+    assert(a::textureSource(other)==a::TextureSource::Unsupported);
+    assert(a::textureV(a::TextureSource::Own,.25)==.75);
+    assert(a::textureV(a::TextureSource::PlayerSkin,.25)==.25);
+    assert(a::textureV(a::TextureSource::PlayerSkin,1.5)==1.);
+    assert(a::textureV(a::TextureSource::Own,1.5)==0.);
     a::Book book;
     assert(book.read(a::Json::parse(R"({"entityCustomizations":{"minecraft:player":{"head":["hood","hood"]},"physicsmod:player:Alex":{"body":["robe"]},"minecraft:sheep":{"head":["hood"]},"user-id":{"body":["unknown"]}},"version":"x"})")));
     a::Actor remote{"","minecraft:player","Alex",false};

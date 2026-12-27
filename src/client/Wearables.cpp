@@ -10,6 +10,7 @@
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/options/IOptionRegistry.h"
 #include "mc/client/renderer/TextureGroup.h"
+#include "mc/client/renderer/actor/ActorTextureInfo.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
 #include "mc/deps/shared_types/legacy/actor/ArmorSlot.h"
 #include "mc/legacy/ActorRuntimeID.h"
@@ -164,12 +165,25 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             auto const& piece=pieces.at(layer.name);
             auto const& rules=piece.mesh.rules;
             auto it=rig.find(layer.part);
-            if(it==rig.end() || !rules.allowed(layer.part) || !rules.specialTexture.empty() || rules.category=="Elytra") {
+            auto const source=a::textureSource(rules);
+            if(it==rig.end() || !rules.allowed(layer.part) || source==a::TextureSource::Unsupported || rules.category=="Elytra") {
                 ++stats.missing;continue;
             }
-            auto tex=group->getTexture(::ResourceLocation{Core::PathView(piece.path.c_str())},false,std::nullopt,cg::TextureSetLayerType::Color);
-            if(!tex.mClientTexture || tex.mClientTexture->mIsMissingTexture!=IsMissingTexture::No ||
-               !(unsigned(tex.mClientTexture->mTextureLoadState)&unsigned(TextureLoadState::LoadedBit))) {
+            std::shared_ptr<mce::TexturePtr const> tex;
+            if(source==a::TextureSource::PlayerSkin) {
+                // Resolve each player's current body texture independently, including after skin changes.
+                auto const& map=*model->mTextureMap;
+                auto entry=map.find("default");
+                if(player.mAnimationComponent->mRenderParams->mActor==&player && entry!=map.end()) {
+                    auto const& handle=entry->second.mTexturePtrs->mColorTexture.get();
+                    if(handle.mResourceLocationPtr) tex=std::make_shared<mce::TexturePtr>(handle);
+                }
+            } else if(group) {
+                auto handle=group->getTexture(::ResourceLocation{Core::PathView(piece.path.c_str())},false,std::nullopt,cg::TextureSetLayerType::Color);
+                tex=std::make_shared<mce::TexturePtr>(handle);
+            }
+            if(!tex || !tex->mClientTexture || tex->mClientTexture->mIsMissingTexture!=IsMissingTexture::No ||
+               !(unsigned(tex->mClientTexture->mTextureLoadState)&unsigned(TextureLoadState::LoadedBit))) {
                 ++stats.missing;continue;
             }
             auto& slot=state.slots[{layer.part,layer.name}];
@@ -202,7 +216,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                 stats.touches+=slot.sim.stats().bodyContacts;stats.terrain+=slot.sim.stats().worldContacts;
             }
             slot.model=model;
-            slot.texture=std::make_shared<mce::TexturePtr>(tex);
+            slot.texture=std::move(tex);
             slot.live=slot.seen=true;
             ++active;
         }
@@ -225,10 +239,11 @@ void render(uintptr_t key,double partial,void* context,ragdoll::native::Submit d
             batch.definition=slot.model;batch.texture=slot.texture;batch.triangulated=true;
             auto const& piece=pieces.at(tag.second).mesh;
             auto pose=interpolate(slot.last,slot.now,partial);
+            auto const textureSource=a::textureSource(piece.rules);
             auto emit=[&](mesh::Triangle const& face,Vec color,double alpha){
                 for(auto const& v:face.vertices)
                     batch.vertices.push_back({v.position,v.normal,color*debris::particles::directional(v.normal),
-                        {std::clamp(double(v.u),0.,1.),std::clamp(1.-double(v.v),0.,1.)},alpha});
+                        {std::clamp(double(v.u),0.,1.),a::textureV(textureSource,v.v)},alpha});
             };
             bool ok=slot.dynamic?slot.sim.draw(partial,emit,smooth,0,&pose):drawStatic(*piece.cloth,pose,emit);
             if(ok && piece.player)ok=drawStatic(*piece.player,pose,emit);
