@@ -98,6 +98,21 @@ def adapt(src):
         program(6):helper("deposit.csh").replace("@GRID@",str(n)).replace("@PROFILE@",profile),
         WATER:water(read(WATER)),vertex:vs,
     }
+    # Advanced Bliss supplies the lightmap for short-lived rain highlights.
+    # Retain the latest accepted rain hit per block in a 32x32 rolling grid.
+    # The first five columns hold layer state and the simulation clock.
+    fragment = bridge.base.PROGRAM+"fsh"
+    fs = read(fragment)
+    if "if(fppCoverage>0.0) {" in fs:
+        changed[bridge.PROPERTIES] = replace(props,
+            "fppRippleClock RGBA RGBA32F FLOAT false false 4 3",
+            "fppRippleClock RGBA RGBA32F FLOAT false false 1029 3")
+        schedule = changed[program(5)]
+        for anchor, part in (("if(lane!=0) return;", "clock"), ("float y=fppHeights[slot];", "store")):
+            schedule = replace(schedule, anchor, anchor+"\n"+helper("rain_"+part+".glsl").rstrip())
+        changed[program(5)] = schedule
+        anchor = "if(fppCoverage>0.0) {"
+        changed[fragment] = replace(fs, anchor, helper("rain_light.glsl").rstrip()+"\n    "+anchor, 2)
     for i in range(7,12):
         changed[program(i)] = evolve(read(program(i)),n)
     return changed
