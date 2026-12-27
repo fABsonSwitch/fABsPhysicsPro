@@ -14,6 +14,7 @@ struct ClientEffects {
     SnowConfig snow;
     SurfaceConfig surface;
     ExportedOcean pack{};
+    bool oceanAdjustHitbox=false;
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();

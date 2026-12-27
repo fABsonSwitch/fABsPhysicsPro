@@ -2,9 +2,9 @@
 
 A physics mod for Minecraft Bedrock on Windows. The client adds water splashes, weather particles and debris while sprinting. The dedicated server exposes boat registration, wave sampling and wind data to other mods.
 
-**Development build 0.1.0-dev.17** · LeviLamina 26.60.14 · Windows x64
+**Development build 0.1.0-dev.19** · LeviLamina 26.60.14 · Windows x64
 
-The [experimental ocean exporter](reference/BLISS-OCEAN.md) adds moving waves to a separate local copy of Bliss 2.1.2 3LR. The client supplies sea-level water depth and overhead clearance to the selected pack. The DLL alone still uses the original water surface. Shorelines, boat motion and the underwater camera are under development.
+The [experimental ocean exporter](reference/BLISS-OCEAN.md) adds moving waves to a separate local copy of Bliss 2.1.2 3LR. The client supplies sea-level water depth and overhead clearance to the selected pack. The DLL alone still uses the original water surface. The tick-clock export also moves boats and their passengers and adjusts the underwater view. Water can still appear inside a boat during a swell.
 
 [Integration guide](reference/INTEGRATION.md) · [Feature coverage](reference/COVERAGE.md) · [Java reference run](reference/FABRIC-RUN.md) · [Build instructions](#native-builds)
 
@@ -29,6 +29,8 @@ The client adds visual splashes around moving boats and radial bursts when actor
 Wakes now respond to simulated waves. The client reads nearby still water, overhead clearance, rain and lightning. A simulated hull rises and falls with the waves. When the hull loses contact, its wake pauses. A hard return can cause a larger burst. These effects leave the physical boat and its passengers in Bedrock's control.
 
 The client recognizes Bedrock boats and chest boats by their built-in actor types and accepts named custom boat types through [Boat API v1](include/BoatApi.h). Both DLLs also expose [Wave API v1](include/WaveApi.h) for ocean sampling. The dedicated server has no particle or movement logic. Neither target changes passenger movement, collision, buoyancy or network state.
+
+Set `oceanAdjustHitbox` in `targeting.json` to shift block targeting with the waves. The default is off. This setting applies to the local player's view ray. It does not change physical collision or reach.
 
 The client creates `config.json` in its LeviLamina config directory. Version 1 has two switches, `oceanPhysics` and `oceanParticles`, both on by default. Turn off `oceanParticles` to keep custom boat poses without extra splashes. Turn off `oceanPhysics` to disable the client ocean simulation. Snow, weather, wind and sprint debris have separate settings. Re-enable the mod after edits. Registration and standalone sampling stay available. An unreadable file or unknown version blocks enablement to preserve the existing file.
 

@@ -5,6 +5,8 @@
 #include "WindDomain.h"
 #include "client/Effects.h"
 #include "client/CameraWater.h"
+#include "client/WaterPick.h"
+#include "ll/api/mod/NativeMod.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/client/ClientExitLevelEvent.h"
 #include "ll/api/event/world/ClientLevelTickEvent.h"
@@ -26,6 +28,7 @@ std::mutex sceneGuard;
 WaterContacts contacts;
 BoatWater ocean;
 ClientEffects settings{};
+bool pickAttempted{};
 WeatherBudget weatherBudget;
 WeatherScene weatherScene;
 WindDomain field;
@@ -99,6 +102,11 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     bool const particlesEnabled = settings.oceanParticles && settings.oceanPhysics;
     bool const snowEnabled=settings.snow.snowPhysics && settings.snow.snowTracks;
     auto* camera = cameraActor(level);
+    if(camera && settings.pack.tickClock && !pickAttempted) {
+        pickAttempted=true;
+        if(!enableWaterPick(level,settings.oceanAdjustHitbox))
+            ll::mod::NativeMod::current()->getLogger().warn("Ocean targeting unavailable for this client");
+    }
     auto* dimensionHere=camera ? &camera->getDimension() : nullptr;
     if(weatherScene.begin(reinterpret_cast<uintptr_t>(dimensionHere))) weatherBudget={};
     Vector const eye = camera ? vector(camera->getEyePos()) : Vector{};
@@ -200,6 +208,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    pickAttempted=false;
     contacts = {};
     weatherBudget = {};
     weatherScene = {};
@@ -228,6 +237,7 @@ bool startEffects(ClientEffects config) {
 }
 
 bool stopEffects() {
+    if(!disableWaterPick()) return false;
     auto& bus = ll::event::EventBus::getInstance();
     if (subscription && !bus.removeListener(subscription)) return false;
     subscription.reset();

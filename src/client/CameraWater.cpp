@@ -3,6 +3,7 @@
 #include "ll/api/memory/Hook.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
 #include "mc/world/level/BlockSource.h"
+#include "mc/world/actor/Actor.h"
 #include "mc/world/level/block/Block.h"
 #include "mc/world/level/dimension/Dimension.h"
 #include "mc/world/level/material/Material.h"
@@ -50,6 +51,17 @@ LL_TYPE_INSTANCE_HOOK(
     mCameraUnderLiquid=result.submerged;
     origin(screen,sky);
 }
+}
+
+double waterTargetOffset(Actor& player,float alpha) {
+    if(!(alpha>=0.f && alpha<=1.f) || !player.isInWorld()) return 0.;
+    auto* vehicle=player.getVehicle();
+    auto& body=vehicle?*vehicle:player;
+    if(!body.isInWorld()) return 0.;
+    auto point=body.getInterpolatedPosition(alpha);
+    point.y+=body.getFeetPos().y-body.getPosition().y;
+    auto const result=immersion(&body.getDimension(),point);
+    return result.inRange && std::isfinite(result.offset)?result.offset:0.;
 }
 
 void clearWaterCamera() {

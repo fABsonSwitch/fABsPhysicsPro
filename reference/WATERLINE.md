@@ -1,6 +1,6 @@
 # Waterline and interaction · ID 03
 
-[Waterline.h](../src/Waterline.h) contains portable client decisions for classic water. [waterline.cpp](../tests/waterline.cpp) exercises them using the exported v1 wave sampler. No live hooks, defaults, game files or shader code changed here. Visual immersion and block selection remain open.
+[Waterline.h](../src/Waterline.h) contains portable client decisions for classic water. [waterline.cpp](../tests/waterline.cpp) exercises them using the exported v1 wave sampler. For client observations see the test results below.
 
 ## Reference observations
 
@@ -48,4 +48,6 @@ For live QA, compare rising and falling crossings with the camera above and belo
 
 The dev.16 client samples water columns on the simulation tick and checks the actual camera position during fog setup. It leaves lava and powder snow alone. The first test restored the water flags immediately after setupFog and produced a clear view of underwater kelp. In dev.16b the camera flags remained available to later passes. Bedrock recalculated them on the next frame. At 01:16, a fixed camera at Y 62.89 showed underwater fog as a crest passed, then clear air in a trough. At Y 62.67 a trough cleared the view even with both original flags set. These were first-person spectator observations in the isolated world using the generated Bliss 3LR shader.
 
-The optional targeting change has no live sign-off. The native client still uses its normal block selection. The reference calculations do not demonstrate safe reproduction of the engine's solid and liquid hit filters.
+Across 4,582 local evaluations on LeviLamina 26.60.14, the view followed the player's gaze while the separate cursor could diverge. The default excludes camera heave from hit detection and installs no block clip hook. Enabling adjustment translates the two view outline clips, preserving fluid policy, direction and length. Recheck the MSVC x64 class layout before changing SDK versions.
+
+At 01:51 UTC dev.19b compared native results against segment-box intersection at (616,63,-3544) while alternating adjustment every 220 view evaluations. In the boat, the first four evaluations returned no hit at world load. The next 939 sampled pairs agreed, including 403 adjusted hits and 37 adjusted misses. All 977 sampled pairs on foot agreed, including 67 adjusted hits and 373 adjusted misses. Each pair includes the solid and liquid paths. The temporary stone block was removed. Settings from dev.18 retained their checksum. These checks cover single-layer Classic water with the generated Bliss 3LR pack. Stacked water, other renderers and external ship-camera transforms remain outside this test.

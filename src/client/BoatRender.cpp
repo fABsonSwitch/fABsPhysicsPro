@@ -1,4 +1,5 @@
 #include "client/BoatRender.h"
+#include "client/WaterPick.h"
 #ifdef LL_PLAT_C
 #include "BoatPoseApi.h"
 #include "RiderPose.h"
@@ -108,6 +109,7 @@ LL_STATIC_HOOK(BoatCamera,ll::memory::HookPriority::Normal,&VanillaOffsetSystem:
                ::Vec3,::Actor const& actor,float alpha) {
     InFlight guard;
     auto eye=origin(actor,alpha);
+    if(evaluatingWaterPick()) return eye;
     if(!active.load() || mode.load()==BoatRenderMode::Observe || !actor.isInWorld() ||
        !(alpha>=0.f && alpha<=1.f)) return eye;
     auto* vehicle=actor.getVehicle();
