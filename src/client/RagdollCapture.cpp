@@ -238,6 +238,7 @@ struct Body {
     std::vector<std::shared_ptr<mce::TexturePtr const>> textures;
     float time{};
     uint64_t lastDraw{};
+    bool queued{};
 };
 std::vector<std::shared_ptr<Body>> active;
 struct Spray {
@@ -304,8 +305,8 @@ std::shared_ptr<Body> bindPose(Pose const& pose) {
     if(!body->simulation.initialize(body->model.rig(),seeds)) return {};
     return body;
 }
-// Only a successful world draw can replace a dying mob. Unsupported
-// geometry, offscreen views and missing textures retain stock rendering.
+// Defer a validated replacement until the actor pass can omit the stock model.
+// Return to the stock model on the next pass if a submission fails.
 LL_TYPE_INSTANCE_HOOK(
     Replace,ll::memory::HookPriority::Normal,DataDrivenRendererV2,&DataDrivenRendererV2::tryAddActor,bool,
     ::Actor& actor,std::shared_ptr<::ActorRenderer> const& renderer,::ShadowContext shadow
@@ -313,12 +314,14 @@ LL_TYPE_INSTANCE_HOOK(
     if(enabled && visible && actor.hasRuntimeID() && actor.getDeathTime()>0) {
         std::lock_guard lock(guard);
         for(auto const& body:active) {
-            if(body->id==uint64_t(actor.getRuntimeID().rawID) && body->lastDraw && clockTick<=body->lastDraw+1) {
+            if(body->id!=uint64_t(actor.getRuntimeID().rawID)) continue;
+            if(body->lastDraw && clockTick<=body->lastDraw+1) {
                 // A declined submission is drawn by the fallback renderer.
                 // Report handled without enqueuing a second model.
                 ++hidden;
                 return true;
             }
+            body->queued=true;
         }
     }
     return origin(actor,renderer,shadow);
@@ -360,6 +363,7 @@ LL_TYPE_INSTANCE_HOOK(
         if(accepted.load()<32) ll::mod::NativeMod::current()->getLogger().info(
             "Death rule {} type {} lifetime {} variance {} speed {} animation {}",key,pose.choice.type,
             pose.choice.settings.lifetime,pose.choice.settings.variance,pose.choice.animation.speed,unsigned(pose.choice.animation.type));
+        body->queued=true;
         active.push_back(std::move(body));
         ++accepted;
         visible=active.size();
@@ -444,6 +448,10 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
     auto snapshot=active;
     auto const now=clockTick;
     for(auto const& body:snapshot) {
+        // Capture happens after the actor pass has queued the original.
+        // Defer replacement until the next pass instead of drawing twice.
+        bool const originalQueued=body->queued;
+        body->queued=false;
         auto root=body->simulation.pose(0);
         if(!root || (root->position-camera).sq()>96.*96.) continue;
         std::vector<Batch> batches(body->textures.size());
@@ -468,6 +476,11 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
             body->model.draw(body->simulation,partial,[&](auto const& triangle) {
                 emit(triangle,{1,1,1},fade.alpha);
             },fade.scale);
+        if(originalQueued && ok && std::any_of(batches.begin(),batches.end(),
+                [](auto const& batch){return !batch.vertices.empty();})) {
+            body->lastDraw=now;
+            continue;
+        }
         lock.unlock();
         bool drew=false;
         for(auto const& batch:batches) if(!batch.vertices.empty()) {
@@ -480,7 +493,10 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
             body->lastDraw=now;
             ++submitted;
             if(body->fractured) ++fracturedFrames;
-        } else if(!ok) ++drawFailures;
+        } else {
+            body->lastDraw=0;
+            if(!ok) ++drawFailures;
+        }
     }
     if(current!=level || sprays.empty()) return;
     Batch particles;
