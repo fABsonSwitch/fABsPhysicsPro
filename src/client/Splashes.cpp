@@ -348,7 +348,12 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         auto client=ll::service::getClientInstance();
         auto* local=client ? client->getLocalPlayer() : nullptr;
         if(local && &local->getLevel()==&level) {
-            blockAudio.begin(settings.blocks->soundVolume);
+            auto const& listener=client->getCamera().mPosition.get();
+            debris::Vec from{listener.x,listener.y,listener.z};
+            auto const playerEye=local->getEyePos();
+            debris::Vec const fallback{playerEye.x,playerEye.y,playerEye.z};
+            if(!from.valid() || (from-fallback).sq()>64.) from=fallback;
+            blockAudio.beginAt(from,reinterpret_cast<std::uintptr_t>(dimensionHere),settings.blocks->soundVolume);
             grabInput.sample(*local,blockAudio.joint,blocksClient.world.bodies());
             debris::wind::Tick blockStep(*local,dimensionHere,settings.weather,field,blockAudio);
             auto stats=blocksClient.tick(*local,*settings.blocks,[&](debris::Impact hit) {
@@ -391,6 +396,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             debris::publishRender(*local,blocksClient.world.bodies(),settings.blocks.get(),
                                   settings.pack.tickClock && settings.pack.triangles);
         } else {
+            blockAudio.reset();
             grabInput.reset(blockAudio.joint);
             debris::clearRender();
         }
@@ -689,6 +695,8 @@ void resetScene() {
     if(s.crossings) ll::mod::NativeMod::current()->getLogger().info(
         "Block audio contacts {} lookups {} started {} missing {} limited {} unavailable {}",
         s.crossings,s.lookups,s.played,s.missing,s.limited,s.unavailable);
+    if(s.crossings) ll::mod::NativeMod::current()->getLogger().info(
+        "Block audio delayed {} discarded {} silent {} pending {}",s.delayed,s.discarded,s.silent,blockAudio.queued());
     if(windApplied || windSheltered || windUnavailable)
         ll::mod::NativeMod::current()->getLogger().info(
             "Debris wind applied {} sheltered {} unavailable {} limited {} woken {}",

@@ -27,7 +27,63 @@ Body sample(Vec p,Vec v) {
     b.position=p;b.velocity=v;b.mode=Mode::Particles;
     return b;
 }
+static void timing() {
+    sound::Feedback<Backend> audio;
+    auto& log=audio.backend.played;
+    uint64_t now=1000000000;
+    auto tick=[&](int n=1) {
+        while(n-->0) audio.beginAt({999,0,0},1,2.f,now+=50000000);
+    };
+    auto emit=[&](uint64_t id,double x) {
+        Body body=sample({x,0,0},{});
+        body.id=id;
+        audio.contact(body,nullptr,body.position,{0,.1,0},1.);
+        audio.finishStep();
+    };
+    audio.beginAt({},1,1.f,now);
+    emit(1,10);
+    emit(2,16);
+    emit(3,10.125);
+    emit(4,12);
+    assert(log.size()==1 && log[0].key==1 && audio.queued()==3);
+    for(int i=0;i<40;++i) audio.finishStep();
+    // Queued sounds outlive the source. Moving the camera or changing the
+    // volume slider later does not recompute delay or impact gain.
+    tick(4);
+    assert(log.size()==1);
+    tick();
+    assert(log.size()==2 && log[1].key==3 && log[1].volume==.25f && log[1].position.x==10.125);
+    tick();
+    assert(log.size()==3 && log[2].key==4);
+    tick(2);
+    assert(log.size()==4 && log[3].key==2 && !audio.queued());
+    assert(audio.stats.played==4 && audio.stats.delayed==3);
+    emit(5,0);
+    audio.beginAt({},2,1.f,now);
+    assert(!audio.queued() && audio.stats.discarded==1);
+    emit(6,12);
+    audio.beginAt({},2,0.f,now);
+    assert(!audio.queued() && audio.stats.discarded==2);
+    audio.beginAt({},2,1.f,now);
+    emit(7,14);
+    audio.beginAt({},0,1.f,now);
+    emit(8,1);
+    assert(log.size()==4 && audio.stats.discarded==3);
+    audio.beginAt({},1,1.f,now);
+    for(unsigned n=0;n<257;++n) emit(n+1,100);
+    assert(audio.queued()==256 && audio.stats.limited==1);
+    audio.reset();tick(50);
+    assert(!audio.queued() && log.size()==4 && audio.stats.discarded==259);
+    // Float32 squared impulse crosses the threshold while float64 does not.
+    Vec const edge{.0005477225575051661,.004438468204234429,0};
+    Body body=sample({999,0,0},{});
+    body.id=300;
+    assert(edge.sq()<=.00002 && sound::impulseSquared(edge)>.00002);
+    audio.contact(body,nullptr,body.position,edge,1.);
+    assert(log.size()==5 && log.back().volume>0 && log.back().volume<.000001f);
+}
 int main() {
+    timing();
     sound::Feedback<Backend> audio;
     auto& log=audio.backend.played;
     uint64_t now=1000000000ULL;

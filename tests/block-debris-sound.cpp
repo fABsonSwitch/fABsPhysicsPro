@@ -4,6 +4,14 @@
 #include <limits>
 using namespace physics_pro::debris::sound;
 int main() {
+    assert(delayTicks({6,8,0},{})==0u);
+    assert(delayTicks({std::nextafter(10.,11.),0,0},{})==5u);
+    assert(delayTicks({0,0,11.999},{})==5u);
+    assert(delayTicks({-8,8,4},{})==6u);
+    assert(delayTicks({29000016,0,0},{29000000,0,0})==8u);
+    assert(delayTicks({std::nextafter(18.,0.),0,0},{})==8u);
+    assert(delayTicks({1.e20,0,0},{})==2147483647u);
+    assert(!delayTicks({},{std::numeric_limits<double>::quiet_NaN(),0,0}));
     constexpr uint64_t now=1000000000;
     Point points[]{{{.01,0,0},{1,2,3}},{{0,0,.05},{3,4,5}},{{0,0,.05},{8,9,10}}};
     Source a{Material{7}},b{Material{8}},c{Material{9}};

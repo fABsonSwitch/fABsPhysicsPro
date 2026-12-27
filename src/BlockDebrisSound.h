@@ -35,6 +35,19 @@ struct Cue {
     uint64_t key;
     float volume,pitch;
 };
+// ClientLevel.playLocalSound(..., distanceDelay=true) uses the camera
+// distance at emission, then counts ticks on the client sound engine.
+inline std::optional<unsigned> delayTicks(Vec position,Vec camera) {
+    double const squared=(position-camera).sq();
+    if(!std::isfinite(squared)) return {};
+    if(squared<=100.) return 0u;
+    double const ticks=std::sqrt(squared)/40.*20.;
+    return ticks>=2147483647. ? 2147483647u : unsigned(ticks);
+}
+inline double impulseSquared(Vec impulse) {
+    float const x=float(impulse.x),y=float(impulse.y),z=float(impulse.z);
+    return x*x+y*y+z*z;
+}
 
 class Contacts {
     unsigned ticks{},period=1;
@@ -52,8 +65,7 @@ public:
         double strongest=0;
         Point const* chosen=nullptr;
         for(auto const& point:points.first(std::min<size_t>(64,points.size()))) {
-            auto const x=float(point.impulse.x),y=float(point.impulse.y),z=float(point.impulse.z);
-            double const squared=x*x+y*y+z*z;
+            double const squared=impulseSquared(point.impulse);
             if(std::isfinite(squared) && squared>strongest) {strongest=squared;chosen=&point;}
         }
         auto const intensity=std::clamp((strongest-.00002)/(.0015-.00002),0.,1.)*impactVolume;
