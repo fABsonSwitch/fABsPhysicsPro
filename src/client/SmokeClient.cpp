@@ -57,20 +57,28 @@ ll::event::ListenerPtr edits;
 struct Hint {Vec p;bool other;};
 std::mutex pendingLock;
 std::vector<Hint> pending;
-void remember(uintptr_t key,Vec pos,bool other) {
-    if(!key || accepting.load()!=key || !valid(pos)) return;
+std::vector<Vec> mutedFireBlocks;
+bool remember(uintptr_t key,Vec pos,bool other,bool localLargeSmoke=false) {
+    if(!key || accepting.load()!=key || !valid(pos)) return false;
     std::lock_guard lock(pendingLock);
-    if(pending.size()<256 && accepting.load()==key) pending.push_back({pos,other});
+    if(accepting.load()!=key) return false;
+    if(pending.size()<256) pending.push_back({pos,other});
+    return localLargeSmoke && std::any_of(mutedFireBlocks.begin(),mutedFireBlocks.end(),
+        [&](Vec origin){return insideSmokeSource(pos,origin);});
 }
 // Unscoped normal Smoke is deliberately ignored. Level callbacks also help
-// discover remote fires. Keep stock effects until a replacement has drawn.
+// discover remote fires. Outside intentionally muted Nether fires, keep
+// stock effects until a replacement has drawn.
 LL_TYPE_INSTANCE_HOOK(SmokeNotice,ll::memory::HookPriority::Low,Level,&Level::$addParticle,::Particle*,
     ParticleType id,Vec3 const& pos,Vec3 const& dir,int data,CompoundTag const* tag,bool global) {
     bool const isCamp=id==ParticleType::CampfireSmoke || id==ParticleType::CampfireSmokeTall;
     if(isCamp || id==ParticleType::LargeSmoke) {
         auto const key=reinterpret_cast<uintptr_t>(this);
         Vec const point{pos.x,pos.y,pos.z};
-        remember(key,point,true);
+        if(remember(key,point,true,!isCamp && !global && !tag)) {
+            ++suppressed;
+            return nullptr;
+        }
         auto const frame=latest.load();
         if(frame && key==frame->level && !global && !tag) {
             ++notices;
@@ -81,9 +89,7 @@ LL_TYPE_INSTANCE_HOOK(SmokeNotice,ll::memory::HookPriority::Low,Level,&Level::$a
             if(visible) ++eligible;
             for(auto const& src:frame->managed) {
                 if(isCamp!=camp(src.kind)) continue;
-                Vec const offset=point-src.p;
-                if(offset.x>=0 && offset.x<=1 && offset.z>=0 && offset.z<=1 &&
-                   offset.y>=0 && offset.y<=1.5) {
+                if(insideSmokeSource(point,src.p)) {
                     ++matched;
                     if(isCamp) {
                         auto const readyAt=lastReady.load();
@@ -250,7 +256,7 @@ uintptr_t levelKey() {auto f=latest.load();return f?f->level:0;}
 void reset() {
     flames::reset();
     accepting=0;currentDim=0;latest.store({});lastReady=0;lastShown=0;
-    {std::lock_guard lock(pendingLock);pending.clear();}
+    {std::lock_guard lock(pendingLock);pending.clear();mutedFireBlocks.clear();}
     if(!world) return;
     auto& w=*world;
     if(w.fires || w.camps || w.blazes || w.other || w.burning || w.missing || errors)
@@ -324,7 +330,7 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         auto const dimension=reinterpret_cast<uintptr_t>(dim);
         if(currentDim!=dimension || accepting!=level) reset();
         if(!dim || dim!=&local.getDimension() || !local.getLevel().isClientSide() ||
-           (!flames::active() && !world->domain.settings.runs(int(local.getDimensionId())==1))) return;
+           (!flames::active() && world->domain.settings.smokeMode=="OFF")) return;
         auto client=ll::service::getClientInstance();
         if(!client || client->getLocalPlayer()!=&local) {reset();return;}
         auto const& camera=client->getCamera().mPosition.get();
@@ -336,10 +342,16 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         auto& w=*world;
         auto& blocks=dim->getBlockSourceFromMainChunkSource();
         w.discover(blocks,from,actors,dim,(from-Vec{eye.x,eye.y,eye.z}).sq()>4.?nullptr:&local);
+        bool const nether=int(local.getDimensionId())==1;
+        if(w.domain.settings.mutesNetherFire(nether)) {
+            std::lock_guard lock(pendingLock);
+            mutedFireBlocks.clear();
+            for(auto const& src:w.sources) if(fire(src.kind)) mutedFireBlocks.push_back(src.p);
+        }
         if(flames::burnsBodies()) {
             combustion::HeatProbe probe{blocks};
             auto& session=w.fireSession;
-            session.begin(w.domain.settings.runs(int(local.getDimensionId())==1));
+            session.begin(w.domain.settings.runs(nether));
             w.burns.collect(bodies,w.sources,probe,&session);
             ragdoll::native::collectRigFire(level,dimension,session,w.sources,probe);
             for(unsigned i=0;i<session.count;++i) {
@@ -347,7 +359,6 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
                 if(debris::sound::NativeHits{}.play("fire.fire",{cue.point,0,cue.gain,cue.pitch})) ++session.stats.played;
             }
         }
-        auto const nether=int(local.getDimensionId())==1;
         auto const simulate=w.domain.settings.runs(nether) && (!w.sources.empty() || !w.domain.particles().empty());
         unsigned count=0;
         if(simulate) {
@@ -399,7 +410,11 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
             return (a.p.p-from).sq()>(b.p.p-from).sq();
         });
         latest.store(std::move(f));
-    } catch(std::exception const&) {latest.store({});++errors;}
+    } catch(std::exception const&) {
+        latest.store({});++errors;
+        std::lock_guard lock(pendingLock);
+        mutedFireBlocks.clear();
+    }
 }
 void render(uintptr_t level,BaseActorRenderContext& ctx) {
     auto const f=latest.load();

@@ -34,6 +34,7 @@ struct Settings : volume::Options {
             in(pixelSmokeDespawnTimeVariance,30);
     }
     bool volumetric() const {return smokeMode=="VOLUMETRIC";}
+    bool mutesNetherFire(bool nether) const {return nether && !smokeInNether && smokeMode!="OFF";}
     bool runs(bool nether) const {return enabled(nether) || (volumetric() && (!nether || smokeInNether));}
     size_t limit() const {return size_t(std::clamp(smokeParticleLimit,1,volumetric()?6000:4096));}
     bool enabled(bool nether) const {return smokeMode=="PIXELATED" && (!nether || smokeInNether);}
@@ -48,6 +49,11 @@ inline Kind identify(std::string_view name,bool extinguished=false) {
     return Kind::None;
 }
 inline bool fire(Kind kind) {return kind==Kind::Fire || kind==Kind::SoulFire;}
+inline bool insideSmokeSource(Vec point,Vec origin) {
+    Vec const offset=point-origin;
+    return offset.x>=0 && offset.x<=1 && offset.z>=0 && offset.z<=1 &&
+           offset.y>=0 && offset.y<=1.5;
+}
 inline bool camp(Kind kind) {return kind==Kind::Campfire || kind==Kind::SoulCampfire;}
 inline bool valid(Vec v) {
     return std::abs(v.x)<=30000064 && std::abs(v.z)<=30000064 && std::abs(v.y)<65536;

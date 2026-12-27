@@ -36,7 +36,33 @@ static void checkEmberSprites() {
     std::cout<<"40 smoke embers checked through expiry at three flame scales\n";
 }
 
+static void checkExtraSmoke() {
+    auto clear=[](smoke::Vec){return false;};
+    for(auto kind:{smoke::Kind::Fire,smoke::Kind::SoulFire})
+    for(auto mode:{"OFF","PIXELATED","VOLUMETRIC"})
+    for(bool nether:{false,true}) for(bool allowNether:{false,true}) for(bool extra:{false,true}) {
+        smoke::Settings air;
+        air.smokeMode=mode;
+        air.smokeInNether=allowNether;
+        bool const on=air.smokeMode!="OFF";
+        assert(air.mutesNetherFire(nether)==(on && nether && !allowNether));
+        assert(air.runs(nether)==(on && (!nether || allowNether)));
+        Domain d;
+        d.settings.fireSmokeParticles=extra;
+        smoke::Source const sources[]{{kind,{0,70,0}}};
+        for(int i=0;i<100;++i) d.tick({0,70,0},sources,air,nether,clear);
+        assert((d.spawned[unsigned(Type::Puff)]>0)==(!on && extra));
+        assert(d.spawned[unsigned(Type::Flame)]>0);
+    }
+    smoke::Vec const origin{-3,70,2};
+    assert(smoke::insideSmokeSource({-2.5,71.25,2.5},origin));
+    assert(!smoke::insideSmokeSource({-1.5,71.25,2.5},origin));
+    assert(!smoke::insideSmokeSource({-2.5,71.51,2.5},origin));
+    std::cout<<"48 fire/soul fire smoke settings and dimensions checked\n";
+}
+
 int main() {
+    checkExtraSmoke();
     checkEmberSprites();
     Settings cfg;
     assert(cfg.valid() && cfg.limit()==4096 && cfg.fireParticleLimit==100000 && cfg.burnsBodies());

@@ -316,6 +316,8 @@ public:
         // Two 25 ms input steps preserve the 1.69 time scale below Java's 50 ms clamp.
         constexpr double dt=.025*1.69;
         auto const simulating=smokeCfg.runs(nether);
+        // v190b gates extra puffs on the selected mode, even where spawning is disabled.
+        bool const extraPuffs=settings.fireSmokeParticles && smokeCfg.smokeMode=="OFF";
         for(unsigned j=0;j<2;++j) {
             time+=dt;
             auto expired=[&](Particle& p){
@@ -365,7 +367,7 @@ public:
                 e.last=ticks;
                 auto spawn=[&](Type type){emit(type,s,e.fuel,phase,e);};
                 if(!actor && !settings.fireVfx) continue;
-                if(!actor && !simulating && settings.fireSmokeParticles && !j && random(serial++,18)<.18f)
+                if(!actor && extraPuffs && !j && random(serial++,18)<.18f)
                     spawn(Type::Puff);
                 constexpr float initial[]={16,16,3,1};
                 constexpr float rates[]={20,20,4,1.2f};
