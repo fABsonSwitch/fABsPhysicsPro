@@ -90,6 +90,16 @@ float entityLift(Actor const& actor,float alpha) {
     return frame?float(frame->heave.interpolated(alpha)):0.f;
 }
 
+bool debrisWave(Dimension& dim,double x,double y,double z,FppWaveSampleV1& sample) {
+    std::unique_lock lock(guard,std::try_to_lock);
+    if(!lock || surface.dimension!=reinterpret_cast<std::uintptr_t>(&dim) ||
+       !(std::abs(x-surface.x)<=8 && std::abs(z-surface.z)<=8) || !surface.mask.ready()) return false;
+    auto const column=surface.mask.column(int(std::floor(x)),int(std::floor(z)));
+    auto const hit=waterline::sampleLayer({x,y,z},surface.mask,column,fABsPhysicsPro_GetWaveApi(1),
+        surface.wave,surface.pack.originX,surface.pack.originZ,surface.spectral,&sample);
+    return hit.inRange && sample.contact==FPP_WAVE_INSIDE;
+}
+
 double waterTargetOffset(Actor& player,float alpha) {
     if(!(alpha>=0.f && alpha<=1.f) || !player.isInWorld()) return 0.;
     auto* vehicle=player.getVehicle();

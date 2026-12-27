@@ -1,4 +1,5 @@
 #include "BlockDebris.h"
+#include "DebrisFlow.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -14,6 +15,21 @@ struct Scene {
     }
 };
 int main() {
+    FlowCell source{1,8.f/9.f};
+    auto slope=[](int x,int y,int) {return FlowCell{1,(x==1 && y==0?5.f:8.f)/9.f};};
+    assert(close(fluidCurrent(source,slope).x,1));
+    auto spill=[](int x,int y,int z) {
+        if(y<0 && z==-1) return FlowCell{1,8.f/9.f};
+        if(x) return FlowCell{2,3.f/9.f};
+        return FlowCell{};
+    };
+    assert(close(fluidCurrent(source,spill).z,-1));
+    source.falling=true;
+    auto waterfall=[&](int x,int y,int z){auto c=slope(x,y,z);c.blocked=x<0;return c;};
+    auto falling=fluidCurrent(source,waterfall);
+    assert(close(falling.x,1/std::sqrt(37.)) && falling.y==0);
+    source.bubble=1;assert(fluidCurrent(source,slope).y==8);
+    source.bubble=-1;assert(fluidCurrent(source,slope).y==-2);
     Settings defaults;
     auto r=resolve({},defaults);
     assert(r.mode==Mode::Fractured && r.scale==1 && r.lifetime==4 && r.variance==3);
@@ -117,6 +133,25 @@ int main() {
     }
     assert(pairs>0);
     assert(pair.advance(5,0,air,ignore).steps==10);
+    for(unsigned dim=0;dim<3;++dim) for(double rate:{.5,1.,2.}) {
+        World test;
+        test.config.playback=rate;
+        test.config.dimension[dim].gravity={0,-9.81-double(dim),0};
+        test.config.dimension[dim].buoyancy={0,2.+double(dim),0};
+        assert(test.spawn({&e,1},{}).spawned==1);
+        Scene tank;
+        tank.floor=false;
+        double vy=test.bodies()[0].velocity.y;
+        auto dry=test.advance(.05,dim,tank,ignore);
+        assert(dry.steps==unsigned(2*rate));
+        vy-=(9.81+dim)*.025*dry.steps;
+        assert(close(test.bodies()[0].velocity.y,vy));
+        tank.surface=100;
+        auto wet=test.advance(.05,dim,tank,ignore);
+        assert(wet.wet==1 && wet.steps==dry.steps);
+        for(unsigned i=0;i<wet.steps;++i) vy=(vy+(2.+dim)*.025)*(1.-.025*2.355);
+        assert(close(test.bodies()[0].velocity.y,vy));
+    }
     w.config.maxObjects=25;
     assert(spawn(Mode::Particles).limited==39);
     w.clear();

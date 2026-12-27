@@ -406,6 +406,20 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
         bool const animated=rules && !b.transientParticle;
         Visual const visual=animated?sample(animations[index],float(b.life)):Visual{};
         frame->instances.push_back(draw::snapshot(b,index,light,last,animated?&visual:nullptr));
+        // Arke applies the light map to ordinary particles in the Nether
+        // and End. Supplying a pre-darkened tint would apply it twice.
+        if(taggedPack && dimension!=0) {
+            auto& item=frame->instances.back();
+            item.brightness=1.;
+            auto const pair=blocks.getBrightnessPair(pos);
+            item.sky=pair.sky->mValue;
+            item.blockLight=pair.block->mValue;
+            if(pos.y+1<blocks.getMaxHeight()) {
+                auto const up=blocks.getBrightnessPair({pos.x,pos.y+1,pos.z});
+                item.sky=std::max<uint8_t>(item.sky,up.sky->mValue);
+                item.blockLight=std::max<uint8_t>(item.blockLight,up.block->mValue);
+            }
+        }
         frame->cellLight.push_back(cell);
     }
     published+=frame->instances.size();

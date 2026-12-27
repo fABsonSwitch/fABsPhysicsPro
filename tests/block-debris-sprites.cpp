@@ -15,6 +15,7 @@ int main() {
     auto const& cube=world.bodies().front();
     skin.region=event.model;
     auto b=draw::snapshot(cube,0,.75);
+    b.sky=0;b.blockLight=9;
     auto frame=particles::prepare({&b,1},{&skin,1},.5);
     assert(frame.faces.size()==6 && frame.bodies==1 && !frame.skipped);
     double area=0;
@@ -22,6 +23,7 @@ int main() {
         auto const& s=frame.faces[i];
         auto const& tile=skin.tiles[i];
         assert(particles::valid(s) && draw::face(s.normal)==i);
+        assert(s.sky==0 && s.blockLight==9);
         assert(s.normal.dot(s.center-b.p)>0 && s.color.x==.75*particles::directional(s.normal));
         assert(std::min(s.lo.u,s.hi.u)>=tile.lo.u && std::max(s.lo.u,s.hi.u)<=tile.hi.u);
         assert(std::min(s.lo.v,s.hi.v)>=tile.lo.v && std::max(s.lo.v,s.hi.v)<=tile.hi.v);

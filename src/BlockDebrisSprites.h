@@ -16,6 +16,7 @@ struct Sprite {
     double halfWidth,halfHeight,alpha;
     draw::UV lo,hi;
     std::array<uint8_t,4> marker{};
+    uint8_t sky=15,blockLight=0;
 };
 inline bool valid(Sprite const& p) {
     return p.center.valid() && p.color.valid() && p.normal.valid() && p.right.valid() && p.up.valid() &&
@@ -68,6 +69,7 @@ inline void appendRegular(Build& result,std::span<draw::Instance const> items,st
                 std::sqrt(x.sq()),y.dot(up),alpha,
                 draw::project(side,mid-horizontal+vertical,tile,b,skin.region),
                 draw::project(side,mid+horizontal-vertical,tile,b,skin.region)};
+            s.sky=b.sky;s.blockLight=b.blockLight;
             if(!valid(s)) return false;
             faces.push_back(s);
             return true;

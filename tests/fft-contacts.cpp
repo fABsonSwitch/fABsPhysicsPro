@@ -79,5 +79,19 @@ int main() {
         }
     }
     assert(std::isfinite(retained.height(point)));
+    FppWaveSampleV1 contact{};
+    auto height=[&](double x,double z){auto p=point;p.x+=x;p.z+=z;return retained.height(p);};
+    point.y=61.5;
+    assert(fft::contact(retained,point,13.f,{}, {},contact,true));
+    assert(contact.contact==FPP_WAVE_INSIDE);
+    assert(contact.force_x==height(-.5,0)-height(.5,0));
+    assert(contact.force_z==height(0,-.5)-height(0,.5));
+    assert(contact.force_y==(point.y>62.+8./9.+height(0,0) ? -1. : 0.));
+    point.y=68;
+    assert(fft::contact(retained,point,13.f,{}, {},contact,true));
+    assert(contact.contact==FPP_WAVE_AIR);
+    point.y=70;
+    assert(fft::contact(retained,point,13.f,{}, {},contact,true));
+    assert(contact.contact==FPP_WAVE_OUTSIDE);
     std::cout<<"FFT tags, contact worker, midnight wrap, retained grids and teardown passed\n";
 }

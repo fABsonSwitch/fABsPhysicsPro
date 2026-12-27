@@ -86,8 +86,8 @@ inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraP
         p.mParticleDirection.get()=Vec3{float(s.normal.x),float(s.normal.y),float(s.normal.z)};
         p.mColor.get()=mce::Color(float(s.color.x),float(s.color.y),float(s.color.z),float(s.alpha));
         p.mLightColor.get()=mce::Color(1.f,1.f,1.f,1.f);
-        p.mAmbientLighting->sky->mValue=15;
-        p.mAmbientLighting->block->mValue=0;
+        p.mAmbientLighting->sky->mValue=s.sky;
+        p.mAmbientLighting->block->mValue=s.blockLight;
         p.mUV0.get()=Vec2{float(s.lo.u),float(s.lo.v)};
         p.mUV1.get()=Vec2{float(s.hi.u),float(s.hi.v)};
         p.mSize.get()=Vec2{float(s.halfWidth),float(s.halfHeight)};

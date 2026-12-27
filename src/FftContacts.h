@@ -23,14 +23,32 @@ struct Frame {
     }
 };
 inline bool contact(Frame const& frame,FppWavePointV1 const& p,float amplitude,
-                    FppWaveApiV1 const& api,FppWaveStateV1 const& state,FppWaveSampleV1& value) {
+                    FppWaveApiV1 const& api,FppWaveStateV1 const& state,FppWaveSampleV1& value,bool forces=false) {
     if(!frame.active) return api.sample(&state,&p,&value)!=0;
     double const distance=std::abs(p.y-p.layer_y);
     value={};
     if(distance>amplitude*0.5) return true;
     double const width=std::max(1.,amplitude*0.5-1.);
     value.height=frame.height(p);
-    value.offset=value.height*(1.-std::clamp(distance-1.,0.,width)/width);
+    double const warp=1.-std::clamp(distance-1.,0.,width)/width;
+    value.offset=value.height*warp;
+    if(forces) {
+        double const still=p.layer_y+8./9.;
+        double const surface=still+value.height;
+        if(p.y>still && p.y>surface) value.contact=FPP_WAVE_AIR;
+        else {
+            // ProxyOceanLayer uses the same weight at all four half-block taps.
+            auto height=[&](double x,double z) {auto q=p;q.x+=x;q.z+=z;return frame.height(q);};
+            value.normal_x=height(-.5,0)-height(.5,0);
+            value.normal_z=height(0,-.5)-height(0,.5);
+            value.normal_y=1.;
+            value.force_x=value.normal_x*warp;
+            value.force_z=value.normal_z*warp;
+            value.force_y=p.y>=still ? 1. : (p.y>surface ? -1. : 0.);
+            if(!std::isfinite(value.force_x) || !std::isfinite(value.force_z)) return false;
+            value.contact=FPP_WAVE_INSIDE;
+        }
+    }
     return std::isfinite(value.height);
 }
 

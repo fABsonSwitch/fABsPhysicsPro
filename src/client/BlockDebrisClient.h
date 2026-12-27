@@ -1,5 +1,7 @@
 #pragma once
 #include "BlockDebris.h"
+#include "client/CameraWater.h"
+#include "DebrisFlow.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/world/BlockChangedEvent.h"
 #include "mc/client/player/LocalPlayer.h"
@@ -49,7 +51,9 @@ struct Cell {
     int x{},y{},z{};
     uint32_t epoch{};
     bool available{};
-    double fluidHeight{};
+    FlowCell fluid{};
+    Vec flow{};
+    bool sampled{};
     std::vector<AABB> boxes;
 };
 class Terrain {
@@ -61,12 +65,14 @@ public:
         BlockSource& source;
         int low,high;
         unsigned reads=0;
+        unsigned waves=0,currents=0;
+        ::Dimension* ocean=nullptr;
         Cell& get(int x,int y,int z) {
             uint32_t key=uint32_t(x)*0x9e3779b9U+uint32_t(y)*0x85ebca6bU+uint32_t(z)*0xc2b2ae35U;
             auto& cell=cache.cells[key>>21];
             if(cell.epoch==cache.epoch && x==cell.x && y==cell.y && z==cell.z) return cell;
             cell.x=x;cell.y=y;cell.z=z;cell.epoch=cache.epoch;
-            cell.boxes.clear();cell.fluidHeight=0;cell.available=false;
+            cell.boxes.clear();cell.fluid={};cell.available=false;cell.sampled=false;cell.flow={};
             BlockPos const pos{x,y,z};
             if(y>=high) {cell.available=true;return cell;}
             if(y<low || !source.hasChunksAt(pos,0,false)) return cell;
@@ -74,9 +80,19 @@ public:
             ++reads;
             auto const& block=source.getBlock(pos);
             auto const& liquid=block.getMaterial().mLiquid ? block : source.getLiquidBlock(pos);
+            cell.fluid.blocked=block.getMaterial().mBlocksMotion;
             if(liquid.getMaterial().mLiquid) {
+                cell.fluid.kind=int(liquid.getMaterial().mType);
                 unsigned const level=liquid.getData()&7u;
-                cell.fluidHeight=double(8u-level)/9.;
+                cell.fluid.falling=(liquid.getData()&8u)!=0;
+                cell.fluid.height=float(8u-level)/9.f;
+                if(block.getTypeName()=="minecraft:bubble_column") {
+                    for(bool down:{false,true}) {
+                        auto state=Block::tryGetFromRegistry(HashedString("minecraft:bubble_column"),
+                            Block::BlockStatesType{{"drag_down",down}});
+                        if(state && *state==block) {cell.fluid.bubble=down ? -1 : 1;break;}
+                    }
+                }
             }
             if(!block.isAir() && !block.getMaterial().mLiquid)
                 block.getBlockType().addAABBs(block,source,pos,nullptr,cell.boxes);
@@ -85,10 +101,31 @@ public:
         Fluid fluid(Vec p) {
             if(!position(p)) return {};
             int const x=int(std::floor(p.x)),y=int(std::floor(p.y)),z=int(std::floor(p.z));
-            auto const h=get(x,y,z).fluidHeight;
-            if(h<=0) return {};
-            bool const submerged=p.y-y<h || get(x,y+1,z).fluidHeight>0;
-            return {submerged,{},{}};
+            Fluid f{};
+            FppWaveSampleV1 wave{};
+            if(ocean && debrisWave(*ocean,p.x,p.y,p.z,wave)) {
+                f.wave=Vec{wave.force_x,wave.force_y,wave.force_z};
+                ++waves;
+            }
+            auto& cell=get(x,y,z);
+            auto const here=cell.fluid;
+            if(here.height<=0) return f;
+            if(cell.sampled) f.flow=cell.flow;
+            else {
+                f.flow=fluidCurrent(here,[&](int dx,int dy,int dz) {
+                    auto const& v=get(x+dx,y+dy,z+dz);
+                    return v.available ? v.fluid : FlowCell{0,0,true};
+                });
+                auto& owner=get(x,y,z);
+                owner.flow=f.flow;owner.sampled=true;
+            }
+            if(f.flow.sq()>0.) ++currents;
+            f.wet=p.y-y<here.height;
+            if(!f.wet) {
+                auto const above=get(x,y+1,z).fluid;
+                f.wet=above.height>0 && above.kind==here.kind;
+            }
+            return f;
         }
         template<class Visit> bool visit(Bounds area,Visit&& callback) {
             if(!position(area.min) || !position(area.max)) return false;
@@ -113,7 +150,7 @@ public:
 }
 struct ClientStats {
     Stats spawn{},motion{};
-    unsigned observed{},dropped{},reads{};
+    unsigned observed{},dropped{},reads{},waves{},currents{};
     size_t live{};
 };
 class Client {
@@ -150,7 +187,7 @@ public:
     // No hooks or output effects. The caller supplies presentation and any
     // optional per-block settings or water-entry forwarding on the tick thread.
     template<class Configure,class Splash>
-    ClientStats tick(LocalPlayer& player,Configure&& configure,Splash&& splash,StepEvents* events=nullptr) {
+    ClientStats tick(LocalPlayer& player,Configure&& configure,Splash&& splash,StepEvents* events=nullptr,bool oceanEnabled=false) {
         ClientStats result;
         if(!queue || !world.config.enabled || !player.getLevel().isClientSide()) {reset();return result;}
         auto& dim=player.getDimension();
@@ -173,7 +210,9 @@ public:
         auto const eye=player.getEyePos();
         result.spawn=world.spawn(changes,{eye.x,eye.y,eye.z});
         auto view=terrain.begin(dim.getBlockSourceFromMainChunkSource());
+        if(oceanEnabled) view.ocean=&dim;
         result.motion=world.advance(.05,n,view,splash,events);
+        result.waves=view.waves;result.currents=view.currents;
         result.reads=view.reads;result.live=world.bodies().size();
         return result;
     }

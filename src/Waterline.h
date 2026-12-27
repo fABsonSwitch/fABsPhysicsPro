@@ -61,7 +61,8 @@ inline Result classify(double y,int layerY,double height,double offset) {
 // as the mask. A mask is sufficient once update() has published its weights.
 // Do not combine stale dimensions, engine modes or stale layer metadata.
 inline Result sampleLayer(Point p,classic::OceanMask const& mask,classic::OceanColumn column,
-                          FppWaveApiV1 const* api,FppWaveStateV1 const& state,int anchorX,int anchorZ,fft::Frame const& spectral={}) {
+                          FppWaveApiV1 const* api,FppWaveStateV1 const& state,int anchorX,int anchorZ,fft::Frame const& spectral={},
+                          FppWaveSampleV1* forces=nullptr) {
     if(!api || api->version!=FPP_WAVE_ABI_V1 || api->size<sizeof(FppWaveApiV1) || !api->sample ||
        anchorX==INT32_MAX || anchorZ==INT32_MAX || !finite(p) ||
        !(std::abs(p.x)<INT32_MAX-4 && std::abs(p.z)<INT32_MAX-4) ||
@@ -72,7 +73,8 @@ inline Result sampleLayer(Point p,classic::OceanMask const& mask,classic::OceanC
     // A zero texel in a valid column still permits a flat immersion override.
     FppWavePointV1 point{p.x,p.y,p.z,anchorX,anchorZ,layer,mask.texture(p.x,p.z,dy)};
     FppWaveSampleV1 sample{};
-    if(!fft::contact(spectral,point,13.f*state.height_multiplier*state.height_factor,*api,state,sample)) return {};
+    if(!fft::contact(spectral,point,13.f*state.height_multiplier*state.height_factor,*api,state,sample,forces!=nullptr)) return {};
+    if(forces) *forces=sample;
     return classify(p.y,layer,sample.height,sample.offset);
 }
 

@@ -117,6 +117,8 @@ std::vector<FppPrecipitationV1> weatherItems;
 std::vector<uint32_t> weatherSeeds;
 uint64_t weatherTicks{},weatherMicros{},peakWeatherMicros{};
 int weatherPeak{};
+struct DebrisTotals {uint64_t ticks{},steps{},spawned{},wet{},sleeping{},contacts{},waves{},currents{};};
+std::array<DebrisTotals,3> perDimension{};
 uint64_t blockEvents{},fragments{},droppedEvents{},blockContacts{},peakObjects{},terrainReads{};
 uint64_t localEntries{},localDrops{},hullEntries{},recoveredFalls{},hullDrops{},waveHits{},waveDrops{};
 struct OceanWind {
@@ -355,7 +357,14 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                 if(e.ripple) weatherScene.addImpulse(*e.ripple);
                 if(e.splash.count) scheduleSplash(ImpactKind::Entry,e.splash,e.position,0.,eye);
                 if(e.spray) blockSpray.push_back(e);
-            },&blockStep);
+            },&blockStep,settings.oceanPhysics && settings.pack.tickClock);
+            auto const id=unsigned(int(local->getDimensionId()));
+            if(id<perDimension.size() && (stats.live || stats.spawn.spawned || stats.motion.retired)) {
+                auto& total=perDimension[id];
+                ++total.ticks;total.steps+=stats.motion.steps;total.spawned+=stats.spawn.spawned;
+                total.wet+=stats.motion.wet;total.sleeping+=stats.motion.sleeping;
+                total.contacts+=stats.motion.contacts;total.waves+=stats.waves;total.currents+=stats.currents;
+            }
             windApplied+=blockStep.stats.applied;
             windSheltered+=blockStep.stats.sheltered;
             windUnavailable+=blockStep.stats.unavailable;
@@ -658,6 +667,12 @@ void resetScene() {
             miningTotals.oriented,miningTotals.generic,miningTotals.destroy,miningTotals.dropped,
             miningTotals.valid,miningTotals.admitted,miningTotals.faces[0],miningTotals.faces[1],miningTotals.faces[2],
             miningTotals.faces[3],miningTotals.faces[4],miningTotals.faces[5]);
+        for(size_t i=0;i<perDimension.size();++i) {
+            auto const& d=perDimension[i];
+            if(d.ticks) log.info("Debris dimension {} ticks {} steps {} spawned {} wet {} asleep {} contacts {} waves {} currents {}",
+                i,d.ticks,d.steps,d.spawned,d.wet,d.sleeping,d.contacts,d.waves,d.currents);
+        }
+        perDimension={};
         log.info("Block changes {} dropped {} fragments {} peak {} contacts {} reads {}",
             blockEvents,droppedEvents,fragments,peakObjects,blockContacts,terrainReads);
         log.info("Block render details {}",debris::renderDiagnostics());

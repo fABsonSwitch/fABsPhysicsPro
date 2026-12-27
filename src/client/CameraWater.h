@@ -4,6 +4,7 @@ class Dimension;
 class Actor;
 namespace physics_pro {
 namespace fft { struct Frame; }
+bool debrisWave(Dimension&,double x,double y,double z,FppWaveSampleV1&);
 double waterTargetOffset(Actor& player,float alpha);
 void beginWaterActors(Dimension*,bool sticky);
 void observeWaterActor(Actor&);

@@ -28,6 +28,7 @@ struct Instance {
     double scale{},oldScale{},brightness{},u{},v{},uvSize{};
     size_t skin{};
     double alpha=1.,oldAlpha=1.;
+    uint8_t sky=15,blockLight=0;
     double opacity(double t) const {return oldAlpha+(alpha-oldAlpha)*t;}
 };
 inline Instance snapshot(Body const& b,size_t skin,double brightness,Instance const* previous=nullptr,
