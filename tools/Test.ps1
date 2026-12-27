@@ -64,6 +64,10 @@ try {
     if ($LASTEXITCODE) { throw "Shore test compilation failed" }
     & ./build/shore.exe
     if ($LASTEXITCODE) { throw "Shore and wake integration tests failed" }
+    cl.exe /nologo /std:c++20 /EHsc /O2 /fp:strict /utf-8 /W4 /WX /Iinclude /Isrc tests/waterline.cpp src/WaveApi.cpp src/BoatApi.cpp /Fo:build/ /Fe:build/waterline.exe /link /IMPLIB:build/waterline.lib
+    if ($LASTEXITCODE) { throw "Waterline test compilation failed" }
+    & ./build/waterline.exe
+    if ($LASTEXITCODE) { throw "Waterline checks failed" }
     cl.exe /nologo /std:c++20 /EHsc /O2 /MD /LD /utf-8 /W4 /DLL_PLAT_C /Iinclude /Isrc tests/provider.cpp src/WaveApi.cpp src/BoatApi.cpp src/WindApi.cpp src/client/BoatPoseApi.cpp src/client/SnowApi.cpp src/client/SurfaceApi.cpp /Fo:build/ /Fe:build/portable-provider.dll /link /IMPLIB:build/portable-provider.lib
     if ($LASTEXITCODE) { throw "DLL fixture compilation failed" }
     cl.exe /nologo /std:c11 /MT /W4 /WX /Iinclude tests/DynamicConsumer.c build/consumer.obj /Fo:build/ /Fe:build/consumer.exe
