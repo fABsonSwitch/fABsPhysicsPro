@@ -125,6 +125,20 @@ void checkAppearance() {
 }
 
 int main() {
+    for(int i=0;i<4;++i) {
+        double const yaw=stockBoatHeading(i*90.f)*std::numbers::pi/180.;
+        Vector const forward{-std::sin(yaw),0.,std::cos(yaw)};
+        constexpr Vector expected[]={{1,0,0},{0,0,1},{-1,0,0},{0,0,-1}};
+        assert(close(forward.x,expected[i].x) && close(forward.z,expected[i].z));
+        WakeInput boat{{0,0,0},{-forward.x,0,-forward.z},forward,forward,
+                       stockBoatHeading(i*90.f),0,true,false};
+        int count=0;
+        emitWake(boat,[]{return .5;},[&](Splash s){
+            assert(close(s.position.x*forward.x+s.position.z*forward.z,.5));
+            ++count;
+        });
+        assert(count==18);
+    }
     physics_pro::WakeInput remote{};
     remote.position={1.,0.,-.25};
     physics_pro::recoverRemoteMotion(remote);

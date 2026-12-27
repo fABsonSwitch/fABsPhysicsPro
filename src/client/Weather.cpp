@@ -1,11 +1,14 @@
 #include "client/Effects.h"
 #include "WeatherField.h"
 #include "WeatherScene.h"
+#include "WindAudio.h"
 #include "WindDomain.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/game/IMinecraftGame.h"
 #include "mc/client/particlesystem/particle/ParticleEffectGroup.h"
+#include "mc/client/sound/SoundEngine.h"
+#include "mc/deps/audio/PlaySoundOptions.h"
 #include "mc/util/MolangScriptArg.h"
 #include "mc/util/MolangVariableMap.h"
 #include "mc/world/phys/HitResult.h"
@@ -20,6 +23,39 @@
 
 namespace physics_pro {
 namespace {
+struct WindSink {
+    SoundEngine& engine;
+    Vec3 eye;
+    std::optional<uint64_t> play(WindCue cue) const {
+        auto const id=engine.play(PlaySoundOptions{windEvent,eye, cue.volume, cue.pitch, 0,
+            std::nullopt, true, cue.offsetSeconds, SoundPriority::Default});
+        if(!id) return {};
+        return id;
+    }
+    void stop(uint64_t handle) const {engine.stop(handle);}
+    bool playing(uint64_t handle) const {return engine.isPlayingSound(handle);}
+};
+WindAudio windAudio;
+uintptr_t audioOwner=0;
+
+void updateWindAudio(uintptr_t world,Vector eye,FppCameraWindV1 const& sample,float volume) {
+    if(!(volume>0.f) || !std::isfinite(volume)) {
+        stopWindAudio();
+        return;
+    }
+    if(auto client=ll::service::getClientInstance()) {
+        auto engine=client->getSoundEngine();
+        auto const key=reinterpret_cast<uintptr_t>(&*engine);
+        // Local handles are valid only on the engine which created them.
+        if(audioOwner!=key) {
+            audioOwner=key;
+            windAudio={};
+        }
+        WindSink sink{*engine,{float(eye.x),float(eye.y),float(eye.z)}};
+        windAudio.update(world,sample,volume,sink);
+    }
+}
+
 bool desert(Biome const& b) {
     std::string_view const name = *b.mHash;
     return name == "desert" || name == "minecraft:desert";
@@ -70,6 +106,19 @@ struct WeatherEffects {
 };
 }
 
+void stopWindAudio() {
+    if(!audioOwner) return;
+    if(auto client=ll::service::getClientInstance()) {
+        auto engine=client->getSoundEngine();
+        if(audioOwner==reinterpret_cast<uintptr_t>(&*engine)) {
+            WindSink sink{*engine,{}};
+            windAudio.reset(sink);
+        }
+    }
+    audioOwner=0;
+    windAudio={};
+}
+
 void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,
                           WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)()) {
     auto const& config=settings.weather;
@@ -81,6 +130,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         scene.clearParticles();
         field.begin(0,0);
         clearWind();
+        stopWindAudio();
         return;
     }
     auto& blocks = dimension.getBlockSourceFromMainChunkSource();
@@ -90,6 +140,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     if(y<bottom || y>=top || !state || !blocks.hasChunksAt(BlockPos{x,y,z},0,false)) {
         field.begin(0,0);
         clearWind();
+        stopWindAudio();
         budget={};
         scene.clearParticles();
         return;
@@ -107,7 +158,9 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     auto const exposure=windExposure(x,y,z,[&](int cx,int cz) {
         return height(cx,cz).value_or(y+6);
     });
-    publishWind(field.camera(x,y,z,exposure,strength));
+    auto const sample=field.camera(x,y,z,exposure,strength);
+    publishWind(sample);
+    updateWindAudio(reinterpret_cast<uintptr_t>(&dimension),eye,sample,settings.windVolume);
     if(!config.weatherParticles || config.extraParticlesPerTick==0) {scene.clearParticles();budget={};return;}
     scene.advance(eye,settings.surface,settings.oceanPhysics,[&](Vector p, Vector q) {
         if(p.y<bottom || q.y<bottom || p.y>=top || q.y>=top) return WeatherHit::Solid;

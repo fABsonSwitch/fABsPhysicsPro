@@ -3,6 +3,7 @@
 #include "client/CameraWater.h"
 #ifdef LL_PLAT_C
 #include "BoatPoseApi.h"
+#include "Wake.h"
 #include "RiderPose.h"
 #include "mc/entity/systems/VanillaOffsetSystem.h"
 #include <glm/gtc/type_ptr.hpp>
@@ -141,7 +142,7 @@ void maskDraw(BaseActorRenderContext& ctx,ActorRenderData& data,Draw draw) {
     if(requested==BoatRenderMode::Tilt) {
         auto const v=a->getViewVector(ctx.mFrameAlpha);
         auto const yaw=float(std::atan2(-double(v.x),double(v.z))*180./std::numbers::pi);
-        matrix=hullTransform({pos.x,raised+.375f,pos.z},yaw,pose);
+        matrix=hullTransform({pos.x,raised+.375f,pos.z},stockBoatHeading(yaw),pose);
     }
     for(int i=0;i<4;i++) for(int j=0;j<4;j++) if(!std::isfinite(matrix[i][j])) return draw();
     auto const scope=stack.push(false);
@@ -256,7 +257,7 @@ LL_TYPE_INSTANCE_HOOK(
         auto const v=vehicle->getViewVector(alpha);
         auto const yaw=float(std::atan2(-double(v.x),double(v.z))*180./std::numbers::pi);
         auto const t=rider::transform(pose,{anchor.x,anchor.y,anchor.z},
-            {p.x,p.y,p.z},{b.x,b.y,b.z},actor.getInterpolatedBodyYaw(alpha),yaw);
+            {p.x,p.y,p.z},{b.x,b.y,b.z},actor.getInterpolatedBodyYaw(alpha),stockBoatHeading(yaw));
         if(!t) return draw(at);
         auto const scope=stack.push(false);
         *stack.getTop()._m=glm::make_mat4(t->matrix.data());
@@ -267,7 +268,7 @@ LL_TYPE_INSTANCE_HOOK(
     // The private draw position already includes heave. Move the rotation
     // pivot by the same amount to avoid rotating the vertical displacement.
     anchor.y+=float(pose.y_offset)+0.375f;
-    auto const transform=hullTransform(anchor,rot.y,pose);
+    auto const transform=hullTransform(anchor,stockBoatHeading(rot.y),pose);
     for(int c=0;c<4;++c) for(int r=0;r<4;++r)
         if(!std::isfinite(transform[c][r])) return draw(at);
     auto const scope=stack.push(false);

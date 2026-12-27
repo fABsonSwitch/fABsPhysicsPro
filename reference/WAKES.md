@@ -13,3 +13,11 @@ Audited the supplied v190b Fabric and Forge 26.4 archives. The two loaders use d
 [Portable regression](../tests/wake-effects.cpp) passed, along with entry, boat and shoreline suites. The synthetic 400-tick shore run produced 197 airborne ticks, 203 moving wakes and eight impacts. These checks cover calculations only. The audited client used a generic Bedrock WaterSplash particle. Live droplet rendering, audio, eye detection, wave alignment and replay behavior still require independent verification.
 
 The dev.20b integration uses feet, direct bow samples, the raw centre sample for landing particles and the mounted pose offset for entry. In an isolated storm the client emitted 86 landing particles. Dropping from Y 77 produced 52 entry particles. The fallback still emits a single Bedrock particle type, so these counts do not establish visual parity. Non-boat heave and separate droplet styles need further testing.
+
+## Bedrock observations
+
+An open-water test on dev.23 reported no mutable particle objects for 96 emissions. In a temporary glass channel the unoccupied hull changed position with zero reported X/Z velocity. The adapter now uses one interpolation step for missing horizontal speed and rejects discontinuities larger than two blocks on this path.
+
+In dev.24, a scripted impulse in open water yielded ten wake droplets. A lateral impulse produced 22. The separate landing burst sent 101 droplets through the custom path. Stopping the boat ended the wake. These are randomized counts from specific trials. The public effect uses a white pixel. The [local exporter](../tools/export_effects.py) can bind the four matching textures. The Fabric and Forge outputs matched byte for byte. The dev.25 local effect showed fine spray during forward and reverse pulses.
+
+The chest provided a direction marker in the isolated world. At yaw zero the stern was west. At yaw 90 it was north. Apply a −90° heading adjustment to stock boat wave probes, pose axes, passengers, native exclusion geometry and spray. Registered custom boats retain their supplied heading. In dev.26 four headings passed the portable bow-origin checks. A 90° impulse showed bow spray in the game. The check covers controlled movement, with sustained rowing and solid contact expiry still unverified.

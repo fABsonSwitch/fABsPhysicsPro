@@ -3,6 +3,7 @@
 #include "SnowTracks.h"
 #include "WeatherScene.h"
 #include "WindDomain.h"
+#include "WindAudio.h"
 #include "client/Effects.h"
 #include "client/CameraWater.h"
 #include "client/WaterPick.h"
@@ -156,9 +157,10 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     auto* snowDimension = snowEnabled && camera ? &camera->getDimension() : nullptr;
     bool const sampleSnow=snowEnabled && tracks.begin(reinterpret_cast<uintptr_t>(snowDimension),eye,settings.snow);
     if (snowEnabled && !sampleSnow && tracks.collect(snowFrame)) publishSnow(snowFrame);
-    if (camera && (settings.weather.weatherParticles || settings.weather.windPhysics)) {
+    if (camera && (settings.weather.weatherParticles || settings.weather.windPhysics || settings.windVolume>0.f)) {
         updateWeatherEffects(level, *camera, eye, settings, weatherBudget, weatherScene, field, unit);
     } else {
+        stopWindAudio();
         field.begin(0,0);
         clearWind();
     }
@@ -269,12 +271,14 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if (actor->isImmersedInWater()) continue;
         auto const rotation = actor->getRotation();
         if (!std::isfinite(rotation.x) || !std::isfinite(rotation.y)) continue;
-        double const yaw = rotation.y * std::numbers::pi / 180.;
+        bool const stock = type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable;
+        float const heading=stock ? stockBoatHeading(rotation.y) : rotation.y;
+        double const yaw = heading * std::numbers::pi / 180.;
         double const pitch = rotation.x * std::numbers::pi / 180.;
         Vector const forward{-std::sin(yaw)*std::cos(pitch), -std::sin(pitch), std::cos(yaw)*std::cos(pitch)};
         // Unsupported or unloaded water columns retain the base wake.
         WakeInput input{vector(actor->getPosition()), vector(actor->getInterpolatedPosition(0.0f)),
-                        vector(actor->getPosDelta()), forward, rotation.y, 0., true, false};
+                        vector(actor->getPosDelta()), forward, heading, 0., true, false};
         recoverRemoteMotion(input);
         auto& dimension = actor->getDimension();
         if (active == &dimension && std::isfinite(input.position.x) && std::isfinite(input.position.y)
@@ -314,6 +318,7 @@ void resetScene() {
     std::lock_guard lock(sceneGuard);
     pickAttempted=false;
     advanceSplashAudio(0);
+    stopWindAudio();
     contacts = {};
     weatherBudget = {};
     weatherScene = {};

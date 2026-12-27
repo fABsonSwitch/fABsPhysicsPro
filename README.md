@@ -2,7 +2,7 @@
 
 A physics mod for Minecraft Bedrock on Windows. The client adds water splashes, weather particles and debris while sprinting. The dedicated server exposes boat registration, wave sampling and wind data to other mods.
 
-**Development build 0.1.0-dev.25** · LeviLamina 26.60.14 · Windows x64
+**Development build 0.1.0-dev.26** · LeviLamina 26.60.14 · Windows x64
 
 The [experimental ocean exporter](reference/BLISS-OCEAN.md) adds moving waves to a separate local copy of Bliss 2.1.2 3LR. The client supplies sea-level water depth and overhead clearance to the selected pack. The DLL alone still uses the original water surface. The tick-clock export also moves boats and their passengers and adjusts the underwater view. Use `--hull` to keep nearby boat interiors visible in the water pass. This option has been checked with regular and chest oak boats.
 
@@ -24,7 +24,7 @@ For the optional [splash audio pack](reference/WATER-AUDIO.md), enable the separ
 
 ## Client effects and mod integrations
 
-[Wind API v1](include/WindApi.h) lets both client and server sample the Overworld wind field for a supplied tick, position, rain and thunder. The client also exposes live camera wind, roof exposure, gain and pitch. No custom wind sound plays yet.
+[Wind API v1](include/WindApi.h) lets both client and server sample the Overworld wind field for a supplied tick, position, rain and thunder. The client also exposes live camera wind, roof exposure, gain and pitch. Optional [wind audio](reference/WIND-AUDIO.md) requires a local sound pack and a positive `windVolume` in `wind-audio.json`. The default is off.
 
 [Surface API v1](include/SurfaceApi.h) lets a client renderer sample simulated rain, snow, dust and ripple impulses. `surface.json` controls their opacity, water-impact probability and ripple generation. Leave `nativePrecipitation` enabled for the built-in extra particles. A renderer that draws the simulation can turn off this extra emitter. Vanilla weather stays active. Simulated trajectories and ripple impulses require a renderer for full visual output.
 

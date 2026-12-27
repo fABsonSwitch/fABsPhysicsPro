@@ -4,6 +4,9 @@
 #include <numbers>
 
 namespace physics_pro {
+// In Bedrock a stock chest boat at yaw zero has its stern to the west.
+// Java and the wave API measure yaw from +Z. Registered boats keep API yaw.
+constexpr float stockBoatHeading(float bedrockYaw) { return bedrockYaw-90.f; }
 struct Vector { double x, y, z; };
 struct WakeInput {
     Vector position, previous, velocity, forward;

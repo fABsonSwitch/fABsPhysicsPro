@@ -23,6 +23,7 @@ struct ClientEffects {
     bool oceanAdjustHitbox=false;
     bool oceanStickyEntities=false;
     WaterEffects water{};
+    float windVolume=0.f;
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();
