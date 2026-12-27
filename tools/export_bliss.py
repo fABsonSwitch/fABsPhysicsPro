@@ -26,15 +26,19 @@ def adapt(source, stage, count, kernel):
 #undef LARGE_WAVE_DISPLACEMENT
 #endif
 """, 1)
-    declarations = "uniform sampler2D colortex22;\n"
+    declarations = "uniform sampler2D colortex22;\n#ifdef FPP_DEPTH\nvarying float fppDepth;\n#endif\n"
     code = """
 #ifdef FPP_CLASSIC_SURFACE
 """ + declarations + kernel + """
 vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
     vec4 state = texelFetch2D(colortex22, ivec2(0), 0);
     if (state.w != 127.0) return vec3(0.0);
+    float weight = 0.9375;
+#ifdef FPP_DEPTH
+    weight = fppDepth;
+#endif
     return fppSpectrum(absoluteXZ - FPP_ORIGIN, state.x * FPP_SPEED,
-                       0.9375, state.z * FPP_HEIGHT, bands);
+                       weight, state.z * FPP_HEIGHT, bands);
 }
 #endif
 """
@@ -44,9 +48,18 @@ vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
     if vertex:
         return insert_after(source, r"vec3 position\s*=\s*mat3\(gl_ModelViewMatrix\)[^;]+;", """
 #ifdef FPP_CLASSIC_SURFACE
+    #ifdef FPP_DEPTH
+        fppDepth = 0.0;
+    #endif
     if (mc_Entity.x == 8.0) {
         vec3 fppWorld = (gbufferModelViewInverse * vec4(position, 1.0)).xyz + cameraPosition;
         if (abs(fppWorld.y - 62.89) < 0.14) {
+            #ifdef FPP_DEPTH
+                float clearance = floor(gl_Color.a * 255.0 + 0.5) - 128.0;
+                if (clearance >= 0.0 && clearance <= 32.0) {
+                    fppDepth = max(0.0, (clearance - 2.0) / 32.0);
+                }
+            #endif
             position += gbufferModelView[1].xyz * fppOpenWater(fppWorld.xz, 13).y;
         }
     }
@@ -97,7 +110,7 @@ def diagnostic(source, kernel, defines):
                         r"void main\(\)\s*\{", pattern, 1)
 
 
-def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False):
+def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False, depth=False):
     if output_path.exists() or output_path.resolve() == input_path.resolve():
         raise FileExistsError("Choose an unused destination. Existing packs are preserved.")
     if not 0 <= detail <= 1:
@@ -111,6 +124,8 @@ def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False):
 #define FPP_DETAIL {13 + int(detail * 35)}
 #define FPP_ORIGIN vec2({origin[0]}.0, {origin[1]}.0)
 """
+    if depth:
+        defines += "#define FPP_DEPTH\n"
     with ZipFile(input_path) as src:
         paths = src.namelist()
         if len(set(paths)) != len(paths):
@@ -142,6 +157,8 @@ void main() {
             changed[ENTRY + stage] = insert_after(entry, r"#define OVERWORLD_SHADER", defines, 1)
             changed[PROGRAM + stage] = adapt(src.read(PROGRAM + stage).decode("utf-8"), stage, count, kernel)
         with ZipFile(output_path, "x", compression=ZIP_DEFLATED) as dst:
+            if depth:
+                dst.comment = b"fABsPhysicsPro/Bliss-depth-v1"
             for name in paths:
                 dst.writestr(name, changed[name] if name in changed else src.read(name))
             for name in changed.keys() - set(paths):
@@ -156,5 +173,6 @@ if __name__ == "__main__":
     parser.add_argument("--origin", type=int, nargs=2, default=(0, 0))
     parser.add_argument("--detail", type=float, default=1.0)
     parser.add_argument("--probe", action="store_true", help="Instrument the final pass for a local QA capture")
+    parser.add_argument("--depth", action="store_true", help="Read the native QA surface depth channel")
     args = parser.parse_args()
-    print(*export(args.source, args.destination, args.origin, args.detail, args.probe), sep="\n")
+    print(*export(args.source, args.destination, args.origin, args.detail, args.probe, args.depth), sep="\n")
