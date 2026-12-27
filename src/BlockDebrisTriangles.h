@@ -6,28 +6,54 @@ namespace physics_pro::debris::particles::triangles {
 // B=(1,0), C=(0,1). Each encoded axis holds an absolute texture coordinate
 // and a signed cross-axis delta. Vertex D also reconstructs B+C-A, so UVs
 // are continuous whichever diagonal the native renderer chooses.
-constexpr int absolute=16383,delta=8192,slots=512;
-inline std::optional<float> tag(double base,double cross,float start) {
-    if(!(base>=0 && base<=1) || !std::isfinite(cross) || std::abs(cross)>.0311) return {};
-    int const d=int(std::round(cross*delta))+slots/2;
-    int const n=int(std::round(base*absolute))*slots+d;
-    return start*(1.f+float(n)/8388608.f);
-}
-inline bool encode(draw::UV a,draw::UV b,draw::UV c,Sprite& sprite) {
-    auto u0=tag(a.u,0,64),v0=tag(a.v,0,128),u1=tag(b.u,b.v-a.v,256),v1=tag(c.v,c.u-a.u,512);
-    if(!u0 || !v0 || !u1 || !v1) return false;
-    sprite.lo={*u0,*v0};sprite.hi={*u1,*v1};
+// The native particle stream preserves normalized 1/2048 increments and
+// byte colors. Each UV component carries a 10-bit atlas cell plus one
+// corner bit. Red and the high nibble of green identify this protocol.
+using Marker=std::array<uint8_t,4>;
+// Decoder samples cell centers, including when the block UV is exactly on a
+// tile boundary. A normalized upper endpoint rounded down at an aligned seam
+// lands in the NEXT tile. Select cells inside the actual per-face rectangle,
+// allowing one nominal 16x16 texel for filtering on each edge.
+struct Cells {
+    int first,last;
+    Cells(double lo,double hi) {
+        double const pad=std::min(1.,(hi-lo)*64.);
+        first=int(std::ceil(lo*1024.-.5+pad));
+        last=int(std::floor(hi*1024.-.5-pad));
+    }
+    int at(double v) const {return std::clamp(int(std::floor(v*1024.)),first,last);}
+};
+inline bool encode(draw::UV a,draw::UV b,draw::UV c,Sprite& sprite,
+                   draw::Tile const& tile={{0,0},{1,1},0}) {
+    for(auto p:{a,b,c})
+        if(!(p.u>=0 && p.u<=1 && p.v>=0 && p.v<=1)) return false;
+    if(!(sprite.color.x>=0 && sprite.color.x<=1 && sprite.alpha>=0 && sprite.alpha<=1) ||
+       sprite.color.x!=sprite.color.y || sprite.color.x!=sprite.color.z) return false;
+    if(!tile.valid()) return false;
+    Cells const u(tile.lo.u,tile.hi.u),v(tile.lo.v,tile.hi.v);
+    if(u.first>u.last || v.first>v.last) return false;
+    int const au=u.at(a.u),av=v.at(a.v);
+    int const du=u.at(c.u)-au,dv=v.at(b.v)-av;
+    if(std::abs(du)>31 || std::abs(dv)>31) return false;
+    unsigned const packed=unsigned(du+31)*64+unsigned(dv+31);
+    unsigned const light=unsigned(std::round(sprite.color.x*15.));
+    unsigned const alpha=unsigned(std::round(sprite.alpha*7.));
+    sprite.marker={247,uint8_t(32+(packed>>8)),uint8_t(packed&255),uint8_t(128+alpha*16+light)};
+    sprite.lo={au/2048.,av/2048.};
+    sprite.hi={(1024+u.at(b.u))/2048.,(1024+v.at(c.v))/2048.};
     return true;
 }
-struct Corner {draw::UV uv;bool x,y;};
-inline std::optional<Corner> decode(float u,float v) {
-    bool const x=u>=256 && u<512,y=v>=512 && v<1024;
-    if(!(x || (u>=64 && u<128)) || !(y || (v>=128 && v<256))) return {};
-    auto const a=int((u/(x?256.f:64.f)-1.f)*8388608.f);
-    auto const b=int((v/(y?512.f:128.f)-1.f)*8388608.f);
-    if(a%slots==0 || b%slots==0 || (!x && a%slots!=slots/2) || (!y && b%slots!=slots/2)) return {};
-    return Corner{{double(a/slots)/absolute+double(b%slots-slots/2)/delta,
-                   double(b/slots)/absolute+double(a%slots-slots/2)/delta},x,y};
+struct Corner {draw::UV uv;bool x,y;double light,alpha;};
+inline std::optional<Corner> decode(float u,float v,Marker code={}) {
+    if(code[0]!=247 || code[1]<32 || code[1]>=48 || code[3]<128 ||
+       !(u>=0 && u<1 && v>=0 && v<1)) return {};
+    int const packed=256*(code[1]-32)+code[2],du=packed/64-31,dv=packed%64-31;
+    if(du>31 || dv>31) return {};
+    int const a=int(std::round(u*2048.f)),b=int(std::round(v*2048.f));
+    if(a>=2048 || b>=2048 || std::abs(u*2048-a)>.16 || std::abs(v*2048-b)>.16) return {};
+    bool const x=a>=1024,y=b>=1024;
+    return Corner{{((a%1024)+.5+(y?du:0))/1024.,((b%1024)+.5+(x?dv:0))/1024.},
+                   x,y,(code[3]%16)/15.,(code[3]/16-8)/7.};
 }
 
 inline bool append(std::vector<Sprite>& out,draw::Instance const& b,draw::Skin const& skin,
@@ -68,7 +94,7 @@ inline bool append(std::vector<Sprite>& out,draw::Instance const& b,draw::Skin c
             Vec const r=across.unit(),up=down.unit()*(-1.),normal=r.cross(up).unit();
             Sprite row{origin+(v[x]+v[y])*.5,r,up,normal,albedo*directional(normal,nether),
                 std::sqrt(across.sq())*.5,std::sqrt(down.sq())*.5,b.opacity(t),{},{}};
-            if(!valid(row) || !encode(footUV,uv(p[x]),uv(p[y]),row)) return false;
+            if(!valid(row) || !encode(footUV,uv(p[x]),uv(p[y]),row,skin.tiles[side])) return false;
             out.push_back(row);
             return true;
         };

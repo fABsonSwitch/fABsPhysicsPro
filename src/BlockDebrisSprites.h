@@ -15,6 +15,7 @@ struct Sprite {
     Vec center,right,up,normal,color;
     double halfWidth,halfHeight,alpha;
     draw::UV lo,hi;
+    std::array<uint8_t,4> marker{};
 };
 inline bool valid(Sprite const& p) {
     return p.center.valid() && p.color.valid() && p.normal.valid() && p.right.valid() && p.up.valid() &&

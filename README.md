@@ -2,7 +2,7 @@
 
 A physics mod for Minecraft Bedrock on Windows. The client adds water splashes, weather particles and debris while sprinting. The dedicated server exposes boat registration, wave sampling and wind data to other mods.
 
-**Development build 0.1.0-dev.26** · LeviLamina 26.60.14 · Windows x64
+**Development branch** · LeviLamina 26.60.14 · Windows x64
 
 The [experimental ocean exporter](reference/BLISS-OCEAN.md) adds moving waves to a separate local copy of Bliss 2.1.2 3LR. The client supplies sea-level water depth and overhead clearance to the selected pack. The DLL alone still uses the original water surface. The tick-clock export also moves boats and their passengers and adjusts the underwater view. Use `--hull` to keep nearby boat interiors visible in the water pass. This option has been checked with regular and chest oak boats.
 
@@ -40,11 +40,11 @@ For finer water surfaces, turn on `oceanTessellation` in `config/ocean-detail.js
 
 [Wind API v1](include/WindApi.h) lets both client and server sample the Overworld wind field for a supplied tick, position, rain and thunder. The client also exposes live camera wind, roof exposure, gain and pitch. Optional [wind audio](reference/WIND-AUDIO.md) requires a local sound pack and a positive `windVolume` in `wind-audio.json`. The default is off.
 
-[Surface API v1](include/SurfaceApi.h) lets a client renderer sample simulated rain, snow, dust and ripple impulses. `surface.json` controls their opacity, water-impact probability and ripple generation. Leave `nativePrecipitation` enabled for the built-in extra particles. A renderer that draws the simulation can turn off this extra emitter. Vanilla weather stays active. Simulated trajectories and ripple impulses require a renderer for full visual output.
+[Surface API v1](include/SurfaceApi.h) returns up to 512 representative rain, snow and dust particles per frame, plus ripple impulses. Use `surface.json` to control opacity and water impacts. A mod drawing its own weather can disable `nativePrecipitation` to stop the bundled emitter.
 
-The client computes snow deformation beneath nearby living actors every two ticks. [Snow API v1](include/SnowApi.h) exposes changed density records to renderers. Visible footprints still need a renderer. The simulation leaves blocks, collisions and saves untouched. In `snow.json`, `snowPhysics` and `snowTracks` default on. `snowTrackDistance` defaults to 48 and `snowTrackEntities` to 6. `snowQuality` selects two samples per axis with 0 and four with 1.
+The client computes snow deformation beneath nearby living actors every two ticks. [Snow API v1](include/SnowApi.h) exposes changed density records to renderers. An experimental snow renderer is available through `renderSnow` in `snow-render.json`. The simulation leaves blocks, collisions and saves untouched. In `snow.json`, `snowPhysics` and `snowTracks` default on. `snowTrackDistance` defaults to 48 and `snowTrackEntities` to 6. `snowQuality` selects two samples per axis with 0 and four with 1.
 
-Rain, snow and desert dust respond to local weather, exposure and wind on the client. Bedrock's regular precipitation remains active. In `weather.json`, `weatherParticles` switches the extra effects on or off, `windPhysics` controls their drift and `extraParticlesPerTick` caps additions at 12 by default. Full rain can use five sevenths of the default budget and a full thunderstorm can use all of it. These effects follow the dimension's rain and lightning levels. They do not start storms.
+Rain, snow and desert dust follow local conditions. Bedrock weather remains active by default. To try replacement weather, enable the client effects pack and set `replaceStockPrecipitation` in `weather-overlay.json`. In `weather.json`, `weatherParticles` controls the effects and `extraParticlesPerTick` limits the fallback emitter. Set it to zero to disable emission. See [wind and weather tests](reference/WEATHER-FIELD.md).
 
 Sprinting actors can kick up debris on loaded solid ground. The client creates a separate `debris.json` with `sprintingPhysicsParticles` enabled and `blockPhysicsRange` set to 96 blocks. Set the range to zero or disable the switch to suppress these effects. The range uses the camera actor's eye position.
 
@@ -62,7 +62,7 @@ The client creates `config.json` in its LeviLamina config directory. Version 1 h
 
 ## Current limits
 
-The shoreline approximation covers exposed, loaded, stationary water blocks. Visible water displacement, vanilla boat rotation, rendered ripple propagation, Java audio, falling structures, ragdolls, cloth and a settings UI remain open. The client uses native particle effects. There are no material, shader or resource pack replacements. [Bedrock dev.11 observations](reference/BEDROCK-RUN.md) cover the first weather and ocean checks. Bedrock shader compatibility is unverified.
+Water depth checks cover loaded, stationary water. For the tests with Arke and Bliss 3LR see [wave detail](reference/FFT-GPU.md), [boat spray](reference/BOAT-SPRAY.md) and [ripple layers](reference/RIPPLE-LAYERS.md). Other shaders need independent testing. The server package exposes integration APIs. It does not run the client renderer. Falling structures, ragdolls, cloth and an in-game settings screen remain in development.
 
 [Feature coverage](reference/COVERAGE.md), [Java defaults](reference/DEFAULTS.md) and [verification](reference/NOTES.md) describe the private Java inputs, implementation differences and outstanding checks. No Java binaries or assets are required to build or use the DLLs.
 

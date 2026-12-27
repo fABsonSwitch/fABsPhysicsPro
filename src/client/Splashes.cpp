@@ -1,6 +1,7 @@
 #include "BoatRegistry.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisAudio.h"
+#include "client/WeatherParticles.h"
 #include "BlockDebrisWater.h"
 #include "client/BlockDebrisMiningClient.h"
 #include "client/BlockDebrisRender.h"
@@ -79,7 +80,11 @@ SplashAudioStats splashAudio;
 debris::mining::Observer miningObserver;
 debris::mining::Observer::Stats miningTotals{};
 uint64_t blastCount{},blastBodies{};
-bool blocksActive{};
+bool blocksActive{},weatherRenderer{};
+std::vector<FppPrecipitationV1> weatherItems;
+std::vector<uint32_t> weatherSeeds;
+uint64_t weatherTicks{},weatherMicros{},peakWeatherMicros{};
+int weatherPeak{};
 uint64_t blockEvents{},fragments{},droppedEvents{},blockContacts{},peakObjects{},terrainReads{};
 uint64_t localEntries{},localDrops{},hullEntries{},recoveredFalls{},hullDrops{},waveHits{},waveDrops{};
 struct OceanWind {
@@ -277,8 +282,27 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     bool const sampleSnow=snowEnabled && tracks.begin(reinterpret_cast<uintptr_t>(snowDimension),eye,settings.snow);
     if (snowEnabled && !sampleSnow && tracks.collect(snowFrame)) publishSnow(snowFrame);
     if (camera && (settings.weather.weatherParticles || settings.weather.windPhysics || settings.windVolume>0.f)) {
-        updateWeatherEffects(level, *camera, eye, settings, weatherBudget, weatherScene, field, unit);
+        auto client=ll::service::getClientInstance();
+        auto* local=client && weatherRenderer ? client->getLocalPlayer() : nullptr;
+        bool const batch=local && (weatherScene.liveCount() || (dimensionHere && dimensionHere->mWeather.get() &&
+            float(dimensionHere->mWeather.get()->mRainLevel)>0.f)) && &local->getLevel()==&level && &local->getDimension()==dimensionHere &&
+            (weather_particles::levelKey()==reinterpret_cast<uintptr_t>(&level) ||
+             weather_particles::publish(*local,{},{}));
+        weatherScene.extended(batch);
+        auto start=std::chrono::steady_clock::now();
+        updateWeatherEffects(level,*camera,eye,settings,weatherBudget,weatherScene,field,unit,batch);
+        if(batch && weatherScene.liveCount()>0) {
+            weatherScene.snapshot(weatherItems,weatherSeeds);
+            weather_particles::publish(*local,weatherItems,weatherSeeds);
+            auto const micros=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now()-start).count());
+            weatherMicros+=micros;
+            peakWeatherMicros=std::max(peakWeatherMicros,micros);
+            weatherPeak=std::max(weatherPeak,weatherScene.liveCount());
+            ++weatherTicks;
+        } else if(weather_particles::levelKey()) weather_particles::clear();
     } else {
+        weather_particles::clear();
         stopWindAudio();
         field.begin(0,0);
         clearWind();
@@ -597,6 +621,7 @@ void resetScene() {
         "Block audio contacts {} lookups {} started {} missing {} limited {} unavailable {}",
         s.crossings,s.lookups,s.played,s.missing,s.limited,s.unavailable);
     blockAudio.reset();
+    blockAudio.stats={};
     if(splashAudio.requests) ll::mod::NativeMod::current()->getLogger().info(
         "Splash audio requests {} muted or invalid {} out of range {} delayed {} started {} failed {}",
         splashAudio.requests,splashAudio.muted,splashAudio.outOfRange,splashAudio.delayed,
@@ -611,6 +636,12 @@ void resetScene() {
     stopWindAudio();
     contacts = {};
     weatherBudget = {};
+    if(weatherTicks) ll::mod::NativeMod::current()->getLogger().info(
+        "Weather ticks {} peak {} average {} us max {} us {}",weatherTicks,weatherPeak,weatherMicros/weatherTicks,
+        peakWeatherMicros,weather_particles::diagnostics());
+    weatherTicks=weatherMicros=peakWeatherMicros=0;
+    weatherPeak=0;
+    weather_particles::clear();
     weatherScene = {};
     field = {};
     clearWind();
@@ -639,9 +670,11 @@ bool startEffects(ClientEffects config) {
     if (subscription && config.renderSnow && config.snow.snowPhysics &&
         !enableSnowRenderer({config.snow.snowQuality}))
         ll::mod::NativeMod::current()->getLogger().warn("Snow mesh unavailable on this client");
+    weatherRenderer=subscription && config.replaceStockPrecipitation && config.surface.nativePrecipitation &&
+        config.weather.weatherParticles && debris::enableRender(debris::RenderMode::Atlas);
     if(subscription && config.blocks) {
         config.blocks->apply(blocksClient.world.config);
-        blocksActive=blocksClient.enable() && debris::enableRender(debris::RenderMode::Atlas);
+        blocksActive=blocksClient.enable() && (weatherRenderer || debris::enableRender(debris::RenderMode::Atlas));
         if(!blocksActive) {
             blocksClient.disable();
             ll::mod::NativeMod::current()->getLogger().warn("Block rendering unavailable");
@@ -654,7 +687,7 @@ bool startEffects(ClientEffects config) {
 
 bool stopEffects() {
     if(!debris::disableRender() || !blocksClient.disable()) return false;
-    blocksActive=false;
+    blocksActive=weatherRenderer=false;
     if(!liquid::stop() || !disableWaterPick() || !disablePrecipitationGate() || !disableSnowRenderer()) return false;
     auto& bus = ll::event::EventBus::getInstance();
     if (subscription && !bus.removeListener(subscription)) return false;

@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -45,20 +46,27 @@ def gpu(z, folder, exe):
     code = z.read(debris.LIB).decode()
     common = "#version 430 compatibility\n"
     (folder/"debris.vsh").write_text(common+"#define FPP_DEBRIS_VERTEX\n"+code+
-        "\nvarying vec2 p; void main(){p=gl_MultiTexCoord0.xy; fppDecodeDebris(p); gl_Position=gl_Vertex;}",
+        "\nvarying vec2 p; varying vec4 shade; void main(){p=gl_MultiTexCoord0.xy; fppDecodeDebris(p);"
+        "shade=fppDebrisColor; gl_Position=gl_Vertex;}",
         encoding="utf-8")
     (folder/"debris.fsh").write_text(common+code+
-        "\nvarying vec2 p; void main(){fppClipDebris(); gl_FragColor=vec4(p,1.0,1.0);}", encoding="utf-8")
+        "\nvarying vec2 p; varying vec4 shade; void main(){fppClipDebris(); gl_FragColor=vec4(p,shade.b,shade.a);}",
+        encoding="utf-8")
     subprocess.run([str(exe.resolve()), str(folder)], check=True)
 
 
 def check(source, exe):
+    for index in range(2048):
+        value=index/2048.
+        assert struct.unpack("<e", struct.pack("<e", value))[0] == value
+        assert round(round(value*65535)/65535*2048) == index
     fft = bytes(16)+b"fABsPhysicsPro/Bliss-fft-v1"
     classic = bytes(8)+b"fABsPhysicsPro/Bliss-depth-v2"
     assert debris.supported(b"FPP-liquidFPP-layeredFPP-ripplesFPP-wind"+fft)
     assert not debris.supported(b"FPP-liquidFPP-wind"+fft)
     assert not debris.supported(b"FPP-ripplesFPP-wind"+classic)
     assert not debris.supported(debris.PREFIX+b"FPP-ripples"+fft)
+    assert not debris.supported(b"FPP-tris-v1FPP-ripples"+fft)
     before = sha256(source.read_bytes()).digest()
     (ROOT/"build").mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ROOT/"build") as tmp:
@@ -82,6 +90,7 @@ def check(source, exe):
                 data = data.replace(b'#include "/lib/fpp_debris_faces.glsl"\n', b'')
                 data = data.replace(b"#define FPP_DEBRIS_VERTEX\n", b"")
                 data = data.replace(b"\n    fppDecodeDebris(lmtexcoord.xy);", b"")
+                data = data.replace(b"color = fppDebrisColor;", b"color = gl_Color;")
                 data = data.replace(b"\n    fppClipDebris();", b"")
                 assert data == src.read("shaders/dimensions/all_particles."+ext)
             if exe:

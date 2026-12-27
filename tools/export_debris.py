@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
-PREFIX = b"FPP-tris-v1"
+PREFIX = b"FPP-tris-v2"
 LIB = "shaders/lib/fpp_debris_faces.glsl"
 STAGES = ("vsh", "fsh")
 PAIRS = ("gbuffers_textured", "gbuffers_textured_lit")
@@ -56,6 +56,7 @@ def adapt(src):
         if ext == "vsh":
             key = "lmtexcoord.xy = (gl_MultiTexCoord0).xy;"
             text = once(text, key, key+"\n    fppDecodeDebris(lmtexcoord.xy);")
+            text = once(text, "color = gl_Color;", "color = fppDebrisColor;")
             text = once(text, main, "#define FPP_DEBRIS_VERTEX\n"+header+main)
         else:
             text = once(text, main, header+main+"\n    fppClipDebris();")

@@ -8,17 +8,23 @@ int main() {
     Sprite tag{};
     assert(triangles::encode({.2,.375},{.21,.369},{.19,.389},tag));
     auto decoded=[](Sprite const& s,bool x,bool y) {
-        auto corner=triangles::decode(float(x?s.hi.u:s.lo.u),float(y?s.hi.v:s.lo.v));
+        auto corner=triangles::decode(float(x?s.hi.u:s.lo.u),float(y?s.hi.v:s.lo.v),s.marker);
         assert(corner && corner->x==x && corner->y==y);
         return corner->uv;
     };
     auto closeUV=[](draw::UV a,draw::UV b) {
-        return std::abs(a.u-b.u)<.000093 && std::abs(a.v-b.v)<.000093;
+        return std::abs(a.u-b.u)<=.5/1024 && std::abs(a.v-b.v)<=.5/1024;
     };
     assert(closeUV(decoded(tag,false,false),{.2,.375}));
     assert(closeUV(decoded(tag,true,false),{.21,.369}));
     assert(closeUV(decoded(tag,false,true),{.19,.389}));
-    assert(closeUV(decoded(tag,true,true),{.2,.383}));
+    auto d=decoded(tag,true,true);
+    assert(std::abs(d.u-.2)<.0015 && std::abs(d.v-.383)<.0015);
+    assert(!triangles::decode(.25f,.25f,{251,132,189,255}));
+    assert(!triangles::decode(.25f,.25f,{106,177,219,64}));
+    assert(!triangles::decode(.25f,.25f,{247,32,32,127}));
+    assert(!triangles::decode(.2502f,.25f,tag.marker));
+    assert(!triangles::decode(.25f,.25f,{247,47,255,255}));
     assert(!triangles::encode({0,1},{1,.4},{0,1},tag));
     assert(!triangles::encode({std::numeric_limits<double>::quiet_NaN(),0},{0,0},{0,0},tag));
     for(int i=0;i<=2048;++i) {
@@ -26,6 +32,36 @@ int main() {
         assert(!triangles::decode(u,1-u) && !triangles::decode(u,1728.f/2048));
     }
     assert(!triangles::decode(64,128) && !triangles::decode(384,512));
+    // Retained vertices and both choices of quad diagonal must stay inside
+    // one tile even when D itself extends into a neighboring frame.
+    size_t samples=0,oldSeams=0;
+    for(int x=0;x<=1000;x+=25) for(double offset:{0.,.00003,.0004}) {
+        double const left=x/1024.+offset,top=.25+offset;
+        draw::Tile const tile{{left,top},{left+8./1024.,top+16./1024.},0};
+        for(unsigned corner=0;corner<4;++corner) {
+            double x0=corner&1?tile.lo.u:tile.hi.u,x1=corner&1?tile.hi.u:tile.lo.u;
+            double y0=corner&2?tile.lo.v:tile.hi.v,y1=corner&2?tile.hi.v:tile.lo.v;
+            oldSeams+=(std::floor(tile.hi.u*1024)+.5)/1024>tile.hi.u;
+            assert(triangles::encode({x0,y0},{x1,y1},{x1,y0},tag,tile));
+            auto A=decoded(tag,false,false),B=decoded(tag,true,false);
+            auto C=decoded(tag,false,true),D=decoded(tag,true,true);
+            assert(D.u<tile.lo.u || D.u>tile.hi.u);
+            for(int i=0;i<=16;++i) for(int j=0;j<=16-i;++j) {
+                double tx=i/16.,ty=j/16.;
+                auto check=[&](double a,double b,double c,double e,double lo,double hi) {
+                    auto const f=a+(b-a)*tx+(c-a)*ty;
+                    auto const g=tx>=ty ? a+(b-a)*tx+(e-b)*ty : a+(c-a)*ty+(e-c)*tx;
+                    assert(std::abs(f-g)<1.e-10 && f>=lo+(hi-lo)/16 && f<=hi-(hi-lo)/16);
+                };
+                check(A.u,B.u,C.u,D.u,tile.lo.u,tile.hi.u);
+                check(A.v,B.v,C.v,D.v,tile.lo.v,tile.hi.v);
+                ++samples;
+            }
+        }
+    }
+    assert(oldSeams>0);
+    assert(!triangles::encode({0,0},{0,0},{0,0},tag,{{0,0},{.00001,.00001},0}));
+    std::printf("%zu in-tile UV samples, %zu former upper-edge violations\n",samples,oldSeams);
     World world;
     Break event{{13.,65.,-5.},"minecraft:oak_planks"};
     event.rule.mode=Mode::Fractured;
@@ -54,6 +90,11 @@ int main() {
         reference+=std::sqrt((vertices[i+1].position-a).cross(vertices[i+2].position-a).sq())*.5;
     }
     for(auto const& s:build.faces) {
+        assert(valid(s) && s.marker[0]==247);
+        auto const base=triangles::decode(float(s.lo.u),float(s.lo.v),s.marker);
+        assert(base && std::abs(base->light-s.color.x)<=.5/15 && std::abs(base->alpha-s.alpha)<=.5/7);
+        for(double coord:{s.lo.u,s.lo.v,s.hi.u,s.hi.v})
+            assert(coord*2048==std::floor(coord*2048));
         assert(std::abs(s.right.dot(s.up))<1.e-9);
         Vec const a=s.center-s.right*s.halfWidth+s.up*s.halfHeight;
         Vec const b=a+s.right*(s.halfWidth*2.),c=a-s.up*(s.halfHeight*2.);
@@ -64,7 +105,9 @@ int main() {
             if(vertices[i].normal.dot(s.normal)<.9999999) continue;
             auto has=[&](Vec p,draw::UV uv){
                 for(size_t j=i;j<i+3;++j)
-                    if((vertices[j].position-p).sq()<1.e-18 && closeUV(uv,vertices[j].uv)) return true;
+                    if((vertices[j].position-p).sq()<1.e-18 &&
+                       std::abs(uv.u-vertices[j].uv.u)<=1.5/1024 &&
+                       std::abs(uv.v-vertices[j].uv.v)<=1.5/1024) return true;
                 return false;
             };
             if(has(b,B) && has(c,C) && std::abs(s.normal.dot(vertices[i].position-a))<1.e-9) matched=true;
@@ -75,7 +118,11 @@ int main() {
     assert(std::abs(reference-area)<1.e-8);
     auto limited=triangles::prepareTagged(bodies,{&skin,1},t,false,6*bodies.size());
     assert(limited.faces.size()==6*bodies.size() && limited.approximated==bodies.size());
-    for(auto const& s:limited.faces) assert(valid(s));
+    for(auto const& s:limited.faces) assert(valid(s) && s.marker[0]==0);
+    skin.tint={.55,.77,.36};
+    auto tinted=triangles::prepareTagged(bodies,{&skin,1},t);
+    assert(tinted.approximated==bodies.size() && tinted.faces[0].marker[0]==0);
+    skin.tint={1,1,1};
     std::vector<draw::Instance> burst(512,bodies.front());
     auto bounded=triangles::prepareTagged(burst,{&skin,1},t);
     assert(!bounded.skipped && bounded.bodies==512 && bounded.faces.size()<=faceCap &&

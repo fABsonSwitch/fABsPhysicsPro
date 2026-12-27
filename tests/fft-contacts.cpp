@@ -24,8 +24,9 @@ int main() {
     assert(check(tag(128),pack) && pack.originX==608 && pack.originZ==-3552 &&
         pack.fftSide==128 && pack.ripples && pack.heading==122.f);
     assert(!pack.relay && !pack.liquid && !pack.windHeading && !pack.triangles);
-    assert(check("FPP-tris-v1FPP-liquidFPP-layeredFPP-ripplesFPP-wind"+tag(128).substr(11),pack)
+    assert(check("FPP-tris-v2FPP-liquidFPP-layeredFPP-ripplesFPP-wind"+tag(128).substr(11),pack)
         && pack.relay && pack.windHeading && pack.triangles && pack.liquid);
+    assert(check("FPP-tris-v1"+tag(128),pack) && !pack.triangles);
     assert(!check("FPP-wind"+tag(128).substr(11),pack));
     for(int i=0;i<36000;++i) {
         float const input=float(i)/100.f;

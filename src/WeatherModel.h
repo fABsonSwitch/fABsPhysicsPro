@@ -1,6 +1,7 @@
 #pragma once
 #include "Wind.h"
 #include <optional>
+#include <array>
 
 namespace physics_pro {
 enum class Precipitation { None, Rain, Snow, Dust };
@@ -64,6 +65,39 @@ Vector launchWeather(Precipitation kind, Vector wind, float strength, Random&& u
             rain ? -0.6 : -0.05,
             (unit()-0.5)*spread + float(wind.z)*strength*multiplier};
 }
+
+// At the supplied defaults 113 visible columns × 12 vertical cells × (5+2).
+// User-defined higher densities stay bounded independently of the v1 transfer size.
+inline constexpr int weatherCapacity=113*12*7;
+inline int weatherPopulation(int volume,int density) {
+    if(volume<=0 || density<=0) return 0;
+    return int(std::min<int64_t>(int64_t(volume)*density,weatherCapacity));
+}
+
+// The weather radius is 14. Include one extra cell for the first sweep.
+struct WeatherHeights {
+    int cx,cz;
+    static constexpr int edge=33;
+    std::array<int,edge*edge> data{};
+    template<class Read>
+    int top(int x,int z,Read&& read) {
+        int const i=x-cx+16,j=z-cz+16;
+        if(i<0 || i>=edge || j<0 || j>=edge) return read(x,z);
+        auto& value=data[size_t(i+j*edge)];
+        if(!value) value=read(x,z);
+        return value;
+    }
+    template<class Read>
+    bool above(Vector p,Vector q,Read&& read) {
+        int const x0=int(std::floor(std::min(p.x,q.x))),x1=int(std::floor(std::max(p.x,q.x)));
+        int const z0=int(std::floor(std::min(p.z,q.z))),z1=int(std::floor(std::max(p.z,q.z)));
+        if(x1-x0>1 || z1-z0>1) return false;
+        double const minY=std::min(p.y,q.y);
+        for(int x=x0;x<=x1;++x) for(int z=z0;z<=z1;++z)
+            if(minY<=double(top(x,z,read))+1.) return false;
+        return true;
+    }
+};
 
 struct WeatherBudget {
     int remainder = 0;

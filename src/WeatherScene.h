@@ -44,10 +44,12 @@ class WeatherScene {
     struct Particle {
         FppPrecipitationV1 data;
         Vector velocity, lastCollision;
-        uint32_t lifetime;
+        uint32_t lifetime,seed;
     };
     uintptr_t dimension=0;
     std::vector<Particle> live;
+    uint32_t serial{};
+    size_t limit=FPP_MAX_WEATHER_V1;
     std::vector<FppRippleV1> impulses;
 
     static bool finite(Vector p) {
@@ -67,13 +69,25 @@ public:
         return reset;
     }
 
+    void extended(bool enabled) {
+        limit=enabled ? size_t(weatherCapacity) : size_t(FPP_MAX_WEATHER_V1);
+        if(live.size()>limit) live.resize(limit);
+    }
+    void snapshot(std::vector<FppPrecipitationV1>& items,std::vector<uint32_t>& seeds) const {
+        items.resize(live.size());
+        seeds.resize(live.size());
+        for(size_t i=0;i<live.size();++i) {
+            items[i]=live[i].data;
+            seeds[i]=live[i].seed;
+        }
+    }
     void clearParticles() { live.clear(); }
     int liveCount() const { return int(live.size()); }
 
     template<class Random>
     bool launch(Precipitation kind, Vector p, Vector v, SurfaceConfig const& config, Random&& unit,
                 PrecipitationBirth* birth=nullptr) {
-        if(!dimension || kind==Precipitation::None || live.size()>=FPP_MAX_WEATHER_V1 ||
+        if(!dimension || kind==Precipitation::None || live.size()>=limit ||
            !finite(p) || !finite(v) || !validSurface(config)) return false;
         bool const rain=kind==Precipitation::Rain, dust=kind==Precipitation::Dust;
         uint32_t const life=200u+uint32_t(200*unit());
@@ -83,7 +97,7 @@ public:
                      (rain?config.particleRainOpacity:config.particleSnowOpacity));
         auto const color=alpha<<24 | shade<<16 | shade<<8 | shade;
         Vector const q{p.x+v.x,p.y+v.y,p.z+v.z};
-        live.push_back({{q.x,q.y,q.z,p.x,p.y,p.z,rain?0.23f:0.14f,color,uint32_t(kind),0},v,p,life});
+        live.push_back({{q.x,q.y,q.z,p.x,p.y,p.z,rain?0.23f:0.14f,color,uint32_t(kind),0},v,p,life,++serial*2654435761u});
         if(birth) *birth={live.back().data,v,life};
         return true;
     }
@@ -133,9 +147,11 @@ public:
     auto const& ripples() const { return impulses; }
 
     void collect(FppSurfaceFrameV1& out) const {
-        out.particle_count=uint32_t(live.size());
+        out.particle_count=std::min(uint32_t(live.size()),FPP_MAX_WEATHER_V1);
         out.ripple_count=uint32_t(impulses.size());
-        for(size_t i=0;i<live.size();++i) out.particles[i]=live[i].data;
+        // Keep a representative bounded sample when the renderer has more particles.
+        for(size_t i=0;i<out.particle_count;++i)
+            out.particles[i]=live[i*live.size()/out.particle_count].data;
         std::copy(impulses.begin(),impulses.end(),out.ripples);
     }
 };

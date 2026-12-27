@@ -1,21 +1,23 @@
-// Generated only for the 3LR overworld textured pair. Ordinary UVs, including
-// liquid and ripple markers, never enter the two reserved positive bands.
+// Only the private Overworld textured pair accepts the reserved v2 marker.
+// Normalized 1/2048 UV increments survive the native half-precision stream.
 varying vec2 fppDebrisCorner;
 #ifdef FPP_DEBRIS_VERTEX
+vec4 fppDebrisColor;
 void fppDecodeDebris(inout vec2 uv) {
     fppDebrisCorner = vec2(0.0);
-    bool x = uv.x >= 256.0 && uv.x < 512.0;
-    bool y = uv.y >= 512.0 && uv.y < 1024.0;
-    if (!(x || (uv.x >= 64.0 && uv.x < 128.0)) ||
-        !(y || (uv.y >= 128.0 && uv.y < 256.0))) return;
-    vec2 start = vec2(x ? 256.0 : 64.0, y ? 512.0 : 128.0);
-    vec2 bits = (uv / start - 1.0) * 8388608.0;
-    vec2 across = floor(bits * (1.0 / 512.0));
-    vec2 crossDelta = (bits - across * 512.0 - 256.0) * (1.0 / 8192.0);
-    if (any(lessThanEqual(crossDelta, vec2(-0.03125))) ||
-        (!x && crossDelta.x != 0.0) || (!y && crossDelta.y != 0.0)) return;
-    uv = across / 16383.0 + crossDelta.yx;
-    fppDebrisCorner = vec2(x ? 1.0 : 0.0, y ? 1.0 : 0.0);
+    fppDebrisColor = gl_Color;
+    vec4 code = floor(gl_Color * 255.0 + 0.5);
+    if (code.r != 247.0 || code.g < 32.0 || code.g >= 48.0 || code.a < 128.0) return;
+    vec2 raw = uv * 2048.0;
+    vec2 cell = floor(raw + 0.5);
+    if (any(lessThan(cell,vec2(0.0))) || any(greaterThan(cell,vec2(2047.0))) ||
+        any(greaterThan(abs(raw-cell),vec2(0.16)))) return;
+    float bits = (code.g - 32.0)*256.0 + code.b;
+    vec2 shift = vec2(floor(bits / 64.0),mod(bits,64.0)) - 31.0;
+    if (any(greaterThan(shift,vec2(31.0)))) return;
+    fppDebrisCorner = step(vec2(1024.0),cell);
+    uv = (mod(cell,1024.0) + 0.5 + fppDebrisCorner.yx * shift) / 1024.0;
+    fppDebrisColor = vec4(vec3(mod(code.a,16.0)/15.0),(floor(code.a/16.0)-8.0)/7.0);
 }
 #else
 void fppClipDebris() {

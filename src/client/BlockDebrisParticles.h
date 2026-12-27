@@ -81,7 +81,6 @@ inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraP
     auto axis=[](Vec v){return glm::vec4(float(v.x),float(v.y),float(v.z),0.f);};
     size_t tagged=0;
     for(auto const& s:built.faces) {
-        if(s.lo.u>=64.) ++tagged;
         ParticleRenderData::ParticleData p{.mCustomOrientation=identity};
         p.mWorldPos.get()=Vec3{float(s.center.x),float(s.center.y),float(s.center.z)};
         p.mParticleDirection.get()=Vec3{float(s.normal.x),float(s.normal.y),float(s.normal.z)};
@@ -96,6 +95,11 @@ inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraP
         p.mRotation=0;
         p.mTextureIdx=0;
         p.mMaterialIdx=s.alpha<1.?1:0;
+        if(s.marker[0]) {
+            ++tagged;
+            auto const& m=s.marker;
+            p.mColor.get()=mce::Color(m[0]/255.f,m[1]/255.f,m[2]/255.f,m[3]/255.f);
+        }
         p.mFaceCameraMode=ParticleRenderData::FaceCameraMode::EmitterTransformXY;
         p.mCustomOrientation->_m.get()=glm::mat4(axis(s.right),axis(s.up),axis(s.normal),glm::vec4(0,0,0,1));
         p.mParticleType=0;

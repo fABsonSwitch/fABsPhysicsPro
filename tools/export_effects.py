@@ -49,12 +49,14 @@ def effects(jar=None):
 
 def export(destination, jar=None, signals=False):
     from splash_contact import contact_files
+    from weather_atlas import ASSET as weather_atlas
     files = effects(jar)
     files.update(contact_files(files))
     from blast_effects import blast_files
     files.update(blast_files(files))
     from liquid_effect import liquid_files
     files.update(liquid_files())
+    files[weather_atlas] = (PACK/weather_atlas).read_bytes()
     if signals:
         files["particles/liquid_surface.json"] = (PACK / "particles/liquid_surface.json").read_bytes()
         files["particles/ripple_signal.json"] = (PACK.parents[1] / "shaders/ripple_signal.json").read_bytes()

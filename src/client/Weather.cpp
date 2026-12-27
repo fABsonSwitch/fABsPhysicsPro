@@ -1,4 +1,7 @@
 #include "client/Effects.h"
+#ifdef FPP_TEST_WEATHER
+#include "ll/api/mod/NativeMod.h"
+#endif
 #include "WeatherField.h"
 #include "WeatherScene.h"
 #include "WindAudio.h"
@@ -120,7 +123,7 @@ void stopWindAudio() {
 }
 
 void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,
-                          WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)()) {
+                          WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)(),bool batched) {
     auto const& config=settings.weather;
     auto& dimension = camera.getDimension();
     auto const* weather = dimension.mWeather.get();
@@ -160,10 +163,25 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     });
     auto const sample=field.camera(x,y,z,exposure,strength);
     publishWind(sample);
+#ifdef FPP_TEST_WEATHER
+    if(sample.tick%20==0) {
+        auto const& w=sample.wind;
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Wind sample {} xyz {} {} {} field {} {} {} angle {} rain {} thunder {} strength {} exposure {} volume {} pitch {}",
+            sample.tick,x,y,z,w.x,w.y,w.z,w.heading_degrees,float(weather->mRainLevel),float(weather->mLightningLevel),
+            w.strength,sample.exposure,sample.volume,sample.pitch);
+    }
+#endif
     updateWindAudio(reinterpret_cast<uintptr_t>(&dimension),eye,sample,settings.windVolume);
     if(!config.weatherParticles || config.extraParticlesPerTick==0) {scene.clearParticles();budget={};return;}
+    WeatherHeights heights{x,z};
+    auto topAt=[&](int cx,int cz) {
+        BlockPos const p{cx,y,cz};
+        return blocks.hasChunksAt(p,0,false) ? int(blocks.getHeightmapPos(p).y) : top;
+    };
     scene.advance(eye,settings.surface,settings.oceanPhysics,[&](Vector p, Vector q) {
         if(p.y<bottom || q.y<bottom || p.y>=top || q.y>=top) return WeatherHit::Solid;
+        if(batched && heights.above(p,q,topAt)) return WeatherHit::None;
         Vec3 const a{float(p.x),float(p.y),float(p.z)}, b{float(q.x),float(q.y),float(q.z)};
         AABB const bounds{{std::min(a.x,b.x),std::min(a.y,b.y),std::min(a.z,b.z)},
                           {std::max(a.x,b.x),std::max(a.y,b.y),std::max(a.z,b.z)}};
@@ -199,23 +217,25 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         if (!permitsPrecipitation(biome) && !desert(biome)) return y+6;
         return *solid;
     });
-    int left = budget.take(exposed,density,config.extraParticlesPerTick);
-    int const target=WeatherBudget::liveTarget(exposed,density,FPP_MAX_WEATHER_V1);
+    int const target=batched ? weatherPopulation(exposed,density)
+                             : WeatherBudget::liveTarget(exposed,density,FPP_MAX_WEATHER_V1);
+    int left=batched ? std::max(0,target-scene.liveCount())
+                     : budget.take(exposed,density,config.extraParticlesPerTick);
     if (!settings.surface.nativePrecipitation) left=std::max(0,std::min(left,target-scene.liveCount()));
     if (!left) return;
     // Limit failed probes so a tiny opening cannot block a frame.
-    int const attempts = left*4;
+    int const attempts = left*(batched ? 6 : 4);
     WeatherEffects effects;
     for (int attempt=0; attempt<attempts && left; ++attempt) {
         double const dx = 2.*unit()-1., dy = 2.*unit()-1., dz = 2.*unit()-1.;
         if (dx*dx+dy*dy+dz*dz > 1.) continue;
         int const px=int(std::floor(eye.x+dx*14)), py=int(std::floor(eye.y+dy*14)), pz=int(std::floor(eye.z+dz*14));
         BlockPos const p{px,py,pz};
-        if (py < bottom || py >= top || !blocks.hasChunksAt(p,0,false) ||
-            !blocks.canSeeSky(p) || !blocks.getBlock(p).isAir()) continue;
+        if(py<bottom || py>=top) continue;
+        int const motionHeight=std::max(bottom,heights.top(px,pz,topAt));
+        if(py<motionHeight || !blocks.canSeeSky(p) || !blocks.getBlock(p).isAir()) continue;
         BlockPos const column{px,y,pz};
         auto const& biome=blocks.getBiome(column);
-        int const motionHeight=std::max(bottom,int(blocks.getHeightmapPos(column).y));
         auto const kind=precipitationAt(desert(biome),permitsPrecipitation(biome),py,motionHeight,
             [&](int base) {
                 auto const temperature=biome.getTemperature(blocks,BlockPos{px,base,pz});
@@ -225,13 +245,13 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         Vector const wind=field.direction(px,py,pz);
         auto const v = launchWeather(kind,wind,strength,unit);
         Vec3 const pos{float(px)+unit(),float(py)+unit(),float(pz)+unit()};
-        auto const* effect=settings.surface.nativePrecipitation ? effects.lookup(kind) : nullptr;
+        auto const* effect=!batched && settings.surface.nativePrecipitation ? effects.lookup(kind) : nullptr;
         PrecipitationBirth birth{};
         bool const launched=scene.liveCount()<target &&
             scene.launch(kind,{pos.x,pos.y,pos.z},v,settings.surface,unit,effect ? &birth : nullptr);
         if(effect) {
             if(launched) effects.emit(level,camera,*effect,pos,weatherSprite(birth,eye,unit()));
-        } else if(settings.surface.nativePrecipitation) {
+        } else if(!batched && settings.surface.nativePrecipitation) {
             level.addParticle(nativeWeather(kind), pos, Vec3{float(v.x),float(v.y),float(v.z)}, 0, nullptr, false);
         }
         --left;

@@ -35,6 +35,14 @@ int main() {
     assert(exposedVolume(0,64,0,[](int,int){return 70;})==0);
     assert(exposedVolume(0,64,0,[](int,int){return 50;})==1356);
     assert(exposedVolume(-300,64,15,[](int x,int z){return (x==-306 && z==15) ? 64 : 70;})==6);
+    WeatherHeights heights{20,-4};
+    int probes=0;
+    auto top=[&](int x,int z) {++probes;return x==21 && z==-3 ? 75 : 65;};
+    assert(heights.above({20,72,-4},{20.8,71,-3.5},top));
+    assert(!heights.above({20,72,-4},{21,71,-3},top) && probes==4);
+    assert(!heights.above({20,72,-4},{21,71,-3},top) && probes==4);
+    assert(!heights.above({20,66,-4},{20,65,-4},top));
+    assert(!heights.above({20,72,-4},{23,71,-3},top));
     WeatherBudget budget;
     assert(budget.take(1356,7,12)==12);
     assert(budget.take(0,7,12)==0 && !budget.remainder);

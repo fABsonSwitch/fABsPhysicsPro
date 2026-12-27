@@ -2,6 +2,7 @@
 #include "BlockDebrisDraw.h"
 #include "BlockDebrisMining.h"
 #include "BlockDebrisParticles.h"
+#include "client/WeatherParticles.h"
 #include "mc/client/particlesystem/particle/ParticleRenderData.h"
 #include "mc/client/particlesystem/particle/ParticleRenderer.h"
 #include "ll/api/memory/Hook.h"
@@ -219,16 +220,17 @@ LL_TYPE_INSTANCE_HOOK(
     auto state=mode.load();
     if(state==RenderMode::Off) return;
     auto frame=latest.load();
-    if(!frame || frame->instances.empty()) return;
-    if(!ctx.mImpl || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap ||
-       frame->level!=reinterpret_cast<uintptr_t>(&mLevel)) {++skipped;return;}
+    auto const level=reinterpret_cast<uintptr_t>(&mLevel);
+    bool const hasBodies=frame && !frame->instances.empty() && frame->level==level;
+    if(!hasBodies && (state!=RenderMode::Atlas || weather_particles::levelKey()!=level)) return;
+    if(!ctx.mImpl || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap) {++skipped;return;}
     if(ctx.mImpl->mOffscreenCaptureDescription->index()!=0) {++skipped;return;}
     try {
         if(state==RenderMode::BlockPass) {
             AtlasView view(frame->level,ctx);
             drawFrame(ctx.mScreenContext,view,ctx.mImpl->mCameraPosition,*frame,state);
         } else {
-            currentAtlas.store(std::make_shared<AtlasView>(frame->level,ctx));
+            currentAtlas.store(std::make_shared<AtlasView>(level,ctx));
             ++captured;
         }
     } catch(std::exception const&) {++rejected;}
@@ -245,14 +247,21 @@ LL_TYPE_INSTANCE_HOOK(
     auto const state=mode.load();
     if(state!=RenderMode::Atlas && state!=RenderMode::Observe) return;
     auto frame=latest.load();
-    if(!frame || frame->instances.empty()) return;
-    ++modern;
-    if(data.mParticles->empty()) ++emptyPasses;
+    auto const weatherLevel=weather_particles::levelKey();
+    if(!weatherLevel && (!frame || frame->instances.empty())) return;
     if(screen.isDrawingUI || screen.isDrawingFirstPersonObjects || screen.isCapturingPanorama ||
        screen.tessellator.mTessellating) {++skipped;return;}
     auto view=currentAtlas.exchange({});
     if(!view) {++noView;return;}
-    if(view->client!=unsigned(screen.subClientId) || view->level!=frame->level) {++wrongView;return;}
+    if(view->client!=unsigned(screen.subClientId)) {++wrongView;return;}
+    if(state==RenderMode::Atlas && weatherLevel && weatherLevel==view->level) {
+        try {weather_particles::render(screen,target,cameraPos,view->partial,view->level);}
+        catch(std::exception const&) {++rejected;}
+    }
+    if(!frame || frame->instances.empty()) return;
+    if(view->level!=frame->level) {++wrongView;return;}
+    ++modern;
+    if(data.mParticles->empty()) ++emptyPasses;
     if(state==RenderMode::Atlas) {
         try {
             ++passes;
@@ -290,7 +299,10 @@ bool enableRender(RenderMode requested) {
     if(installed) mode=requested;
     return installed;
 }
-void clearRender() {latest.store({});currentAtlas.store({});}
+void clearRender() {
+    latest.store({});
+    if(mode.load()==RenderMode::Off || !weather_particles::levelKey()) currentAtlas.store({});
+}
 bool disableRender() {
     mode=RenderMode::Off;
     clearRender();

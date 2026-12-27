@@ -41,5 +41,5 @@ void sprintDebris(Level& level, Actor& actor, Vector eye, DebrisConfig const& co
 class WeatherScene;
 class WindDomain;
 void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,
-                          WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)());
+                          WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)(),bool batched);
 }

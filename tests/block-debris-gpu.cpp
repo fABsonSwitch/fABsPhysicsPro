@@ -108,18 +108,27 @@ int main(int argc,char** argv) try {
     glUseProgram(pair("debris.vsh","debris.fsh"));
     using namespace physics_pro::debris;
     particles::Sprite s{};
+    s.color={.8,.8,.8};s.alpha=1.;
     ensure(particles::triangles::encode({.2,.375},{.21,.369},{.19,.389},s),"invalid tag");
     glViewport(0,0,64,64);
     glDisable(GL_DITHER);
     glClearColor(0,0,0,0);
-    for(int sample=0;sample<4;++sample) {
-        bool tagged=sample>=2;
+    for(int sample=0;sample<8;++sample) {
+        bool tagged=(sample==2 || sample==3 || sample>=6);
         auto vertex=[&](bool x,bool y) {
-            glTexCoord2f(tagged?float(x?s.hi.u:s.lo.u):float(x),
-                         tagged?float(y?s.hi.v:s.lo.v):float(y));
+            auto channel=[&](double uv) {
+                if(sample>=6) uv=std::round(uv*65535.)/65535.;
+                return float(uv);
+            };
+            glTexCoord2f(tagged?channel(x?s.hi.u:s.lo.u):float(x),
+                         tagged?channel(y?s.hi.v:s.lo.v):float(y));
             glVertex2f(x?1.f:-1.f,y?1.f:-1.f);
         };
         glClear(GL_COLOR_BUFFER_BIT);
+        if(tagged) glColor4ub(s.marker[0],s.marker[1],s.marker[2],s.marker[3]);
+        else if(sample==4) glColor4ub(106,177,219,64);
+        else if(sample==5) glColor4ub(251,132,178,255);
+        else glColor4ub(255,255,255,255);
         glBegin(GL_QUADS);
         if(sample&1) vertex(false,true);
         vertex(false,false);vertex(true,false);vertex(true,true);
@@ -135,6 +144,7 @@ int main(int argc,char** argv) try {
             ensure(visible==(!tagged || i+j<=63),"triangle mask");
             if(!visible) continue;
             ++count;
+            ensure(pixel[2]==(tagged?204:sample==4?219:sample==5?178:255),"Restored brightness");
             double x=(i+.5)/64,y=(j+.5)/64;
             double u=tagged?.2+.01*x-.01*y:x,v=tagged?.375-.006*x+.014*y:y;
             ensure(std::abs(pixel[0]/255.-u)<.005 && std::abs(pixel[1]/255.-v)<.005,"UV mismatch");
