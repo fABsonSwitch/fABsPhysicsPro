@@ -1,5 +1,7 @@
 #include "RagdollCapture.h"
 #include "RagdollRoles.h"
+#include "UndeadLayers.h"
+#include <windows.h>
 #include "RagdollPolicy.h"
 #include "MobRules.h"
 #include "BlockDebrisConfig.h"
@@ -57,9 +59,24 @@ struct Pose {
     std::shared_ptr<::ActorResourceDefinition> definition;
     Vec velocity;
     rules::Choice choice;
+    UaPresentationV1 presentation{};
     std::vector<std::shared_ptr<mce::TexturePtr const>> textures;
     std::vector<Segment> parts;
 };
+// Resolve only on eligible deaths. No cached pointers survive a DLL reload.
+UaPresentationV1 presentationFor(std::string_view name) {
+    UaPresentationV1 info{};
+    if(name!="minecraft:zombie" && name!="minecraft:husk" && name!="minecraft:drowned" &&
+       name!="minecraft:zombie_villager" && name!="minecraft:zombie_villager_v2")return {};
+    HMODULE module{};
+    if(!GetModuleHandleExW(0,L"fABsUndeadApocalypse.dll",&module))return {};
+    auto get=reinterpret_cast<UaGetApiFn>(GetProcAddress(module,"fABsUndeadApocalypse_GetApi"));
+    auto api=get?get(UA_PRESENTATION_VERSION):nullptr;
+    bool found=api && api->version==UA_PRESENTATION_VERSION && api->size>=sizeof(UaApiV1) &&
+               api->query && api->query(name.data(),uint32_t(name.size()),&info,sizeof(info));
+    FreeLibrary(module);
+    return found?info:UaPresentationV1{};
+}
 struct Request {uint64_t id;Actor* actor;};
 std::atomic_bool enabled{};
 rules::Book ruleset;
@@ -297,7 +314,10 @@ std::shared_ptr<Body> bindPose(Pose const& pose) {
         loosePieces+=model.parts().size();
         return body;
     }
-    auto mapping=roles::map(*choice.family,sources);
+    undead::Layers layers;
+    bool const layered=undead::supported(pose.presentation) && *choice.family==roles::Family::Humanoid &&
+                       layers.collect(pose.presentation,sources);
+    auto mapping=roles::map(*choice.family,layered?layers.sources:sources);
     if(!mapping || !mapping->bind(body->model,settings) || body->model.triangleCount()>4096) return {};
     auto seeds=body->model.seeds(pose.position);
     body->time=choice.duration(unit()).value_or(0.f);
@@ -353,6 +373,14 @@ LL_TYPE_INSTANCE_HOOK(
         if(key.find(':')==key.npos) key.insert(0,"minecraft:");
         pose.choice=ruleset.lookup(key);
         if(!pose.choice.enabled()) continue;
+        if(pose.choice.articulated()) {
+            pose.presentation=presentationFor(key);
+            if(pose.presentation.flags && accepted.load()<16)
+                ll::mod::NativeMod::current()->getLogger().info("Undead presentation {} motion {} flags {}",
+                    key,pose.presentation.motion,pose.presentation.flags);
+            if(undead::supported(pose.presentation) && !pose.choice.family)
+                pose.choice.family=roles::Family::Humanoid;
+        }
         if(!collect(*actor,pose,data.mContext->mFrameAlpha)) {++invalid;continue;}
         std::lock_guard lock(guard);
         if(std::find(recent.begin(),recent.end(),id)!=recent.end()) continue;

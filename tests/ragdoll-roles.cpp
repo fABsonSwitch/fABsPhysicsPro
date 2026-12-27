@@ -1,4 +1,5 @@
 #include "RagdollRoles.h"
+#include "UndeadLayers.h"
 #include <cassert>
 #include <cstdio>
 
@@ -140,7 +141,31 @@ static void fallback() {
     f.raw.pop_back();
     assert(!roles::map("husk",f.raw));
 }
+static void undeadLayers() {
+    Fixture f;
+    for(auto name:{"body","head","leftarm","leftleg","rightarm","rightleg","hat","head","hat"})f.part(name);
+    UaPresentationV1 ua{0,UA_ENTITY|UA_EMISSIVE,UA_MOTION_VANILLA,220000};
+    rg::undead::Layers merged;
+    assert(merged.collect(ua,f.raw) && merged.sources.size()==7);
+    auto binding=roles::map(roles::Family::Humanoid,merged.sources);
+    mesh::Mesh model;
+    assert(binding && binding->bind(model) && model.rig().bodies.size()==6);
+    rg::Dynamics d;
+    assert(d.initialize(model.rig(),model.seeds()));
+    unsigned mask=0;
+    assert(model.draw(d,1.,[&](mesh::Triangle const& t){mask|=1u<<t.texture;}));
+    assert(mask==511 && model.triangleCount()==108);
+    for(auto joint:{"elbow","elbow2","knee","knee2"})f.part(joint);
+    assert(!rg::undead::Layers{}.collect(ua,f.raw));
+    ua.motion=UA_MOTION_BUNDLED;
+    assert(rg::undead::Layers{}.collect(ua,f.raw));
+    f.raw[7].pivot.x=1.;
+    assert(!rg::undead::Layers{}.collect(ua,f.raw));
+    ua.motion=UA_MOTION_EXTERNAL;
+    assert(!rg::undead::supported(ua));
+}
 int main() {
+    undeadLayers();
     humanoid();quadrupeds();spider();fallback();
     std::puts("ragdoll roles passed: dev.69 shapes, shuffled spider, overlays, ambiguous and unknown inputs");
 }
