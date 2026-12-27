@@ -64,7 +64,7 @@ inline float hash(uint32_t n) {return float(mix(n)>>8)*(1.f/16777216.f);}
 inline float unit(float value) {return std::clamp(value,0.f,1.f);}
 inline float smooth(float v) {v=unit(v);return v*v*(3.f-2.f*v);}
 struct Particle {
-    Vec old,p,velocity,change;
+    Vec old,p,velocity,change,frameStart;
     uint32_t id{};
     float life{},despawn{},age{},phase{},radius{},scale{},damping{},density=1,average=1;
     float radial{},swirl{};
@@ -159,7 +159,7 @@ class Domain {
         if(emberAmount>0 && emberEvents.size()<512 && hash(++emberSeed)<chance*emberAmount)
             emberEvents.push_back(position);
     }
-    double accumulator{},simTime{},lastDiff{};
+    double accumulator{},simTime{};
     uint32_t serial=13579;
     size_t retirement=0;
     float random() {return hash(++serial);}
@@ -204,7 +204,7 @@ class Domain {
         bool const volumetric=settings.volumetric();
         if((!volumetric && items.size()>=settings.limit()) || !valid(pos)) return false;
         Particle p{};
-        p.old=p.p=pos;
+        p.frameStart=p.old=p.p=pos;
         p.radius=.15f*scale*(.75f+.5f*random());
         if(!volumetric && velocity.valid())
             p.velocity={std::clamp(velocity.x,-3.,3.),std::clamp(velocity.y,-2.,2.),std::clamp(velocity.z,-3.,3.)};
@@ -262,8 +262,21 @@ public:
     Settings settings;
     std::span<Particle const> particles() const {return items;}
     std::span<Vec const> embers() const {return emberEvents;}
-    void clear() {emberEvents.clear();items.clear();retirement=0;lastDiff=accumulator=simTime=0;}
-    double interpolation(double partial) const {return settings.volumetric() ? std::clamp(partial,0.,1.) : std::clamp((accumulator+partial*lastDiff*.55)/.025,0.,1.);}
+    void clear() {emberEvents.clear();items.clear();retirement=0;accumulator=simTime=0;}
+    // Java interpolates between smoke steps on its physics clock. Bedrock
+    // can run two steps before publishing a client tick. Keep both tick
+    // endpoints continuous instead of discarding the first step's motion.
+    Vec pixelPosition(Particle const& p) const {
+        return p.old+(p.p-p.old)*std::clamp(accumulator/.025,0.,1.);
+    }
+    Particle forRender(Particle const& p) const {
+        Particle row=p;
+        if(!settings.volumetric()) {
+            row.old=p.frameStart;
+            row.p=pixelPosition(p);
+        }
+        return row;
+    }
     template<class Scene> unsigned tick(double seconds,Vec eye,bool nether,std::span<Source const> sources,Scene& scene,float emberRate=0) {
         emberAmount=emberRate;
         emberEvents.clear();
@@ -271,7 +284,7 @@ public:
         if(!(seconds>0 && std::isfinite(seconds))) return 0;
         bool const volumetric=settings.volumetric();
         double const chance=volumetric?settings.smokeVolumeFire:fireChance(settings.smokeFire);
-        lastDiff=seconds;
+        if(!volumetric) for(auto& p:items) p.frameStart=pixelPosition(p);
         auto const range=settings.smokePhysicsRange*settings.smokePhysicsRange;
         auto candidate=[&](Vec p,float amount){
             if(!valid(p) || (p-eye).sq()>=range) return;

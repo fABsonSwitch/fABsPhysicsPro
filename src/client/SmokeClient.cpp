@@ -46,7 +46,6 @@ struct Frame {
     uint64_t sequence{};
     std::vector<volume::Sample> samples;
     Settings settings;
-    double start{},end{};
     explicit Frame(mce::TexturePtr const& t):texture(t) {}
 };
 std::atomic<std::shared_ptr<Frame const>> latest{};
@@ -369,11 +368,10 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
                (fire(src.kind) && (f->settings.volumetric()?f->settings.smokeVolumeFire:f->settings.smokeFire)>0))
                 f->managed.push_back(src);
         }
-        f->start=w.domain.interpolation(0);f->end=w.domain.interpolation(1);
         weather_particles::detail::Lighting light(blocks);
         f->rows.reserve(count);
         for(auto const& p:w.domain.particles()) if(auto l=light({p.p.x,p.p.y,p.p.z}))
-            f->rows.push_back({p,l->sky,l->block,l->daylight});
+            f->rows.push_back({w.domain.forRender(p),l->sky,l->block,l->daylight});
         if(f->settings.volumetric()) {
             auto const stats=w.field.prepare(f->samples,f->rows,f->settings,f->settings.smokeDensity);
             ++w.volumeTicks;w.volumeRetries+=stats.retries;w.volumeCompacts+=stats.compact>0;
@@ -403,7 +401,7 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
     static thread_local particles::Build batch;
     batch.faces.clear();
     batch.faces.reserve(f->rows.size());
-    double const partial=f->start+(f->end-f->start)*ctx.mFrameAlpha;
+    double const partial=ctx.mFrameAlpha;
     if(f->settings.volumetric()) volume::append(f->samples,batch,eye,partial);
     else for(auto const& row:f->rows) {
         auto const sprite=appearance(row.p,f->settings,partial);

@@ -93,7 +93,27 @@ int main() {
     auto const first=d.particles()[0];
     assert(first.life>32 && first.life<42 && first.age==.025f);
     assert(first.radius>=.1125f && first.radius<=.1875f && first.scale>=.93f && first.scale<=2.47f);
-    assert(d.interpolation(0)>.099 && d.interpolation(0)<.101);
+    auto row=d.forRender(first);
+    assert((row.p-(first.old+(first.p-first.old)*.1)).sq()<1.e-20);
+    {
+        Domain motion;
+        assert(motion.tick(.05,{},false,one,scene)==1);
+        auto previous=motion.forRender(motion.particles()[0]);
+        int doubleTicks=0;
+        for(int tick=1;tick<=30;++tick) {
+            float const age=motion.particles()[0].age;
+            assert(motion.tick(.05,{},false,{},scene)==1);
+            auto const& live=motion.particles()[0];
+            if(live.age-age>.04f) ++doubleTicks;
+            auto next=motion.forRender(live);
+            assert((next.old-previous.p).sq()<1.e-20);
+            assert((next.p-next.old).sq()>1.e-14);
+            auto const mid=appearance(next,motion.settings,.5).center;
+            assert((mid-(next.p+next.old)*.5).sq()<1.e-20);
+            previous=next;
+        }
+        assert(doubleTicks==3);
+    }
     scene.outside=true;
     assert(d.tick(.05,{},false,{},scene)==1 && d.particles()[0].life<=1.3751f);
     for(int i=0;i<56;++i) d.tick(.05,{},false,{},scene);

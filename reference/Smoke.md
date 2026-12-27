@@ -1,6 +1,6 @@
 # ID 58 · Pixelated smoke trial
 
-The client updates the smoke simulation on world ticks and renders the resulting sprites in the native world pass. The effects pack exporter includes the smoke atlas.
+The client updates the smoke simulation on world ticks and renders the resulting sprites in the native world pass. The effects pack exporter includes the smoke atlas. Pixelated smoke advances in 25 ms steps at 0.55 times elapsed time. The renderer interpolates between the last two client tick samples, including the residual fraction of a smoke step at each endpoint. Volumetric smoke uses its own full-tick positions.
 
 The original 128 × 128 atlas at `packs/PhysicsPro/textures/fpp/smoke.png` contains sixteen padded masks. To recreate it at a new path, use `python tools/smoke_sprites.py <new-file.png>`. Its alpha and grey values approximate the evolving mask and soot tint. There is no Java asset or copied shader in this pack. Rebuild the RP with the exporter before testing.
 
