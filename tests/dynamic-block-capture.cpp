@@ -69,6 +69,20 @@ static void trials() {
     std::vector<Column> vanilla{{1,{},3.},{2,{},1.},{3,{},2.}};
     assert((choose(vanilla,ledger,0)==Ids{1,2,3}));
 }
+static void singleSlot() {
+    CaptureLedger ledger;
+    auto pick=[&](std::optional<uint64_t> state) {
+        return preferBlock(ledger.needsModel(state),.25,1,ledger.needsModel({}),4.,2);
+    };
+    assert(!pick(5)); // nearby packed model cannot evict the only visible plant
+    ledger.missed(5,0);
+    assert(!pick(5));
+    ledger.captured(5);
+    assert(pick(5) && pick({}));
+    assert(preferBlock(false,10.,2,true,.1,1)); // hardware against a closer trial
+    assert(preferBlock(false,.5,1,false,.5,2)); // deterministic tie
+    assert(!preferBlock(true,.5,2,true,.5,1));
+}
 static void breaks() {
     CaptureLedger ledger;
     assert(ledger.ownsBreak("minecraft:vine",1) && !ledger.ownsBreak("demo:plant",5));
@@ -94,6 +108,6 @@ static void hiding() {
     assert(packed.rejected() && !packed.read() && !packed.permit(packed.read()));
 }
 int main() {
-    names();attempts();trials();breaks();hiding();
+    names();attempts();trials();singleSlot();breaks();hiding();
     std::puts("Pack block capture trials, budget, break ownership and fallback passed");
 }

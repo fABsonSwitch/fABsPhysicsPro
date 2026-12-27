@@ -250,6 +250,7 @@ struct Candidate {
     int top{};
     uint64_t seen{},retry{};
     std::optional<uint64_t> trial;
+    bool needsModel{};
     vines::Box box() const {
         Vec high=bottom.position()+Vec{1,1,1};
         high.y=top+1.;
@@ -487,10 +488,11 @@ struct World {
         db::limitTrials(sorted,ledger,age,[](Candidate const& c){return c.trial;},
             [&](Candidate const& c){return live.contains(key(c.bottom));},
             [&](Candidate const& c){return vines::distanceSquared(pos,c.box());});
+        for(auto* c:sorted)c->needsModel=ledger.needsModel(c->trial);
         auto const count=fixtures.choose(*this,sorted,eye,pos,source);
         std::partial_sort(sorted.begin(),sorted.begin()+count,sorted.end(),[&](auto const* a,auto const* b){
             auto const da=vines::distanceSquared(pos,a->box()),dbb=vines::distanceSquared(pos,b->box());
-            return da==dbb?key(a->bottom)<key(b->bottom):da<dbb;
+            return db::preferBlock(a->needsModel,da,key(a->bottom),b->needsModel,dbb,key(b->bottom));
         });
         std::set<Key> keep;
         size_t parts=0;

@@ -1,4 +1,5 @@
 #pragma once
+#include "DynamicBlockCapture.h"
 #include "client/HardwareSigns.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/world/level/BlockSource.h"
@@ -308,10 +309,10 @@ public:
     size_t choose(World& world,List const& plants,Cell eye,Vec camera,BlockSource& source) {
         auto const limit=world.rules.global().maxLoadedDynamicBlocks;
         if(seen.empty()) return std::min(limit,plants.size());
-        struct Choice {double distance;Key k;bool hardware;};
+        struct Choice {double distance;Key k;bool hardware;bool needsModel{};};
         std::vector<Choice> list;
         list.reserve(plants.size()+seen.size());
-        for(auto const* p:plants) list.push_back({vines::distanceSquared(camera,p->box()),key(p->bottom),false});
+        for(auto const* p:plants) list.push_back({vines::distanceSquared(camera,p->box()),key(p->bottom),false,p->needsModel});
         for(auto it=seen.begin();it!=seen.end();) {
             auto const& row=it->second;
             if(world.age-row.seen>600 || !vines::inRange(eye,row.cell.x>>4,row.cell.z>>4,world.rules.global()) ||
@@ -325,7 +326,7 @@ public:
         }
         auto const n=std::min(limit,list.size());
         std::partial_sort(list.begin(),list.begin()+n,list.end(),[](Choice const& a,Choice const& b){
-            return a.distance==b.distance?a.k<b.k:a.distance<b.distance;
+            return db::preferBlock(a.needsModel,a.distance,a.k,b.needsModel,b.distance,b.k);
         });
         size_t keepPlants=0;
         std::set<Key> selected;

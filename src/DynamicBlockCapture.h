@@ -53,6 +53,11 @@ public:
         auto const i=entries.find(state);
         return i!=entries.end() && i->second.proven;
     }
+    // A model probe may use idle capacity, never the last slot of a
+    // supported plant, door, sign or other already drawable block.
+    bool needsModel(std::optional<uint64_t> state) const {
+        return state && !proven(*state);
+    }
     bool ready(uint64_t state,uint64_t tick) const {
         auto const i=entries.find(state);
         return i==entries.end() || i->second.proven || tick>=i->second.until;
@@ -70,6 +75,13 @@ public:
     }
     void clear() {entries.clear();published.store({});}
 };
+
+template<class Key>
+inline bool preferBlock(bool trialA,double distanceA,Key const& keyA,
+                        bool trialB,double distanceB,Key const& keyB) {
+    if(trialA!=trialB)return !trialA;
+    return distanceA==distanceB?keyA<keyB:distanceA<distanceB;
+}
 
 // Remove columns that are waiting for another attempt. Until a pack state has
 // supplied a model, keep only one trial column so vanilla plants keep the rest
