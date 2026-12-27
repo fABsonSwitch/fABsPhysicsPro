@@ -18,7 +18,7 @@ struct Scene {
     void key(BlockKey k){add(uint32_t(k.x));add(uint32_t(k.y));add(uint32_t(k.z));}
     Voxel read(BlockKey k) {
         ++reads;key(k);
-        if(mode==0 || mode==3 || mode==4) return Voxel::Empty;
+        if(mode==0 || mode==3 || mode==4 || mode==6) return Voxel::Empty;
         if(mode==5) {
             if(k.x>=2 && k.z>=0) return Voxel::Water;
             if(k.x>=2) return Voxel::Magma;
@@ -35,6 +35,10 @@ struct Scene {
     void step(Sim& solver,unsigned n) {
         if(mode==3) {
             for(int i=0;i<4;++i) add(solver.enqueue({{i*200-300,1,i*127-200},Outlet(i),13}));
+        } else if(mode==6) {
+            // The first source sets the origin, the others sit at its range limit.
+            constexpr BlockKey at[]{{0,0,0},{-65500,65500,-65500},{65500,-65500,65500},{65500,65500,-65500}};
+            for(int i=0;i<4;++i) add(solver.enqueue({at[i],Outlet(i),13}));
         } else if(mode==4) {
             if(n==0) add(solver.enqueue({{0,1,0},Outlet::East,3072}));
             else add(solver.enqueue({{0,1,0},Outlet::East,320}));
@@ -65,6 +69,7 @@ double run(Sim& s,Scene& scene,unsigned n) {
 }
 static void compare(int mode,uint32_t size,float radius,int warm,int runs,uint64_t expected) {
     Config c;c.capacity=size;c.radius=radius;
+    if(mode==6) c.gravity={};
     if(mode==4) {c.gravity={};c.viscosity=.68f;c.friction=1.f;}
     if(mode==5) {c.shrink=.09f;c.lifetime=.95f;c.variance=.1f;}
     Solver b(c);
@@ -103,7 +108,7 @@ static void compare(int mode,uint32_t size,float radius,int warm,int runs,uint64
     std::sort(oldTime.begin(),oldTime.end());
     std::sort(newTime.begin(),newTime.end());
     auto const middle=runs/2,high=runs*9/10;
-    char const* names[]={"air","floor","wall","wide","dense","sinks"};
+    char const* names[]={"air","floor","wall","wide","dense","sinks","far"};
     std::printf("%-5s %4u %.3f checked %zu  median %.3f -> %.3f  p90 %.3f -> %.3f  speedup %.2fx  hash %llx\n",
         names[mode],size,radius,compared,oldTime[middle],newTime[middle],oldTime[high],newTime[high],
         oldTime[middle]/newTime[middle],x.trace);
@@ -120,5 +125,6 @@ int main(){
     compare(0,4096,.025f,82,21,0x3c799482709936ceull);
     compare(2,1024,.145f,23,21,0x4bc666b4e5217f11ull);
     compare(3,6144,.025f,120,9,0x0b0f7ca585b73cd7ull);
+    compare(6,2048,.025f,45,11,0xe09eba2d1183b7e8ull);
     std::puts("Liquid render and callback digests passed.");
 }

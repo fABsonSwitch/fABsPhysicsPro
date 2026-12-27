@@ -28,7 +28,7 @@ Call `simulation.clear()` when disabled or leaving the world. A dimension change
 - The 0.075 default particle radius determines spacing, mass, smoothing radius and pressure coefficients. A hashed 27-cell neighborhood is built after integration. Two position-based fluid iterations evaluate the poly6 density, spiky gradients, constrained lambda, fourth-power artificial pressure and bounded correction. Neighbor acceptance stops at 192. Final velocity uses projection limiting, viscosity history, damping, contact tangential response, normal stabilization and a 24-block/s cap.
 - [LiquidCollision.h](../src/LiquidCollision.h) supports static unit voxels, swept sphere correction, neighbor-expanded collision bounds, independent pressure correction and water/magma sink detection. The client surface check uses six neighbors. Loaded-cell results are cached for one tick. Missing chunks retire intersecting particles without creating sink events. No world objects cross the simulation boundary.
 - Bedrock's adapter uses material-based full voxel occupancy. Partial block boxes, oriented dynamic colliders, rigid-body impulses, worker dispatch and compute-grid compaction order remain outside this implementation. CPU particle ordering can differ from GPU atomic scatter. The adapter outputs all live instances to the caller. See [optional Bliss rendering](LIQUID-RENDER.md).
-- The inspected profile requests 5,242,880 particles, with a Java backend maximum of 4,194,304. The portable solver's default is 4,096. The dev.37 native adapter selects 3,072, about 1.48 seconds at one steady source. It overwrites particles when full. Staging stays limited to 131,072 requests per step. The CPU path compacts dead entries immediately.
+- The inspected profile requests 5,242,880 particles, with a Java backend maximum of 4,194,304. The portable solver's default is 4,096. The dev.37 native adapter selects 3,072, about 1.48 seconds at one steady source. It overwrites the oldest particles when full. Staging stays limited to 131,072 requests per step. The CPU path compacts dead entries immediately.
 
 ## ID 56 settings audit
 
@@ -68,3 +68,21 @@ The pressure loop now checks kernel overlap against the original grid cell in bo
 | Floor and wall | 14.440 | 8.682 | 9.231 | 42,638 | 165 |
 
 Each row measures one 25 ms step. Two steps run in one native tick. The benchmark uses synthetic voxels and does not include Bedrock world reads, sound, particle submission or rendering. The native adapter has its own block cache, so the callback counts do not measure actual block reads.
+
+## Vector pressure loop and full-budget order
+
+The defaults, clamps, size-dependent coefficients, emission, response and speed limits were checked again against the v190b configuration class, backend and compute shaders. No difference was found.
+
+The pressure loop now tests and evaluates four neighbors at a time with SSE2. It adds results one neighbor at a time in the previous order, without reciprocal estimates or fused operations. Occupied cells are packed in z/y/x order so that x neighbors form one run. [liquid-perf.cpp](../tests/liquid-perf.cpp) matched every particle bit, callback and read count against the previous solver, with /fp:strict. /fp:precise matched as well before the budget fix below. Defining `FPP_LIQUID_SCALAR` selects the portable form, which gives the same result but is slower than the previous scalar loop.
+
+| Scene | Particles | Previous median ms | Updated median ms |
+|---|---:|---:|---:|
+| Air | 3,072 | 2.753 | 1.963 |
+| Floor | 3,072 | 3.877 | 2.430 |
+| Floor and wall | 3,072 | 4.569 | 2.831 |
+| Dense, size 0.25 | 3,072 | 17.125 | 7.900 |
+| Sparse, size 0.025 | 4,096 | 1.649 | 1.604 |
+
+Rows are single 25 ms steps with synthetic voxels. Sparse streams at the minimum size are roughly unchanged.
+
+A full budget is a ring that starts at the write cursor. Compaction after a death used to reset the cursor without unrolling the ring, so new water replaced recent particles. With default settings and lanes alternating between stone and water, 56,829 of 57,349 overwrites were not the oldest particle and some were one step old. The list is now unrolled first and every overwrite takes the oldest. Streams that never fill the budget are unaffected. Particle identities can repeat, as they derive from the slot and emission sequence, so they do not measure age.

@@ -3,8 +3,55 @@
 #include <numbers>
 #include <stdexcept>
 #include <vector>
+#if !defined(FPP_LIQUID_SCALAR) && (defined(_M_X64) || defined(__SSE2__))
+#define FPP_LIQUID_SSE2 1
+#include <emmintrin.h>
+#endif
 
 namespace physics_pro::liquid {
+// Four independent IEEE operations. No reciprocal estimates, fused operations
+// or horizontal sums, so every lane matches the one-at-a-time expression.
+#ifdef FPP_LIQUID_SSE2
+struct Lanes {
+    __m128 v;
+    static Lanes all(float x) {return {_mm_set1_ps(x)};}
+    static Lanes load(float const* p) {return {_mm_loadu_ps(p)};}
+    void store(float* p) const {_mm_storeu_ps(p,v);}
+    Lanes operator+(Lanes b) const {return {_mm_add_ps(v,b.v)};}
+    Lanes operator-(Lanes b) const {return {_mm_sub_ps(v,b.v)};}
+    Lanes operator*(Lanes b) const {return {_mm_mul_ps(v,b.v)};}
+    Lanes operator/(Lanes b) const {return {_mm_div_ps(v,b.v)};}
+    Lanes root() const {return {_mm_sqrt_ps(v)};}
+    unsigned below(Lanes b) const {return unsigned(_mm_movemask_ps(_mm_cmpnge_ps(v,b.v)));}
+    // Keep lanes whose value exceeds the limit, zero the others.
+    Lanes above(Lanes value,Lanes limit) const {return {_mm_and_ps(v,_mm_cmpnle_ps(value.v,limit.v))};}
+    static void transpose(Lanes& a,Lanes& b,Lanes& c,Lanes& d) {_MM_TRANSPOSE4_PS(a.v,b.v,c.v,d.v);}
+};
+#else
+struct Lanes {
+    float v[4];
+    template<class F> static Lanes each(F f) {return {{f(0),f(1),f(2),f(3)}};}
+    static Lanes all(float x) {return {{x,x,x,x}};}
+    static Lanes load(float const* p) {return {{p[0],p[1],p[2],p[3]}};}
+    void store(float* p) const {for(int i=0;i<4;++i) p[i]=v[i];}
+    Lanes operator+(Lanes b) const {return each([&](int i){return v[i]+b.v[i];});}
+    Lanes operator-(Lanes b) const {return each([&](int i){return v[i]-b.v[i];});}
+    Lanes operator*(Lanes b) const {return each([&](int i){return v[i]*b.v[i];});}
+    Lanes operator/(Lanes b) const {return each([&](int i){return v[i]/b.v[i];});}
+    Lanes root() const {return each([&](int i){return std::sqrt(v[i]);});}
+    unsigned below(Lanes b) const {
+        unsigned mask=0;
+        for(int i=0;i<4;++i) mask|=unsigned(!(v[i]>=b.v[i]))<<i;
+        return mask;
+    }
+    Lanes above(Lanes value,Lanes limit) const {return each([&](int i){return value.v[i]<=limit.v[i]?0.f:v[i];});}
+    static void transpose(Lanes& a,Lanes& b,Lanes& c,Lanes& d) {
+        Lanes const old[]{a,b,c,d};
+        Lanes* rows[]{&a,&b,&c,&d};
+        for(int i=0;i<4;++i) for(int j=0;j<4;++j) rows[i]->v[j]=old[j].v[i];
+    }
+};
+#endif
 struct Config {
     float radius=.075f,viscosity=.08f,friction=.3f,lifetime=6.f,variance=3.f,shrink=1.f;
     V gravity{0,-9.81f,0};
@@ -102,12 +149,16 @@ class Solver {
     // Density and correction read identical positions within one iteration.
     // Reuse the exact accepted gradients and artificial-pressure terms, not
     // stale cell membership after the next position update.
-    struct Neighbor {int index; V gradient; float artificial;};
+    struct Term {float x,y,z,artificial;};
     // Cache the complete 192-term correction for a full native CPU budget.
     // This storage grows with actual overlap, never with the requested cap.
     static constexpr int stencilLimit=4096;
     static constexpr size_t neighborLimit=size_t(stencilLimit)*192;
-    std::vector<Neighbor> neighbors;
+    static constexpr unsigned visitLimit=192,batchSize=visitLimit+4;
+    struct Nearby {float x[batchSize],y[batchSize],z[batchSize],d[batchSize];int index[batchSize];};
+    Nearby batch{};
+    std::vector<Term> terms;
+    std::vector<int> neighbors;
     VoxelFrame voxelFrame;
     std::vector<Particle> particles;
     std::vector<Node> grid;
@@ -154,15 +205,26 @@ class Solver {
         int next;
         unsigned begin,end;
     };
-    struct Visit {unsigned begin,end; unsigned char x,y,z;};
+    // Cells are packed z/y/x, so up to three x neighbors form one run. Cell x
+    // of the row spans at[x] to at[x+1], which is empty where no cell exists.
+    struct Row {unsigned at[4]; unsigned char y,z;};
     struct Stencil {
         unsigned count;
-        Visit visits[27];
+        Row rows[9];
     };
     struct Packed {
         V p;int index;
     };
+    static_assert(sizeof(Packed)==4*sizeof(float) && sizeof(Term)==4*sizeof(float));
     std::vector<Cell> cells;
+    // Positions stay within 65,537 blocks and cells are at least 0.067 wide,
+    // so each biased coordinate and its neighbors fit in 21 bits.
+    struct Ordered {uint64_t key;int cell;};
+    std::vector<Ordered> order;
+    static uint64_t sortKey(BlockKey k) {
+        auto const part=[](int v){return uint64_t(uint32_t(v+(1<<20)));};
+        return part(k.z)<<42 | part(k.y)<<21 | part(k.x);
+    }
     std::vector<Stencil> stencils;
     std::vector<Packed> packed;
     int findCell(BlockKey key) const {
@@ -177,7 +239,7 @@ class Solver {
         grid.resize(particles.size());
         if(cells.size()<particles.size()) cells.resize(particles.size());
         int used=0;
-        packed.resize(particles.size());
+        packed.resize(particles.size()+3); // whole blocks of four
         for(int i=int(particles.size())-1;i>=0;--i) {
             auto& g=grid[i];
             g.key=gridCell(particles[i].position);
@@ -194,9 +256,12 @@ class Solver {
         }
         // Prefix sums give exclusive ends. Scatter backwards to retain the
         // original ascending order within each cell and the exact float sums.
+        order.resize(used);
+        for(int i=0;i<used;++i) order[i]={sortKey(cells[i].key),i};
+        std::sort(order.begin(),order.end(),[](auto const& a,auto const& b){return a.key<b.key;});
         unsigned at=0;
-        for(int i=0;i<used;++i) {
-            auto& slot=cells[i];
+        for(auto const& item:order) {
+            auto& slot=cells[item.cell];
             at+=slot.end;
             slot.begin=slot.end=at;
         }
@@ -204,19 +269,31 @@ class Solver {
             packed[--cells[grid[i].slot].begin]={particles[i].position,i};
         auto const cached=std::min(stencilLimit,used);
         if(stencils.size()<size_t(cached)) stencils.resize(cached);
-        for(int i=0;i<cached;++i) {
-            auto const& slot=cells[i];
-            auto& stencil=stencils[i];
+        // Each of the nine rows advances through the sorted cells once.
+        size_t scan[9]{};
+        for(auto const& item:order) {
+            if(item.cell>=cached) continue;
+            auto& stencil=stencils[item.cell];
             stencil.count=0;
-            for(int z=0;z<3;++z) for(int y=0;y<3;++y) for(int x=0;x<3;++x) {
-                auto const index=findCell(plus(slot.key,{x-1,y-1,z-1}));
-                if(index>=0)
-                    stencil.visits[stencil.count++]={cells[index].begin,cells[index].end,uint8_t(x),uint8_t(y),uint8_t(z)};
+            for(int r=0;r<9;++r) {
+                int const y=r%3,z=r/3;
+                auto const target=item.key+(uint64_t(z)<<42)+(uint64_t(y)<<21)-(1ull<<42)-(1ull<<21)-1;
+                auto& k=scan[r];
+                while(k<order.size() && order[k].key<target) ++k;
+                if(k==order.size() || order[k].key>target+2) continue;
+                auto& row=stencil.rows[stencil.count++];
+                row.y=uint8_t(y);row.z=uint8_t(z);
+                row.at[0]=cells[order[k].cell].begin;
+                auto next=k;
+                for(unsigned x=0;x<3;++x) {
+                    bool const present=next<order.size() && order[next].key==target+x;
+                    row.at[x+1]=present?cells[order[next++].cell].end:row.at[x];
+                }
             }
         }
     }
-    template<class Fn>
-    void nearParticles(size_t i,Fn fn) const {
+    // Collect up to 192 neighbors in visiting order.
+    unsigned gather(size_t i) {
         V const p=particles[i].position;
         auto const q=gridCell(p);
         float dist[3][3]{};
@@ -226,16 +303,29 @@ class Solver {
             float const d=p[axis]-std::clamp(p[axis],lo,lo+kernel.h);
             dist[axis][dir]=d*d;
         }
-        int visited=0;
+        unsigned found=0;
+        auto const px=Lanes::all(p.x),py=Lanes::all(p.y),pz=Lanes::all(p.z),h2=Lanes::all(kernel.h2);
         auto visit=[&](unsigned first,unsigned last) {
-            for(unsigned k=first;k<last;++k) {
-                auto const j=packed[k].index;
-                if(size_t(j)==i) continue;
-                V const r=p-packed[k].p;
-                float const d=r.square();
-                if(d>=kernel.h2) continue;
-                fn(j,r,d);
-                if(++visited>=192) return false;
+            for(unsigned k=first;k<last;k+=4) {
+                auto const* row=&packed[k];
+                auto x=Lanes::load(&row[0].p.x),y=Lanes::load(&row[1].p.x),
+                     z=Lanes::load(&row[2].p.x),w=Lanes::load(&row[3].p.x);
+                Lanes::transpose(x,y,z,w);
+                x=px-x;y=py-y;z=pz-z;
+                auto const d=x*x+y*y+z*z;
+                unsigned mask=d.below(h2);
+                if(last-k<4) mask&=(1u<<(last-k))-1;
+                if(!mask) continue;
+                float out[4][4];
+                x.store(out[0]);y.store(out[1]);z.store(out[2]);d.store(out[3]);
+                for(unsigned lane=0;lane<4;++lane) {
+                    auto const j=row[lane].index;
+                    batch.x[found]=out[0][lane];batch.y[found]=out[1][lane];
+                    batch.z[found]=out[2][lane];batch.d[found]=out[3][lane];
+                    batch.index[found]=j;
+                    found+=(mask>>lane)&unsigned(size_t(j)!=i);
+                }
+                if(found>=visitLimit) {found=visitLimit;return false;}
             }
             return true;
         };
@@ -245,64 +335,110 @@ class Solver {
         if(idx>=0 && idx<stencilLimit) {
             auto const& slot=stencils[idx];
             for(unsigned k=0;k<slot.count;++k) {
-                auto const& h=slot.visits[k];
-                if(dist[0][h.x]+dist[1][h.y]+dist[2][h.z]<kernel.h2 && !visit(h.begin,h.end)) return;
+                auto const& row=slot.rows[k];
+                // Join neighboring cells that overlap the kernel.
+                for(int x=0;x<3;++x) {
+                    auto const overlaps=[&](int c){return dist[0][c]+dist[1][row.y]+dist[2][row.z]<kernel.h2;};
+                    if(!overlaps(x)) continue;
+                    int const first=x;
+                    while(x<2 && overlaps(x+1)) ++x;
+                    if(!visit(row.at[first],row.at[x+1])) return found;
+                }
             }
         } else {
             for(int z=0;z<3;++z) for(int y=0;y<3;++y) for(int x=0;x<3;++x) {
                 if(dist[0][x]+dist[1][y]+dist[2][z]>=kernel.h2) continue;
                 int const j=findCell(plus(q,{x-1,y-1,z-1}));
-                if(j>=0 && !visit(cells[j].begin,cells[j].end)) return;
+                if(j>=0 && !visit(cells[j].begin,cells[j].end)) return found;
             }
         }
+        return found;
+    }
+    struct Sums {float rho,squares;V gradient;};
+    // Evaluate the kernels four at a time, then add them one neighbor at a
+    // time. Rounding therefore follows the visiting order.
+    Sums evaluate(unsigned found,Term* out) const {
+        float const scale=kernel.mass/1000.f;
+        auto const all=[](float x){return Lanes::all(x);};
+        Sums sums{kernel.mass*kernel.density(0),0,{}};
+        float total[4]{0,0,0,sums.rho};
+        auto running=Lanes::load(total);
+        for(unsigned k=0;k<found;k+=4) {
+            auto x=Lanes::load(batch.x+k),y=Lanes::load(batch.y+k),z=Lanes::load(batch.z+k);
+            auto const d2=Lanes::load(batch.d+k),room=all(kernel.h2)-d2;
+            auto const density=all(kernel.poly)*room*room*room;
+            auto const d=d2.root(),a=all(kernel.h)-d;
+            auto const slope=all(kernel.spiky)*a*a/d;
+            auto const least=all(1.e-12f);
+            x=(slope*x).above(d2,least);y=(slope*y).above(d2,least);z=(slope*z).above(d2,least);
+            auto const ratio=density*all(kernel.invQ),square=ratio*ratio;
+            Lanes rows[]{x,y,z,all(kernel.pressure)*square*square};
+            Lanes adds[]{all(scale)*x,all(scale)*y,all(scale)*z,all(kernel.mass)*density};
+            float squares[4];
+            (adds[0]*adds[0]+adds[1]*adds[1]+adds[2]*adds[2]).store(squares);
+            Lanes::transpose(rows[0],rows[1],rows[2],rows[3]);
+            Lanes::transpose(adds[0],adds[1],adds[2],adds[3]);
+            for(unsigned lane=0;lane<4;++lane) rows[lane].store(&out[k+lane].x);
+            unsigned const used=std::min(4u,found-k);
+            for(unsigned lane=0;lane<used;++lane) {
+                running=running+adds[lane];
+                sums.squares+=squares[lane];
+            }
+        }
+        running.store(total);
+        sums.gradient={total[0],total[1],total[2]};
+        sums.rho=total[3];
+        return sums;
     }
     void pressure() {
         float const scale=kernel.mass/1000.f;
-        neighbors.clear();
-        auto artificial=[&](float density) {
-            float const ratio=density*kernel.invQ;
-            float const square=ratio*ratio;
-            return kernel.pressure*square*square;
-        };
+        Term overflow[batchSize];
+        size_t used=0;
         for(size_t i=0;i<particles.size();++i) {
             if(particles[i].life<=0) continue;
             auto& node=grid[i];
-            bool const remember=neighbors.size()+192<=neighborLimit;
-            node.begin=uint32_t(neighbors.size());
-            V grad{};
-            float rho=kernel.mass*kernel.density(0),squares=0;
-            nearParticles(i,[&](int j,V r,float d) {
-                float const density=kernel.density(d);
-                auto const gradient=kernel.gradient(r,d);
-                if(remember) neighbors.push_back({j,gradient,artificial(density)});
-                rho+=kernel.mass*density;
-                auto g=gradient*scale;
-                grad=grad+g;
-                squares+=g.square();
-            });
-            node.end=remember ? uint32_t(neighbors.size()) : UINT32_MAX;
-            float a=(1.f-rho/1000.f)/(squares+grad.square()+kernel.epsilon);
-            grid[i].lambda=std::clamp(a,-kernel.limit,kernel.limit);
+            bool const remember=used+visitLimit<=neighborLimit;
+            unsigned const found=gather(i);
+            if(remember && terms.size()<used+batchSize) {
+                auto const size=std::max(used+batchSize,terms.size()*2);
+                terms.resize(size);neighbors.resize(size);
+            }
+            auto const sums=evaluate(found,remember?&terms[used]:overflow);
+            node.begin=uint32_t(used);
+            if(remember) {
+                std::copy_n(batch.index,found,neighbors.data()+used);
+                used+=found;
+            }
+            node.end=remember ? uint32_t(used) : UINT32_MAX;
+            float a=(1.f-sums.rho/1000.f)/(sums.squares+sums.gradient.square()+kernel.epsilon);
+            node.lambda=std::clamp(a,-kernel.limit,kernel.limit);
         }
         for(size_t i=0;i<particles.size();++i) {
             if(particles[i].life<=0) continue;
-            V total{};
             auto const& node=grid[i];
-            auto add=[&](Neighbor const& n) {
-                total=total+n.gradient*(node.lambda+grid[n.index].lambda-n.artificial);
+            auto sum=Lanes::all(0.f);
+            auto add=[&](Term const* term,int const* index,unsigned found) {
+                for(unsigned k=0;k<found;++k)
+                    sum=sum+Lanes::load(&term[k].x)*Lanes::all(node.lambda+grid[index[k]].lambda-term[k].artificial);
             };
             if(node.end==UINT32_MAX) {
-                nearParticles(i,[&](int j,V r,float d) {
-                    add({j,kernel.gradient(r,d),artificial(kernel.density(d))});
-                });
-            } else for(auto k=node.begin;k<node.end;++k) add(neighbors[k]);
-            grid[i].delta=(total*scale).limited(.12f*kernel.h);
+                unsigned const found=gather(i);
+                evaluate(found,overflow);
+                add(overflow,batch.index,found);
+            } else if(node.begin<node.end) add(&terms[node.begin],&neighbors[node.begin],node.end-node.begin);
+            float total[4];
+            sum.store(total);
+            grid[i].delta=(V{total[0],total[1],total[2]}*scale).limited(.12f*kernel.h);
         }
     }
     void compact() {
-        auto const old=particles.size();
-        std::erase_if(particles,[](auto const& p){return !(p.life>0);});
-        if(old!=particles.size()) cursor=uint32_t(particles.size())%config.capacity;
+        auto const dead=[](auto const& p){return !(p.life>0);};
+        if(std::none_of(particles.begin(),particles.end(),dead)) return;
+        // A full list is a ring that starts at the cursor. Unroll it first so
+        // that later overwrites still take the oldest particles.
+        if(particles.size()==config.capacity) std::rotate(particles.begin(),particles.begin()+cursor,particles.end());
+        std::erase_if(particles,dead);
+        cursor=uint32_t(particles.size())%config.capacity;
     }
 public:
     explicit Solver(Config settings={}) :config(validate(settings)),kernel(config.radius) {}
@@ -372,7 +508,7 @@ public:
         index();
         for(int iteration=0;iteration<2;++iteration) {
             // Keep the Java step's cell membership, refresh only positions.
-            if(iteration) for(auto& item:packed) item.p=particles[item.index].position;
+            if(iteration) for(size_t i=0;i<particles.size();++i) packed[i].p=particles[packed[i].index].position;
             pressure();
             for(size_t i=0;i<particles.size();++i) {
                 auto& p=particles[i];

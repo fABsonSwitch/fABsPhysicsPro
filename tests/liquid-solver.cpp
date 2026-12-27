@@ -140,6 +140,34 @@ int main() {
     };
     ripples.drain(layer,emit);ripples.drain(layer,emit);
     assert(recorded==1);
+    {
+        // Deaths at a full budget must not send new water over fresh particles.
+        // Each step has its own lane, since identities can repeat.
+        Config c;c.capacity=256;c.gravity={};c.lifetime=.1f;c.variance=1.2f;c.shrink=.05f;
+        Solver run(c);
+        constexpr int steps=400;
+        auto count=[&] {
+            std::vector<int> lanes(steps);
+            for(auto const& q:run.data()) ++lanes.at(size_t(std::lround((run.world(q.position).z-.5)/12.)));
+            return lanes;
+        };
+        int retired=0;
+        uint32_t expired=0;
+        for(int i=0;i<steps;++i) {
+            auto const before=count();
+            run.enqueue({{0,0,12*i},Outlet::East,16});
+            auto const after=count();
+            bool kept=false;
+            for(int lane=0;lane<i;++lane) {
+                // Nothing newer than a surviving lane may be lost.
+                assert(!kept || before[lane]==after[lane]);
+                retired+=before[lane]-after[lane];
+                kept=kept || after[lane];
+            }
+            expired+=run.advance(air,ignore).expired;
+        }
+        assert(retired>500 && expired>500);
+    }
     for(uint32_t n:{512,1024,2048,4096}) {
         Config c;c.capacity=n;
         Solver run(c);

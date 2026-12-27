@@ -120,7 +120,18 @@ static void range() {
     assert(c.contains({25600,0,0},{}));
     c.clear();assert(!c.contains({25600,0,0},{}));
 }
+// v190b ConfigClient defaults and LiquidComputeConfig reference constants.
+void reference() {
+    Config const d;
+    assert(d.radius==.075f && d.viscosity==.08f && d.friction==.3f && d.amount==4);
+    assert(d.lifetime==6.f && d.variance==3.f && d.shrink==1.f);
+    auto const near=[](float a,float b){return std::abs(a-b)<=std::abs(b)*1.e-6f;};
+    Kernels const k(.145f);
+    assert(near(k.h,.39f) && near(k.mass,1000.f*.205f*.205f*.205f));
+    assert(near(k.epsilon,120.f) && near(k.limit,.1f) && near(k.pressure,.0025f));
+}
 int main() {
+    reference();
     bounds();coefficients();range();
     std::cout<<"Liquid settings, density, damping, response, lifetime, particle limits and source range passed\n";
 }
