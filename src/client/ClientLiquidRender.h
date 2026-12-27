@@ -7,6 +7,8 @@
 #include "mc/client/particlesystem/particle/ParticleEffectGroup.h"
 #include "mc/util/MolangVariableMap.h"
 #include "mc/util/MolangScriptArg.h"
+#include <algorithm>
+#include <optional>
 
 namespace physics_pro::liquid {
 class ClientLiquidRender {
@@ -22,7 +24,15 @@ public:
         if(!client || !client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(signal))
             return {};
         auto& level=player.getLevel();
-        auto& vars=*player.mMolangVariables;
+        // Particle calls take the whole map. Pass only this effect's variables,
+        // not everything on the player. The SDK has no default constructor to
+        // link, so copy once per draw and empty the copy with the game's clear.
+        // The local copy ends with this call and leaves the player unchanged.
+        auto& shared=*player.mMolangVariables;
+        std::optional<::MolangVariableMap> own;
+        // The SDK copy dereferences every slot. Keep the shared map if one is empty.
+        if(std::ranges::all_of(shared.mVariables.get(),[](auto const& v){return bool(v);})) own.emplace(shared).clear();
+        auto& vars=own?*own:shared;
         static HashedString const dx("variable.fpp_ldx"),dy("variable.fpp_ldy"),dz("variable.fpp_ldz"),
                                   radius("variable.fpp_lcode");
         auto const eye=player.getEyePos();
