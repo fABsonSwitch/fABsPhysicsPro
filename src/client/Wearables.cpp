@@ -1,5 +1,5 @@
 #include "Wearables.h"
-#include "ClothAssignments.h"
+#include "client/WearableSelection.h"
 #include "SkinCape.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/renderer/actor/v2/RequestedDataDrivenRender.h"
@@ -75,12 +75,13 @@ uintptr_t world{};
 Dimension* dimensionKey{};
 std::atomic_uintptr_t visible{};
 std::mutex guard;
+std::string localId;
 debris::native::Terrain terrain;
 struct Stats {
     uint64_t ticks{},rigs{},steps{},touches{},terrain{},wind{},hidden{},missing{},frames{},failed{};
     uint64_t fallback{},part{},unsupported{},unresolved{},pending{},badTexture{},wingSteps{},skinSteps{};
 } stats;
-void clear(){visible=0;world=0;dimensionKey=nullptr;states.clear();}
+void clear(){localId.clear();visible=0;world=0;dimensionKey=nullptr;states.clear();}
 
 
 // Never mutate a pooled render controller or a skin. A bone mask belongs to
@@ -125,7 +126,7 @@ struct PoseScope {
         for(auto& [key,bones]:*actor.mAnimationComponent->mBoneOrientations) {
             for(size_t i=0;i<bones.size();++i) {
                 auto& bone=bones[i];
-                if(!a::contains(mask.bones,bone.mName->getString()))continue;
+                if(!a::includesPart(mask.bones,bone.mName->getString()))continue;
                 auto& matrix=*bone.mMatrix->_m;
                 auto collapsed=matrix;
                 for(unsigned j=0;j<3;++j)collapsed[j]=glm::vec4(0.f);
@@ -186,13 +187,10 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
     double const c=std::cos(yaw),s=std::sin(yaw),scale=double(player.mScale);
     for(auto const& [index,bones]:rigs) {
         for(auto const& b:bones) {
-            std::string name=b.mName->getString();
-            if(name=="rightarm")name="rightArm";
-            if(name=="leftarm")name="leftArm";
-            if(name=="rightleg")name="rightLeg";
-            if(name=="leftleg")name="leftLeg";
-            if(name!="body" && name!="head" && name!="leftArm" && name!="rightArm" &&
-               name!="leftLeg" && name!="rightLeg")continue;
+            auto const& rawName=b.mName->getString();
+            auto const name=a::playerPart(rawName);
+            if(name!="body" && name!="head" && name!="left_arm" && name!="right_arm" &&
+               name!="left_leg" && name!="right_leg")continue;
             auto const& m=*b.mMatrix->_m;
             auto axis=[&](int i){return glm::dvec3{c*m[i][0]+s*m[i][2],-double(m[i][1]),s*m[i][0]-c*m[i][2]};};
             auto x=axis(0),y=axis(1),z=axis(2),o=axis(3);
@@ -203,7 +201,7 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
             Box bounds{{-.25,0.,-.125},{.25,.75,.125}};
             if(name=="head")bounds={{-.25,-.50,-.25},{.25,0.,.25}};
             else if(name!="body")bounds={{-.125,0.,-.125},{.125,.75,.125}};
-            if(pose.valid() && (pose.origin-feet).sq()<12. && bounds.valid())out.try_emplace(name,Part{pose,bounds});
+            if(pose.valid() && (pose.origin-feet).sq()<12. && bounds.valid())out.try_emplace(std::string(name),Part{pose,bounds});
         }
         if(out.size()>=6)break;
     }
@@ -212,12 +210,28 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
 }
 void colliders(Player& player,Vec feet,std::vector<cloth::Collider>& out) {
     auto rig=snapshot(player,feet);
-    for(auto const* name:{"head","body","rightArm","leftArm","rightLeg","leftLeg"}) {
+    for(auto const* name:{"head","body","right_arm","left_arm","right_leg","left_leg"}) {
         auto it=rig.find(name);
         if(it==rig.end())continue;
         auto const& part=it->second;
         out.push_back({part.pose,part.pose,part.box});
     }
+}
+a::Catalog installedCloth() {
+    std::lock_guard lock(guard);
+    return catalog;
+}
+std::string localIdentity() {
+    std::lock_guard lock(guard);
+    return localId;
+}
+void applyAssignments(a::Book next) {
+    std::lock_guard lock(guard);
+    book=std::move(next);
+    // Drop any masks backed by the previous selection. New layers take
+    // ownership of their bones only after a successful submission.
+    states.clear();
+    visible=0;
 }
 void reset(){std::lock_guard lock(guard);clear();}
 uintptr_t levelKey(){return visible.load();}
@@ -231,6 +245,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
     if(!dimension || !local)return;
     ++stats.ticks;
     world=key;dimensionKey=dimension;
+    if(localId.empty() && !catalog.empty() && local->getUuid()) localId=local->getUuid().asString();
     auto p=local->getFeetPos();
     Vec camera{p.x,p.y,p.z};
     // Most players have no custom pieces or equipped cape. Avoid a terrain
@@ -291,7 +306,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             if(active>=16)break;
             auto const& piece=pieces.at(layer.name);
             auto const& rules=piece.mesh.rules;
-            auto it=rig.find(layer.part);
+            auto it=rig.find(a::playerPart(layer.part));
             auto const source=a::textureSource(rules);
             if(it==rig.end() || !rules.allowed(layer.part)) {++stats.part;++stats.missing;continue;}
             if(source==a::TextureSource::Unsupported) {++stats.unsupported;++stats.missing;continue;}
@@ -325,7 +340,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                 if(fresh && !slot.sim.initialize(piece.mesh.cloth,pose)){++stats.failed;continue;}
                 std::vector<Collider> parts;
                 for(auto const& [name,part]:rig) {
-                    if(a::contains(rules.ignoreParts,name))continue;
+                    if(a::includesPart(rules.ignoreParts,name))continue;
                     auto old=state.rig.find(name);
                     parts.push_back({fresh || old==state.rig.end()?part.pose:old->second.pose,part.pose,part.box});
                 }
@@ -389,7 +404,7 @@ void render(Level& level,double partial,void* context,ragdoll::native::Submit dr
                 // Pins and rigid layers follow the part on this rendered frame.
                 // Free points still interpolate between the physics ticks. The
                 // shared vertex emitter below applies the feet correction once.
-                if(auto part=liveRig.find(tag.first);part!=liveRig.end()) {
+                if(auto part=liveRig.find(a::playerPart(tag.first));part!=liveRig.end()) {
                     pose=part->second.pose;
                     pose.origin=pose.origin-offset;
                 }

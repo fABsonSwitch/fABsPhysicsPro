@@ -38,7 +38,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.146");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.147");
         return true;
     }
     bool enable() {

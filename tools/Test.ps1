@@ -1,3 +1,4 @@
+param([string]$JsonInclude = $env:NLOHMANN_INCLUDE)
 $ErrorActionPreference = 'Stop'
 Push-Location "$PSScriptRoot/.."
 try {
@@ -54,7 +55,16 @@ try {
     if ($LASTEXITCODE) { throw "Ocean mask test compilation failed" }
     & ./build/ocean-mask.exe
     if ($LASTEXITCODE) { throw "Ocean mask tests failed" }
-    foreach ($name in @("ocean-mesh","ocean-tile","rider","hullmask","wake-effects","entity-water","ripple-kernel","foam","fft-ocean","fft-contacts","tessellation","ocean-subdivision","ocean-streams","weather-field","weather-particle-batch","smoke","volumetric","fire","burning-debris","physics-burn","debris-clock","block-debris-effects","gui-physics","quick-setup","quick-setup-review","controls","performance","precipitation","wind-audio","weather-replacement","snow-terrain","snow-coverage","snow-lod","snow-camera","snow-modulation","snow-halo","snow-distance","snow-updates","snow-timing","snow-faces","splash-collision","explosion-spray","liquid-flow-audio","liquid-use","liquid-client","liquid-settings","liquid-parameters","liquid-solver","liquid-collision","block-debris","block-debris-draw","block-debris-water","block-debris-mining","mining-windows","block-debris-sprites","block-debris-triangles","block-debris-contacts","block-debris-sound","block-debris-grab","block-debris-grab-key","block-debris-grab-tap","block-debris-joint","block-debris-wind","block-debris-explosion","block-debris-collapse","ragdoll-rig","ragdoll-dynamics","ragdoll-mesh","ragdoll-roles","ragdoll-policy","mob-draw","mob-fragments","joint-blood","mob-rules","dropped-item","item-fragments","projectiles","cloth","cloth-banner","banner-pole","banner-patterns","rope","vines","plants","vegetation","hardware","physics-menu","liquid-surface","liquid-draw","ripple-bridge","ripple-relay")) {
+    if ($JsonInclude) {
+        if (!(Test-Path -LiteralPath "$JsonInclude/nlohmann/json.hpp")) { throw "Missing nlohmann/json.hpp in JsonInclude" }
+        foreach ($test in "cloth-assignments","cloth-wings","cloth-editor","wardrobe-tab") {
+            cl.exe /nologo /std:c++20 /EHsc /utf-8 /O2 /fp:strict /W4 /WX /Iinclude /Isrc "/I$JsonInclude" "tests/$test.cpp" /Fo:build/ "/Fe:build/$test.exe"
+            if ($LASTEXITCODE) { throw "Compilation failed for $test" }
+            & "./build/$test.exe"
+            if ($LASTEXITCODE) { throw "Checks failed for $test" }
+        }
+    } else { Write-Host "Skipping wardrobe tests. Pass -JsonInclude with the nlohmann include directory to run them." }
+    foreach ($name in @("ocean-mesh","ocean-tile","rider","hullmask","wake-effects","entity-water","ripple-kernel","foam","fft-ocean","fft-contacts","tessellation","ocean-subdivision","ocean-streams","weather-field","weather-particle-batch","smoke","smoke-parity","volumetric","fire","fire-parity","burning-debris","physics-burn","debris-clock","block-debris-effects","gui-physics","quick-setup","quick-setup-review","controls","performance","precipitation","wind-audio","weather-replacement","snow-terrain","snow-coverage","snow-lod","snow-camera","snow-modulation","snow-halo","snow-distance","snow-updates","snow-timing","snow-faces","splash-collision","explosion-spray","liquid-flow-audio","liquid-use","liquid-client","liquid-settings","liquid-parameters","liquid-solver","liquid-collision","block-debris","block-debris-draw","block-debris-water","block-debris-mining","mining-windows","block-debris-sprites","block-debris-triangles","block-debris-contacts","block-debris-sound","block-debris-grab","block-debris-grab-key","block-debris-grab-tap","block-debris-joint","block-debris-wind","block-debris-explosion","block-debris-collapse","ragdoll-rig","ragdoll-dynamics","ragdoll-mesh","ragdoll-roles","ragdoll-policy","mob-draw","mob-fragments","joint-blood","mob-rules","dropped-item","item-fragments","projectiles","cloth","cloth-banner","banner-pole","banner-patterns","rope","vines","plants","vegetation","dynamic-block-capture","hardware","physics-menu","liquid-surface","liquid-draw","ripple-bridge","ripple-relay")) {
         $extraSources = @()
         if ($name -eq "entity-water") { $extraSources = @("src/WaveApi.cpp","src/BoatApi.cpp") }
         cl.exe /nologo /std:c++20 /EHsc /O2 /fp:strict /utf-8 /W4 /WX /Iinclude /Isrc "tests/$name.cpp" @extraSources /Fo:build/ "/Fe:build/$name.exe" /link "/IMPLIB:build/$name.lib"

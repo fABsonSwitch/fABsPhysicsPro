@@ -14,6 +14,23 @@ inline bool contains(Names const& names,std::string_view key) {
 inline void include(Names& names,std::string const& key) {
     if(!contains(names,key)) names.push_back(key);
 }
+// The assignment file keeps its original Java keys. Only translate at the
+// boundary where a player part is looked up in the Bedrock skeleton.
+inline std::string_view playerPart(std::string_view name) {
+    if(name=="leftArm" || name=="leftarm")return "left_arm";
+    if(name=="rightArm" || name=="rightarm")return "right_arm";
+    if(name=="leftLeg" || name=="leftleg")return "left_leg";
+    if(name=="rightLeg" || name=="rightleg")return "right_leg";
+    if(name=="leftSleeve" || name=="leftsleeve")return "left_sleeve";
+    if(name=="rightSleeve" || name=="rightsleeve")return "right_sleeve";
+    if(name=="leftPants" || name=="leftpants" || name=="leftPantsLeg")return "left_pants";
+    if(name=="rightPants" || name=="rightpants" || name=="rightPantsLeg")return "right_pants";
+    if(name=="helmet")return "hat";
+    return name;
+}
+inline bool includesPart(Names const& names,std::string_view key) {
+    return std::any_of(names.begin(),names.end(),[&](auto const& n){return playerPart(n)==playerPart(key);});
+}
 inline bool text(std::string_view key) {
     return !key.empty() && key.size()<=256 && key.find('\0')==key.npos;
 }

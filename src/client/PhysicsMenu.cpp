@@ -3,6 +3,8 @@
 #include "PhysicsMenuStore.h"
 #include "QuickSetupTab.h"
 #include "PhysicsControlTab.h"
+#include "WardrobeTab.h"
+#include "client/WearableSelection.h"
 #include "ll/api/mod/NativeMod.h"
 #include "LiveSettings.h"
 #include <atomic>
@@ -14,6 +16,7 @@ namespace {
 Store settings;
 quick::Tab quickSetup;
 controls::Tab controlTab;
+wardrobe::Tab outfits;
 Changes pending;
 std::atomic_bool changed{};
 void queue(size_t index,double value) {
@@ -175,9 +178,14 @@ struct Handler {
     static void save(void*) noexcept {
         try {
             std::lock_guard lock(guard);
+            bool const edited=settings.wardrobe && settings.wardrobe->dirty();
             if(auto n=settings.save(report))
                 if(auto owner=ll::mod::NativeMod::current())
                     owner->getLogger().info("ModMenuBE saved {} physics files. Starred options require a restart.",n);
+            if(edited && !settings.wardrobe->dirty()) {
+                wearables::applyAssignments(settings.wardrobe->book());
+                if(auto owner=ll::mod::NativeMod::current()) owner->getLogger().info("Wearable assignments applied");
+            }
             quickSetup.saved();
             controlTab.save();
         } catch(...) {}
@@ -205,6 +213,7 @@ void stop() noexcept {
     pending={};changed=false;
     quickSetup={};
     controlTab={};
+    outfits={};
     settings={};
 }
 
@@ -222,6 +231,8 @@ void start(std::filesystem::path const& directory) noexcept {
             settings.open(directory,report);
             quickSetup.open(settings,guard,queue,report);
             controlTab.open(settings,guard,report);
+            settings.openWardrobe(wearables::installedCloth());
+            outfits.open(settings,guard,wearables::localIdentity,report);
         }
         require(api->beginScreen(modId,"fABs’ Physics Pro"),"screen registration failed");
         registered=true;
@@ -250,6 +261,7 @@ void start(std::filesystem::path const& directory) noexcept {
             require(addControl<Handler>(*api,control,&field),option.path);
             ++controls;
         }
+        if(outfits.add(*api)) ++tabs;
         addBlockEditor(*api);
         if(controlTab.add(*api)) ++tabs;
         if(!setupFirst && quickSetup.add(*api)) ++tabs;

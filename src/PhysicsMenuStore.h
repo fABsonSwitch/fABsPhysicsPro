@@ -2,6 +2,7 @@
 #include "PhysicsMenuSchema.h"
 #include "PerformanceConfig.h"
 #include "BlockEditor.h"
+#include "ClothEditor.h"
 #include "BlockDebrisConfig.h"
 #include "MobRules.h"
 #include <map>
@@ -31,7 +32,7 @@ inline size_t menuFileLimit(fs::path const& path) {
 }
 
 inline std::string contents(fs::path const& path) {
-    if(!fs::exists(path) && (path.filename()=="projectiles.json" || effectFile(path.filename().string()) ||
+    if(!fs::exists(path) && (path.filename()=="projectiles.json" || path.filename()=="physics_cloth_config.json" || effectFile(path.filename().string()) ||
                              path.filename()==dynamic_blocks::config::nativeFile)) return {};
     require(fs::is_regular_file(path) && !fs::is_symlink(path),"expected a regular file");
     auto length=fs::file_size(path);
@@ -144,7 +145,9 @@ inline Json menuDocument(std::string_view file,std::string const& bytes) {
     return Json::object();
 }
 
+inline constexpr std::string_view clothFile="physics_cloth_config.json";
 struct Store {
+    std::optional<cloth::editor::Editor> wardrobe;
     BlockEditor editor;
     fs::path directory;
     std::map<std::string_view,std::string> originals;
@@ -175,6 +178,7 @@ struct Store {
         fields={};
         originals.clear();
         editor={};
+        wardrobe.reset();
         bool const imported=fs::is_regular_file(dir/"mob-rules.json");
         std::map<std::string_view,bool> seen;
         for(auto const& option:options) {
@@ -183,11 +187,18 @@ struct Store {
             try {
                 if(file=="projectiles.json") {
                     if(!fs::is_regular_file(dir/"projectiles.bin")) continue;
-                } else if(file!=dynamic_blocks::config::nativeFile && !effectFile(file) && !fs::exists(dir/file)) continue;
+                } else if(file!=clothFile && file!=dynamic_blocks::config::nativeFile && !effectFile(file) && !fs::exists(dir/file)) continue;
                 if(file=="physics_cloth_config.json" && !fs::is_directory(dir/"cloth")) continue;
                 load(file,imported);
             } catch(std::exception const& e) {report(file,e.what());}
         }
+    }
+
+    void openWardrobe(cloth::assignments::Catalog catalog) {
+        if(catalog.empty() || !originals.contains(clothFile)) return;
+        cloth::editor::Editor next(std::move(catalog));
+        require(next.open(menuDocument(clothFile,originals.at(clothFile))),"invalid wearable assignments");
+        wardrobe.emplace(std::move(next));
     }
 
     template<class Report>
@@ -205,11 +216,17 @@ struct Store {
                     if(data.is_null()) data=menuDocument(file,bytes);
                     editor.merge(data);
                 }
+                bool const saveOutfit=file==clothFile && wardrobe && wardrobe->dirty();
+                if(saveOutfit) {
+                    if(data.is_null()) data=menuDocument(file,bytes);
+                    data["entityCustomizations"]=wardrobe->document().at("entityCustomizations");
+                }
                 if(data.is_null()) continue;
                 validate(file,data);
                 auto updated=data.dump(4)+"\n";
                 replaceFile(directory/file,bytes,updated);
                 bytes=std::move(updated);
+                if(saveOutfit) wardrobe->saved();
                 if(file==dynamic_blocks::config::nativeFile) editor.dirty=false;
                 for(size_t i=0;i<fields.size();++i)
                     if(file==options[i].file) fields[i].saved=fields[i].value;
