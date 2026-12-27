@@ -8,6 +8,12 @@ The [experimental ocean exporter](reference/BLISS-OCEAN.md) adds moving waves to
 
 [Integration guide](reference/INTEGRATION.md) · [Feature coverage](reference/COVERAGE.md) · [Java reference run](reference/FABRIC-RUN.md) · [Build instructions](#native-builds)
 
+## Block gravity
+
+Minecraft keeps its usual gravity rules by default. Sand and gravel still fall. Breaking a support under a wooden floor leaves the floor in place. The dynamic block editor controls moving parts such as vines and doors. It cannot enable structural collapse.
+
+[Experimental collapse](reference/BlockDebrisBlastCollapse.md) requires the host to opt in for a specific world, dimension and region. Neither download includes an enabled collapse profile.
+
 ## Trying the development build
 
 Use an isolated instance. Build the target you need, close Minecraft and extract the matching archive under `mods`. The installed folder should be `mods/fABsPhysicsPro`. Client and server DLLs have different targets. Use only one per installation.

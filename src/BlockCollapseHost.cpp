@@ -1,4 +1,4 @@
-#include "BlockDebrisCollapse.h"
+#include "CollapseScope.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/world/ServerLevelTickEvent.h"
 #include "ll/api/event/server/ServerStoppingEvent.h"
@@ -24,31 +24,21 @@
 
 namespace physics_pro::debris::collapse {
 namespace {
-struct Area {
-    Pos lo{},hi{};
-    bool contains(Pos p) const {
-        for(int i=0;i<3;++i) if(p[i]<lo[i] || p[i]>hi[i]) return false;
-        return true;
-    }
-};
 struct Chain {
     uintptr_t level,dimension;
     uint64_t actor;
     Plan plan;
     unsigned ticks=0;
 };
-Area area;
+Scope area;
 Rules settings;
 bool terrain{},operatorsOnly=true;
-int dimensionId{};
-std::string levelId;
 std::vector<Chain> queue;
 ll::event::ListenerPtr tick,stop;
 bool active{};
 bool eligible(Player& player) {
     return player.isAlive() && !player.isSpectator() && !player.isAdventure() &&
-        (!operatorsOnly || player.isOperator()) && int(player.getDimensionId())==dimensionId &&
-        player.getLevel().getLevelId()==levelId;
+        (!operatorsOnly || player.isOperator()) && area.matches(player.getLevel().getLevelId(),int(player.getDimensionId()));
 }
 bool simple(std::string_view name) {
     return name=="minecraft:oak_planks" || name=="minecraft:birch_planks" ||
@@ -163,22 +153,17 @@ bool enable() {
         auto path=mod.getConfigDir()/"collapse.json";
         if(!std::filesystem::exists(path)) return true;
         auto data=nlohmann::json::parse(std::ifstream(path));
-        if(!data.at("enabled").get<bool>()) return true;
-        levelId=data.at("levelId").get<std::string>();
-        if(levelId.empty()) return false;
+        auto const optIn=Scope::read(data);
+        if(!optIn) {
+            if(data.contains("enabled") && data.at("enabled")!=false)
+                mod.getLogger().warn("Ignoring invalid collapse scope. Vanilla block gravity remains active.");
+            return true;
+        }
+        area=*optIn;
         auto const materials=data.value("materials",std::string{"basic"});
         if(materials!="basic" && materials!="terrain") return false;
         terrain=materials=="terrain";
         operatorsOnly=data.value("operatorsOnly",true);
-        dimensionId=data.value("dimension",0);
-        if(dimensionId<0 || dimensionId>2) return false;
-        if(!data.at("min").is_array() || !data.at("max").is_array() ||
-           data.at("min").size()!=3 || data.at("max").size()!=3) return false;
-        for(auto key:{"min","max"}) for(auto const& coord:data.at(key))
-            if(!coord.is_number_integer() || coord.get<double>() < -30000000. || coord.get<double>() > 30000000.) return false;
-        area.lo=data.at("min").get<Pos>();
-        area.hi=data.at("max").get<Pos>();
-        if(!area.contains(area.lo)) return false;
         settings.speed=data.value("collapseSpeed",10u);
         settings.maxObjects=data.value("maxCollapseObjects",100u);
         settings.dropBlocks=data.value("dropBlocks",true);

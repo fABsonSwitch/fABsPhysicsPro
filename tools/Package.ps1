@@ -57,6 +57,7 @@ try {
         } finally { $archive.Dispose() }
         $archive = [IO.Compression.ZipFile]::OpenRead($temp)
         try {
+            if ($archive.Entries.FullName -match '(^|/)collapse\.json$') { throw "Refusing to distribute a world collapse profile" }
             if ($archive.Entries.Count -ne $files.Count) { throw "Unexpected entries" }
             foreach ($file in $files) {
                 $entry = $archive.GetEntry("$id/$file")
