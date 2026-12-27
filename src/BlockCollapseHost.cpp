@@ -160,18 +160,15 @@ bool enable() {
             return true;
         }
         area=*optIn;
-        auto const materials=data.value("materials",std::string{"basic"});
-        if(materials!="basic" && materials!="terrain") return false;
-        terrain=materials=="terrain";
+        terrain=data.value("materials",std::string{"basic"})=="terrain";
         operatorsOnly=data.value("operatorsOnly",true);
         settings.speed=data.value("collapseSpeed",10u);
         settings.maxObjects=data.value("maxCollapseObjects",100u);
         settings.dropBlocks=data.value("dropBlocks",true);
         settings.limit=Limit::JavaGroup;
-        if(settings.speed>1200 || settings.maxObjects>10000) return false;
     } catch(std::exception const& error) {
-        mod.getLogger().error("Invalid collapse settings {}",error.what());
-        return false;
+        mod.getLogger().warn("Ignoring unreadable collapse settings. Vanilla gravity remains active. {}",error.what());
+        return true;
     }
     auto& bus=ll::event::EventBus::getInstance();
     tick=bus.emplaceListener<ll::event::ServerLevelTickEvent>(step);

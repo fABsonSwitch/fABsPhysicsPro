@@ -23,6 +23,17 @@ struct Scope {
            !data.at("enabled").get<bool>() || !data.contains("levelId") || !data.at("levelId").is_string())
             return {};
         Scope s;
+        // Validate before narrowing to unsigned or enabling any world hooks.
+        if(data.contains("materials") && data.at("materials")!="basic" && data.at("materials")!="terrain")
+            return {};
+        for(auto key:{"operatorsOnly","dropBlocks"})
+            if(data.contains(key) && !data.at(key).is_boolean())return {};
+        auto bounded=[&](char const* key,double maximum){
+            if(!data.contains(key))return true;
+            auto const& value=data.at(key);
+            return value.is_number_integer() && value.get<double>()>=0. && value.get<double>()<=maximum;
+        };
+        if(!bounded("collapseSpeed",1200.) || !bounded("maxCollapseObjects",10000.))return {};
         s.level=data.at("levelId").get<std::string>();
         if(s.level.find_first_not_of(" \t\r\n")==std::string::npos || s.level.find('\0')!=std::string::npos)
             return {};

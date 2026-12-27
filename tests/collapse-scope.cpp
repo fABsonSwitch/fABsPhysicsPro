@@ -14,6 +14,21 @@ int main() {
         assert(!Scope::read(request));
     }
     request["enabled"]=true;
+    for(auto key:{"collapseSpeed","maxCollapseObjects"}) {
+        auto invalid=request;
+        int limit=std::string_view(key)=="collapseSpeed"?1200:10000;
+        for(auto const& value:J::array({-1,limit+1,0.25,4294967296ULL,true,"1",nullptr})) {
+            invalid[key]=value;
+            assert(!Scope::read(invalid));
+        }
+        invalid[key]=limit;
+        assert(Scope::read(invalid));
+    }
+    for(auto key:{"materials","operatorsOnly","dropBlocks"}) {
+        auto invalid=request;
+        invalid[key]="unknown";
+        assert(!Scope::read(invalid));
+    }
     auto s=Scope::read(request);
     assert(s && s->matches("qa-01",0) && !s->matches("qa-02",0) && !s->matches("qa-01",1));
     assert(s->contains({-5,0,-3}) && s->contains({2,10,3}) && !s->contains({3,10,3}));
