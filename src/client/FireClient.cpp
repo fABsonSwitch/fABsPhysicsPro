@@ -213,10 +213,13 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
         Vec eye{pos.x,pos.y,pos.z},camera{view.x,view.y,view.z};
         if(native::position(camera) && (camera-eye).sq()<=64.) eye=camera;
         auto terrain=w.terrain.begin(dim->getBlockSourceFromMainChunkSource());
-        auto solid=[&](Vec p){
+        auto solid=[&](Vec p,bool fuelProbe=false){
             if(!native::position(p)) return true;
             auto& cell=terrain.get(int(std::floor(p.x)),int(std::floor(p.y)),int(std::floor(p.z)));
-            if(!cell.available || cell.fluid.height>0) return true;
+            if(!cell.available) return true;
+            // Fuel checks the whole neighbour. Particle motion still tests the exact point.
+            if(fuelProbe) return !cell.boxes.empty();
+            if(cell.fluid.height>0) return true;
             for(auto const& box:cell.boxes) {
                 auto const b=native::bounds(box);
                 if(p.x>=b.min.x && p.x<b.max.x && p.y>=b.min.y && p.y<b.max.y && p.z>=b.min.z && p.z<b.max.z)

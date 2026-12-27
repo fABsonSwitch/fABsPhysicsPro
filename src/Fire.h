@@ -358,10 +358,18 @@ public:
                 double const phase=s.p.x*.73+s.p.y*1.17+s.p.z*.43+1.91*s.fireNormal;
                 bool const fresh=!e.last || ticks-e.last>1;
                 if(!actor && (fresh || (j==0 && ticks%3==0))) {
+                    if(fresh) e.fuel=.72f;
                     auto c=s.p+Vec{.5,.5,.5};
-                    int const free=4-int(solid(c+Vec{1,0,0}))-int(solid(c-Vec{1,0,0}))-
-                                     int(solid(c+Vec{0,0,1}))-int(solid(c-Vec{0,0,1}));
-                    double const target=std::clamp(.60+.085*free+.07*std::sin(time*.58+phase),.22,1.);
+                    // Open sides lie in the plane of the face. Only upward faces get the bonus.
+                    bool const up=s.fireNormal==1 || s.fireNormal>=6;
+                    auto const n=up?Vec{0,1,0}:normals[s.fireNormal];
+                    Vec const u=n.x?Vec{0,1,0}:Vec{1,0,0},v=n.z?Vec{0,1,0}:Vec{0,0,1};
+                    auto blocked=[&](Vec pos) {
+                        if constexpr(requires {solid(pos,true);}) return solid(pos,true);
+                        else return solid(pos);
+                    };
+                    int const free=4-int(blocked(c+u))-int(blocked(c-u))-int(blocked(c+v))-int(blocked(c-v));
+                    double const target=std::clamp((up?.60:.48)+.085*free+.07*std::sin(time*.58+phase),.22,1.);
                     e.fuel+=float((target-e.fuel)*(1.-std::exp(-2.4*(fresh?1.:dt*6))));
                 }
                 e.last=ticks;
