@@ -3,6 +3,7 @@
 #include "client/CameraWater.h"
 #ifdef LL_PLAT_C
 #include "BoatPoseApi.h"
+#include "BoatRegistry.h"
 #include "Wake.h"
 #include "RiderPose.h"
 #include "mc/entity/systems/VanillaOffsetSystem.h"
@@ -89,9 +90,15 @@ glm::mat4 hullTransform(glm::vec3 pivot,float yaw,FppBoatPoseV1 const& pose) {
 using RenderWithPosition=void (ActorRenderDispatcher::*)(
     BaseActorRenderContext&,Actor&,Vec3 const&,Vec3 const&,Vec2 const&,bool);
 
-bool hull(Actor const& actor) {
+bool stockHull(Actor const& actor) {
     auto const type=actor.getEntityTypeId();
     return type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable;
+}
+bool registeredHull(Actor const& actor) {
+    return hasCustomBoats() && customBoat(actor.getTypeName());
+}
+bool hull(Actor const& actor) {
+    return stockHull(actor) || registeredHull(actor);
 }
 
 // LL 26.60.14 x64 MSVC layout report for ActorRenderer: 360 bytes,
@@ -124,7 +131,7 @@ void maskDraw(BaseActorRenderContext& ctx,ActorRenderData& data,Draw draw) {
     InFlight guard;
     auto* a=data.mActor;
     auto const requested=mode.load();
-    if(!active || requested==BoatRenderMode::Observe || !a || !hull(*a) || !a->isInWorld() ||
+    if(!active || requested==BoatRenderMode::Observe || !a || !stockHull(*a) || !a->isInWorld() ||
        !a->hasRuntimeID() || !ctx.mImpl || ctx.mIsRenderingOnMap || data.mIsInUI ||
        !(ctx.mFrameAlpha>=0.f && ctx.mFrameAlpha<=1.f)) return draw();
     auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
@@ -173,6 +180,8 @@ LL_TYPE_INSTANCE_HOOK(
     InFlight guard;
     if(active.load() && mode.load()!=BoatRenderMode::Observe && actor.isInWorld()) {
         auto* vehicle=actor.getVehicle();
+        // Registered data-driven hulls need the same unbatched draw path as riders.
+        if(!stockHull(actor) && registeredHull(actor)) vehicle=&actor;
         if(vehicle && vehicle->hasRuntimeID() && hull(*vehicle)) {
             auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
             FppBoatPoseV1 p{};
@@ -206,11 +215,11 @@ LL_TYPE_INSTANCE_HOOK(
     auto draw=[&](Vec3 const& at){origin(ctx,actor,target,at,rot,ignoreLighting);};
     if(!active.load()) return draw(pos);
     auto const type=actor.getEntityTypeId();
-    if(hull(actor) && actor.isInWorld()) discoverMask(*this,actor,type==ActorType::ChestBoatRideable);
+    if(stockHull(actor) && actor.isInWorld()) discoverMask(*this,actor,type==ActorType::ChestBoatRideable);
     Actor* vehicle=nullptr;
     if(type==ActorType::BoatRideable) ++boats;
     else if(type==ActorType::ChestBoatRideable) ++chests;
-    else {
+    else if(!actor.isInWorld() || !registeredHull(actor)) {
         if(!actor.isInWorld()) return draw(pos);
         vehicle=actor.getVehicle();
         if(!vehicle || !hull(*vehicle)) {
@@ -257,7 +266,7 @@ LL_TYPE_INSTANCE_HOOK(
         auto const v=vehicle->getViewVector(alpha);
         auto const yaw=float(std::atan2(-double(v.x),double(v.z))*180./std::numbers::pi);
         auto const t=rider::transform(pose,{anchor.x,anchor.y,anchor.z},
-            {p.x,p.y,p.z},{b.x,b.y,b.z},actor.getInterpolatedBodyYaw(alpha),stockBoatHeading(yaw));
+            {p.x,p.y,p.z},{b.x,b.y,b.z},actor.getInterpolatedBodyYaw(alpha),stockHull(*vehicle)?stockBoatHeading(yaw):yaw);
         if(!t) return draw(at);
         auto const scope=stack.push(false);
         *stack.getTop()._m=glm::make_mat4(t->matrix.data());
@@ -268,7 +277,7 @@ LL_TYPE_INSTANCE_HOOK(
     // The private draw position already includes heave. Move the rotation
     // pivot by the same amount to avoid rotating the vertical displacement.
     anchor.y+=float(pose.y_offset)+0.375f;
-    auto const transform=hullTransform(anchor,stockBoatHeading(rot.y),pose);
+    auto const transform=hullTransform(anchor,stockHull(actor)?stockBoatHeading(rot.y):rot.y,pose);
     for(int c=0;c<4;++c) for(int r=0;r<4;++r)
         if(!std::isfinite(transform[c][r])) return draw(at);
     auto const scope=stack.push(false);

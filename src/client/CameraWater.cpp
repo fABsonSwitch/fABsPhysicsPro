@@ -3,6 +3,7 @@
 #include "EntityWater.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "BoatPoseApi.h"
+#include "BoatRegistry.h"
 #include "mc/world/actor/ActorType.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
@@ -65,7 +66,8 @@ void beginWaterActors(Dimension* dim,bool sticky) {
 void observeWaterActor(Actor& actor) {
     if(!actor.hasRuntimeID() || !actor.isInWorld()) return;
     auto const type=actor.getEntityTypeId();
-    if(type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable) return;
+    if(type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable ||
+       (hasCustomBoats() && customBoat(actor.getTypeName()))) return;
     auto const feet=actor.getFeetPos();
     entities.observe(actor.getRuntimeID().rawID,immersion(&actor.getDimension(),feet));
 }
@@ -81,7 +83,8 @@ float entityLift(Actor const& actor,float alpha) {
     if(!root->hasRuntimeID()) return 0.f;
     auto const id=root->getRuntimeID().rawID;
     auto const type=root->getEntityTypeId();
-    if(type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable) {
+    if(type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable ||
+       (hasCustomBoats() && customBoat(root->getTypeName()))) {
         auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
         FppBoatPoseV1 pose{};
         return api && api->read(id,alpha,&pose)?float(pose.y_offset):0.f;
