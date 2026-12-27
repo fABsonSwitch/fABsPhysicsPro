@@ -8,6 +8,7 @@ Run from the project root with Python 3.12. Inspect the JSON report before using
 
 ```powershell
 python -B tools/shader_cache.py "C:/local/Photon.zip" --origin 608 -3552
+python -B tools/shader_cache.py "C:/local/Photon.zip" --mode fft --origin 608 -3552 --foam-jar "C:/local/v190b.jar"
 python -B tools/shader_cache.py "C:/local/Bliss.zip" --origin 608 -3552
 python -B tools/shader_cache.py "C:/local/Bliss-3LR.zip" --mode fft --origin 608 -3552 --resolution 128 --heading 122 --ripple-size 512 --wind --liquid filtered --debris --sky
 ```
@@ -20,23 +21,31 @@ The filenames above are examples. The [profile detector](../tools/shader_profile
 | `hit` | The cache reused a matching verified ZIP. |
 | `fallback` | The reported path is the input ZIP. No adapter or cache write occurred. |
 
-For unsupported, mixed, already adapted or API-only packs the status is `fallback`. A Complementary marker or Java ocean call cannot supply an Arke implementation. Extended stages require the matching Bliss 3LR layout. Invalid settings on an eligible input, unsafe archives, invalid CRCs and failed exporters produce errors. A caller should keep its previous selection on any error. `effect_support` is always `unverified`. Neither the ZIP nor the report establishes in-game rendering, performance or support for stock or Vibrant Visuals.
+For unsupported, mixed, already adapted or API-only packs the status is `fallback`. A Complementary marker or Java ocean call cannot supply an Arke implementation. Ripple relay, camera wind, liquid filtering, debris decoding and sky correction require the matching Bliss 3LR layout. Invalid settings on an eligible input, unsafe archives, invalid CRCs and failed exporters produce errors. A caller should keep its previous selection on any error. `effect_support` is always `unverified`. Neither the ZIP nor the report establishes in-game rendering, performance or support for stock or Vibrant Visuals.
+
+## Advanced water
+
+Use `--mode fft` on any verified source layout above for four wave cascades with horizontal and vertical displacement, filtered normals and a persistent crest field. Include `--foam-jar` to draw textured whitecaps. Without that input the exporter omits the final foam material. Classic remains the default. The cache operates on local copies, with one shared interface for all profiles. It does not intercept shader selection in Arke.
+
+Choose 64, 128 or 256 cells per side. The default cache setting is 128 with heading 122°. Match the exported origin, resolution and heading with native wave sampling. Full ripple and wind coupling remain specific to Bliss 3LR. Test each installed layout in Arke before relying on shadow placement, visible foam, boat alignment or depth transfer.
+
+[The profile test](../tests/test_advanced_profiles.py) checks the archive, validates cache reuse and can compile the complete water and clock programs with an offscreen OpenGL driver. Standalone Bliss tests supply legacy syntax aliases only to the driver. No shader pack or texture is distributed here.
 
 ## Complementary r5.10.1
 
-Reimagined and Unbound share the Classic adapter. The cache matches the complete source tree before using the existing Physics Ocean V3 calls. A family name or a V3 marker alone is insufficient. Complementary provides shoreline foam. The adapter has no simulation foam, hull masking, ripple relay or FFT.
+Reimagined and Unbound share the Classic adapter. The cache matches the complete source tree before using the existing Physics Ocean V3 calls. A family name or a V3 marker alone is insufficient. Complementary provides shoreline foam. The FFT adapter supplies crest foam through the V3 result. Hull masking and ripple relay remain unavailable.
 
 ## MakeUp and Spooklementary
 
-Both use Classic water with the deferred7 clock. On tagged water the replacement skips the built-in wave sampler in MakeUp and the wave and parallax work in Spooklementary. The exporter preserves the original shader files for other passes. These profiles have no FFT, simulation foam, ripple relay or hull masking.
+Both use Classic water with the deferred7 clock. On tagged water the replacement skips the built-in wave sampler in MakeUp and the wave and parallax work in Spooklementary. The exporter preserves the original shader files for other passes. Both also support FFT with optional crest foam. They have no ripple relay or hull masking.
 
 ## Photon 1.4
 
-The [Photon exporter](../tools/export_photon.py) uses private copies of the Overworld water stages. It preserves the shared translucent programs, distant terrain, entity and hand sources. It runs the wave clock in deferred7 and uses the Classic v2 depth channel. Keep Photon water waves enabled for matching normals and refraction. Foam, hull masking, ripples, FFT and the extended Bliss passes are unavailable here. Requests for unsupported stages fall back to the source pack.
+The [Photon exporter](../tools/export_photon.py) uses private copies of the Overworld water stages. It preserves the shared translucent programs, distant terrain, entity and hand sources. It runs the wave clock in deferred7 and uses the Classic v2 depth channel. Keep Photon water waves enabled for matching normals and refraction. FFT adds crest foam when the local texture is provided. Hull masking, ripples and the extended Bliss passes are unavailable here. Requests for unsupported stages fall back to the source pack.
 
 ## Options
 
-- Classic accepts `--detail` from 0 to 1. On Bliss 3LR, FFT accepts a side of 64, 128 or 256 and a finite heading in degrees. The default side is 128 and heading is 122°.
+- Classic accepts `--detail` from 0 to 1. FFT accepts a side of 64, 128 or 256 and a finite heading in degrees. The default side is 128 and heading is 122°.
 - On Bliss 3LR, `--ripple-size` of 256, 512, 1024 or 2048 includes the three-layer relay. Wind requires FFT and a ripple receiver. Both require the corresponding native signal path and resource pack.
 - On Bliss 3LR, `--liquid raw` or `--liquid filtered` uses the existing liquid exporter. Only filtered liquid accepts a custom `--radius` from 0.025 to 0.25. The default is 0.075. `--debris` adds the triangle decoder. `--sky` applies the existing guarded cloud fix. No debug overlay is added.
 - Optional `--foam-jar` reads the supplied v190b texture checked by the selected exporter. `--foam-amount` and `--foam-opacity` use the existing 0 to 2 range. Nondefault foam settings require the JAR. Generated packs can include that private texture. The cache stores no JAR.

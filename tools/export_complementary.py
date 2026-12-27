@@ -116,6 +116,38 @@ void main() {
                 dst.writestr(name, data)
 
 
+
+def _advanced(files, defines, ocean, foam):
+    defines = "#define PHYSICS_OCEAN_V3\n" + defines
+    body = _once(files[PROGRAM], '#include "/lib/common.glsl"',
+                 '#include "/lib/common.glsl"\n' + ocean)
+    fragment, vertex = body.split("#ifdef VERTEX_SHADER")
+    vertex_hook = _once(VERTEX, "fppDepth = 0.0;", "fppFftPoint = vec2(0.0);\n    fppDepth = 0.0;")
+    vertex_hook = _once(vertex_hook, "if (fppDepth > 0.0) vertex.y += fppOpenWater(point.xz, 13).y;",
+                        """fppFftPoint = point.xz - FPP_ORIGIN;
+    vertex.xyz += fppFftVertex(fppFftPoint, fppDepth);""")
+    fragment_hook = _once(FRAGMENT, """vec3 slope = fppOpenWater(playerPos.xz + cameraPosition.xz, FPP_DETAIL);
+        result.normal = normalize(vec3(slope.x, 0.6, slope.z));""", """float history;
+        result.normal = fppFftNormal(fppFftPoint, fppDepth, history);
+#ifdef FPP_FFT_FOAM
+        result.foam = fppFftCoverage(fppFftPoint, history, fppDepth);
+#endif""")
+    main = "void main()"
+    body = (_once(fragment, main, fragment_hook + main) + "#ifdef VERTEX_SHADER"
+            + _once(vertex, main, vertex_hook + main))
+    wave = "DoWave(position.xyz, mat);"
+    changes = {PRIVATE: _once(body, wave, "if (!fppMarked) " + wave)}
+    for stage in ("vsh", "fsh"):
+        changes[ENTRY+stage] = _once(files[ENTRY+stage], '#include "/program/gbuffers_water.glsl"',
+                                     defines + '#include "/program/fpp_water.glsl"')
+    return changes
+
+
+def export_advanced(source, destination, **options):
+    from advanced_water import export_pack
+    return export_pack(source, destination, PROFILES, b"FPP-complementary", _advanced, **options)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)

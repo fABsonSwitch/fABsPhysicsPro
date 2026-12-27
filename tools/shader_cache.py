@@ -19,6 +19,7 @@ import export_debris
 import export_fft
 import export_layered
 import export_liquid
+import advanced_water
 import export_makeup
 import export_spooklementary
 import export_photon
@@ -83,7 +84,7 @@ def _json(obj):
 
 def _tools():
     # Include every shader helper, even if unused by a particular combination.
-    modules = [export_makeup, export_spooklementary, export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
+    modules = [advanced_water, export_makeup, export_spooklementary, export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
                export_ripples, export_sky, export_photon, export_particle_fog, shader_profile]
     paths = [Path(__file__), *(Path(m.__file__) for m in modules)]
     paths += [p for p in (ROOT/"shaders").iterdir() if p.suffix in shader_profile.TEXT]
@@ -154,10 +155,15 @@ def _build(source, work, cfg, jar):
     return _particle_fog(path, work) if cfg.sky and cfg.debris else path
 
 
-def _classic(exporter):
+def _adapter(exporter):
     def build(source, work, cfg, jar):
-        path = work/"classic.zip"
-        exporter.export(source, path, origin=cfg.origin, detail=cfg.detail)
+        path = work/(cfg.mode+".zip")
+        if cfg.mode == "fft":
+            exporter.export_advanced(source, path, origin=cfg.origin, heading=cfg.heading,
+                                     resolution=cfg.resolution, foam_jar=jar,
+                                     foam_amount=cfg.foam_amount, foam_opacity=cfg.foam_opacity)
+        else:
+            exporter.export(source, path, origin=cfg.origin, detail=cfg.detail)
         return path
     return build
 
@@ -224,19 +230,19 @@ def prepare(source, settings=Settings(), *, foam_jar=None, cache_dir=CACHE):
     profile = _check(raw)
     report = {"family": profile["family"], "effect_support": "unverified", "source": str(source),
               "source_sha256": sha256(raw).hexdigest(), "status": "fallback", "path": str(source)}
-    build = {"export_photon.py": _classic(export_photon),
-             "export_makeup.py": _classic(export_makeup),
-             "export_spooklementary.py": _classic(export_spooklementary),
-             "export_complementary.py": _classic(export_complementary),
+    build = {"export_photon.py": _adapter(export_photon),
+             "export_makeup.py": _adapter(export_makeup),
+             "export_spooklementary.py": _adapter(export_spooklementary),
+             "export_complementary.py": _adapter(export_complementary),
              "export_bliss.py": _build}.get(profile["exporter_candidate"])
     if build is None:
         return dict(report, reason="No matching unmodified exporter profile")
-    if build is not _build and foam_jar is not None:
-        return dict(report, reason="This shader currently supports Classic displacement and normals only")
+    if build is not _build and settings.mode == "classic" and foam_jar is not None:
+        return dict(report, reason="Select FFT to use the foam texture with this shader")
     cfg = settings.normalized(foam_jar)
     if profile["family"] != "bliss-2.1.2-3lr" and (
-            cfg.mode != "classic" or cfg.sky or cfg.debris or cfg.liquid != "off" or cfg.ripple_size):
-        return dict(report, reason="Advanced stages require the matched Bliss 3LR layout")
+            cfg.sky or cfg.debris or cfg.liquid != "off" or cfg.ripple_size):
+        return dict(report, reason="Ripple relay, sky, liquid and debris stages require the matched Bliss 3LR layout")
     foam = _bytes(Path(foam_jar), 192*MIB) if foam_jar is not None else None
     identity = {"schema": VERSION, "version": _release(), "tools": _tools(), "family": profile["family"],
                 "source": report["source_sha256"], "settings": json.loads(_json(asdict(cfg))),

@@ -28,4 +28,4 @@ if __name__ == "__main__":
                {em.PRIVATE_VERTEX, em.PRIVATE_FRAGMENT}, validate, [
                    {"// #define VANILLA_WATER": "#define VANILLA_WATER", "#define SHADOW_LOCK 0": "#define SHADOW_LOCK 16"},
                    {"#define AA_TYPE 2": "#define AA_TYPE 0", "#define REFRACTION 1": "#define REFRACTION 0"},
-               ])
+               ], args.jar, args.fft_gpu)

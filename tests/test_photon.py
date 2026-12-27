@@ -27,7 +27,7 @@ def expand(z, entry, parents=()):
 def check(path, gpu):
     shader_cache.CACHE.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=shader_cache.CACHE) as directory:
-        assert shader_cache.prepare(path, shader_cache.Settings(mode="fft"), cache_dir=directory)["status"] == "fallback"
+        assert shader_cache.prepare(path, shader_cache.Settings(mode="fft",ripple_size=256), cache_dir=directory)["status"] == "fallback"
         built = shader_cache.prepare(path, cache_dir=directory)
         assert built["status"] == "created"
         hit = shader_cache.prepare(path, cache_dir=directory)

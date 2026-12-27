@@ -19,6 +19,7 @@ vec3 fppFftVertex(vec2 p,float weight) {
     vec4 fade=fppFftFade(p);
     vec3 offset=vec3(0.0);
     for(int i=0;i<4;++i) {
+        if(fade[i]<=0.0) continue;
         vec2 uv=fppFftTexel(p/fppFftDomains[i],float(i));
         offset+=texture2DLod(fppFftOffsets,uv,0.0).xyz*fade[i];
     }
@@ -42,6 +43,8 @@ vec3 fppFftTap(vec2 uv,float layer,float lod) {
     return mix(first,fppFftLod(uv,layer,low+1.0),lod-low);
 }
 vec3 fppFftCubic(vec2 uv,float layer,float lod) {
+    // The last level is one texel with identical wrapped neighbors.
+    if(lod>=@LAST@.0) return fppFftLod(uv,layer,@LAST@.0);
     vec2 q=fract(uv)*fppFftN-0.5;
     vec2 a=fract(q),b=1.0-a;
     vec2 l=b*b*b/6.0,r=a*a*a/6.0;

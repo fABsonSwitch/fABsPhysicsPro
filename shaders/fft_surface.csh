@@ -10,22 +10,37 @@ vec3 at(int layer,ivec2 cell) {
     ivec2 pixel=(cell & ivec2(N-1))+ivec2(1,1+layer*(N+2));
     return imageLoad(fppFftPosition,pixel).xyz;
 }
+// The 16x16 group needs four neighboring offsets for each cell. Evaluate
+// the horizontal part of the broadest cascade only once per shared sample.
+// The extra two columns cover dx, the five rows cover dz and the cubic halo.
+shared vec3 horizontal[18*21];
+void prepareRows(ivec2 cell) {
+    ivec2 origin=cell-ivec2(gl_LocalInvocationID.xy);
+    for(int k=int(gl_LocalInvocationIndex);k<18*21;k+=256) {
+        ivec2 p=origin+ivec2(k%18-1,k/18-3);
+        vec3 inner=at(3,p-ivec2(1,0))+at(3,p);
+        vec3 outer=at(3,p-ivec2(2,0))+at(3,p+ivec2(1,0));
+        horizontal[k]=outer+23.0*inner;
+    }
+}
 vec3 offsetAt(int layer,ivec2 cell) {
     if(layer!=3) return at(layer,cell);
-    // Wrapped separable cubic kernel evaluated halfway between texel centers.
+    ivec2 local=cell-ivec2(gl_WorkGroupID.xy)*16+ivec2(1,3*N+3);
+    int base=local.y*18+local.x;
     vec3 value=vec3(0);
-    for(int j=-2;j<=1;++j) {
-        ivec2 p=cell+ivec2(0,j);
-        vec3 inner=at(layer,p-ivec2(1,0))+at(layer,p);
-        vec3 outer=at(layer,p-ivec2(2,0))+at(layer,p+ivec2(1,0));
-        value+=(outer+23.0*inner)*((j==-1 || j==0) ? 23.0 : 1.0);
-    }
+    for(int j=-2;j<=1;++j)
+        value+=horizontal[base+18*j]*((j==-1 || j==0) ? 23.0 : 1.0);
     return value/2304.0;
 }
 void main() {
     ivec2 id=ivec2(gl_GlobalInvocationID.xy);
     int layer=id.y/N;
     ivec2 cell=ivec2(id.x,id.y%N);
+    // N is a multiple of 16, so every lane takes the same branch.
+    if(int(gl_WorkGroupID.y)>=3*(N/16)) {
+        prepareRows(cell);
+        barrier();
+    }
     float patchSize=vec4(5,20,100,600)[layer];
     vec3 dx=(offsetAt(layer,cell+ivec2(1,0))-offsetAt(layer,cell-ivec2(1,0)))/patchSize;
     vec3 dz=(offsetAt(layer,cell+ivec2(0,1))-offsetAt(layer,cell-ivec2(0,1)))/patchSize;

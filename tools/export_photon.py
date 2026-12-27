@@ -98,6 +98,50 @@ void main() {
                 dst.writestr(name, data)
 
 
+
+def _advanced(files, defines, ocean, foam):
+    changes = {}
+    for stage, qualifier in (("vsh", "out"), ("fsh", "in")):
+        program = "/program/gbuffers_all_translucent." + stage
+        changes[ENTRY+stage] = once(files[ENTRY+stage], f'#include "{program}"',
+                                    defines + f'#include "/program/fpp_water.{stage}"')
+        body = once(files["shaders"+program], "void main()",
+                    ocean.replace("varying float fppDepth", qualifier+" float fppDepth") + "\nvoid main()")
+        if stage == "vsh":
+            anchor = "    position_scene = position_scene - cameraPosition;"
+            vertex = once(VERTEX, "fppDepth = 0.0;",
+                          "fppFftPoint = position_scene.xz - FPP_ORIGIN;\n    fppDepth = 0.0;")
+            vertex = once(vertex, "position_scene.y += fppOpenWater(position_scene.xz, 13).y;",
+                          "position_scene += fppFftVertex(fppFftPoint, fppDepth);")
+            body = once(body, anchor, vertex + anchor)
+        else:
+            # Keep the original wave code available to unmarked sides only.
+            anchor = "normal = tbn_fixed * normal_tangent;"
+            begin = "vec2 coord = -(world_pos * tbn_fixed).xy;"
+            fragment = """
+            if (fppDepth > 0.0 && abs(flat_normal.y) > 0.9995) {
+                float history;
+                normal = fppFftNormal(fppFftPoint, fppDepth, history);
+                normal_tangent = normal * tbn_fixed;
+#ifdef FPP_FFT_FOAM
+                float coverage = fppFftCoverage(fppFftPoint, history, fppDepth);
+                material.albedo = mix(material.albedo, vec3(1.0), coverage);
+                fragment_color.a = mix(fragment_color.a, 1.0, coverage);
+#endif
+            } else {
+"""
+            body = once(body, begin, fragment + begin)
+            body = once(body, anchor, anchor + "\n            }")
+        changes[PRIVATE+stage] = body
+    return changes
+
+
+def export_advanced(source, destination, **options):
+    from advanced_water import export_pack
+    return export_pack(source, destination, shader_profile.PHOTON, b"FPP-photon", _advanced,
+                       clock=7, **options)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)

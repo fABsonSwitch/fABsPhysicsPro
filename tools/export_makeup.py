@@ -1,4 +1,4 @@
-"""Create a private Classic water overlay for MakeUp Ultra Fast 9.6b."""
+"""Create a private Classic or FFT water overlay for MakeUp Ultra Fast 9.6b."""
 from export_bliss import ENTRY
 from export_spooklementary import classic_overlay, include, once, run_cli
 
@@ -44,18 +44,39 @@ FRAGMENT = """
 """
 
 
-def _adapt(files, defines, ocean):
-    # GLSL 120 has no texelFetch. Sample the exact centres of the 2x1 clock
-    # with explicit LOD in both stages using the pack's enabled extension.
-    ocean = once(ocean, "texelFetch2D(colortex22, ivec2(0), 0)",
-                 "texture2DLod(colortex22, vec2(0.25, 0.5), 0.0)")
-    ocean = once(ocean, "texelFetch2D(colortex22, ivec2(1, 0), 0)",
-                 "texture2DLod(colortex22, vec2(0.75, 0.5), 0.0)")
-    position = once(files[POSITION], "gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;", VERTEX)
+def _adapt(files, defines, ocean, foam=None):
+    vertex, fragment = VERTEX, FRAGMENT
+    if foam is None:
+        # GLSL 120 has no texelFetch. Sample the exact centres of the 2x1 clock.
+        ocean = once(ocean, "texelFetch2D(colortex22, ivec2(0), 0)",
+                     "texture2DLod(colortex22, vec2(0.25, 0.5), 0.0)")
+        ocean = once(ocean, "texelFetch2D(colortex22, ivec2(1, 0), 0)",
+                     "texture2DLod(colortex22, vec2(0.75, 0.5), 0.0)")
+    else:
+        vertex = "fppFftPoint = worldposition.xz - FPP_ORIGIN;\n" + vertex
+        vertex = once(vertex, """float fppHeight = fppOpenWater(worldposition.xz, 13).y;
+        position.y += fppHeight;
+        worldposition.y += fppHeight;
+        viewSpacePos4D.xyz += gbufferModelView[1].xyz * fppHeight;""",
+                      """vec3 fppShift = fppFftVertex(fppFftPoint, fppDepth);
+        position.xyz += fppShift;
+        worldposition.xyz += fppShift;
+        viewSpacePos4D.xyz += mat3(gbufferModelView) * fppShift;""")
+        sample = """float fppHistory;
+            vec3 wave = mat3(gbufferModelView) * fppFftNormal(fppFftPoint, fppDepth, fppHistory);"""
+        if foam:
+            fragment = "float fppCoverage = 0.0;\n" + fragment
+            sample += "\n            fppCoverage = fppFftCoverage(fppFftPoint, fppHistory, fppDepth);"
+        fragment = once(fragment, """vec3 slope = fppOpenWater(worldposition.xz, FPP_DETAIL);
+            vec3 wave = mat3(gbufferModelView) * normalize(vec3(slope.x, 1.4, slope.z));""", sample)
+    position = once(files[POSITION], "gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;", vertex)
     result = {}
     for ext, name, target in (("vsh", "vertex", PRIVATE_VERTEX), ("fsh", "fragment", PRIVATE_FRAGMENT)):
         program = "shaders/common/water_blocks_" + name + ".glsl"
         result[ENTRY+ext] = once(files[ENTRY+ext], include(program), defines + include(target))
+        if foam is not None:
+            # FFT uses texelFetch and the foam noise uses unsigned integers.
+            result[ENTRY+ext] = once(result[ENTRY+ext], "#version 120", "#version 130")
         body = files[program].replace("\r\n", "\n")
         if ext == "vsh":
             body = once(body, include(POSITION), position)
@@ -68,7 +89,15 @@ def _adapt(files, defines, ocean):
             end = body.index("vec3 surfaceNormal;", begin)
             if body[begin:end].count("normal_waves(") != 1:
                 raise ValueError("Unexpected MakeUp normal calculation")
-            body = body[:begin] + FRAGMENT + body[end:]
+            body = body[:begin] + fragment + body[end:]
+            if foam:
+                anchor = '#include "/src/finalcolor.glsl"'
+                body = once(body, anchor, """
+    if (fppCoverage > 0.0) {
+        vec3 fppLight = max(realLight, vec3(0.0));
+        blockColor = mix(blockColor, vec4(fppLight, 1.0), min(1.0, fppCoverage));
+    }
+    """ + anchor)
         result[target] = once(body, "void main()", ocean + "\nvoid main()")
     return result
 
@@ -77,5 +106,13 @@ def export(source, destination, *, origin=(0, 0), detail=1.0):
     classic_overlay(source, destination, origin, detail, PROFILES, b"FPP-makeup", _adapt)
 
 
+def export_advanced(source, destination, *, origin=(0, 0), heading=122., resolution=256,
+                    foam_jar=None, foam_amount=.8, foam_opacity=.5):
+    from advanced_water import export_pack
+    return export_pack(source, destination, PROFILES, b"FPP-makeup", _adapt,
+                       origin=origin, heading=heading, resolution=resolution, foam_jar=foam_jar,
+                       foam_amount=foam_amount, foam_opacity=foam_opacity)
+
+
 if __name__ == "__main__":
-    run_cli(export, __doc__)
+    run_cli(export, __doc__, export_advanced)

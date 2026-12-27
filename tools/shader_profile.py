@@ -95,7 +95,7 @@ def _tag(comment):
         if max(abs(x), abs(z)) > 30_000_000 or (fft and
                 (not 0 <= fft[0] < 360 or fft[1] not in (64, 128, 256))):
             return "invalid"
-        if prefix in PREFIX and mode == "classic":
+        if prefix in PREFIX:
             return mode
         prefix = prefix.removeprefix(b"FPP-tris-v2").removeprefix(b"FPP-liquid")
         if b"FPP-ripples" in prefix:
@@ -266,11 +266,15 @@ def inspect_pack(source):
             if comp:
                 valid = valid and api and all(stages.get("gbuffers_water."+s, {}).get("calls") == [call]
                                              for s,call in (("vsh","vertex"),("fsh","fragment")))
-            clock = "shaders/world0/deferred7."
+            clock = "shaders/world0/deferred4." if fft and adapter != "photon" else "shaders/world0/deferred7."
             valid = valid and clock+"vsh" in files
         else:
             valid = wrappers
             clock = "shaders/world0/deferred4."
+        if fft:
+            start = 8 if adapter == "photon" else 12 if "shaders/lib/fpp_ripple_water.glsl" in files else 5
+            valid = valid and all("shaders/world0/deferred"+str(start+i)+suffix+".csh" in files
+                                  for i,suffix in ((0,""),(1,""),(2,""),(2,"_a"),(2,"_b")))
         if (tag == "invalid" or not all(injected) or not valid or mismatch or
                 clock+"fsh" not in files or "unresolved-include" in issues):
             issues.add("inconsistent-export-marker")

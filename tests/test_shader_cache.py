@@ -116,7 +116,7 @@ class CacheTest(unittest.TestCase):
             ids.append(self.prepare(jar=jar)["key"])
         self.assertEqual(len(set(ids)),len(ids))
         self.assertEqual(self.prepare()["key"],first["key"])
-        self.assertEqual(self.prepare(config=cache.Settings(mode="fft"))["status"],"fallback")
+        self.assertEqual(self.prepare(config=cache.Settings(mode="fft",ripple_size=256))["status"],"fallback")
 
     def test_repair_never_replaces_existing_files(self):
         self.use_fixture()
@@ -175,7 +175,7 @@ if __name__=="__main__":
     for path in (args.makeup,args.spooklementary):
         if path:
             local(path,cache.Settings(origin=(608,-3552)))
-            assert cache.prepare(path,cache.Settings(mode="fft"))["status"]=="fallback"
+            local(path,cache.Settings(mode="fft"))
     if args.bliss:
         local(args.bliss,cache.Settings())
     if args.bliss_3lr:

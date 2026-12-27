@@ -1,4 +1,4 @@
-"""Create a private Classic water overlay for Spooklementary 2.0.4."""
+"""Create a private Classic or FFT water overlay for Spooklementary 2.0.4."""
 import argparse
 from pathlib import Path
 import struct
@@ -101,14 +101,35 @@ FRAGMENT = """
 """
 
 
-def _adapt(files, defines, ocean):
+def _adapt(files, defines, ocean, foam=None):
     # Both the IPBR and custom-material routes reach the same water include.
     # Keep the originals intact for all other programs and dimensions.
     material = files[MATERIAL].replace("\r\n", "\n")
+    vertex, fragment = VERTEX, FRAGMENT
+    if foam is not None:
+        vertex = "fppFftPoint = position.xz + cameraPosition.xz - FPP_ORIGIN;\n" + vertex
+        vertex = once(vertex, "position.y += fppOpenWater(position.xz + cameraPosition.xz, 13).y;",
+                      "position.xyz += fppFftVertex(fppFftPoint, fppDepth);")
+        sample = """float fppHistory;
+        normalM = mat3(gbufferModelView) * fppFftNormal(fppFftPoint, fppDepth, fppHistory);"""
+        if foam:
+            fragment = "float fppCoverage = 0.0;\n" + fragment
+            sample += "\n        fppCoverage = fppFftCoverage(fppFftPoint, fppHistory, fppDepth);"
+            # Add breaking crests after the material's shore foam, before lighting.
+            anchor = "reflectMult *= 0.5 + 0.5 * NdotUmax0;"
+            material = once(material, anchor, """
+    if (fppCoverage > 0.0) {
+        float fppOpacity = min(1.0, fppCoverage);
+        color = mix(color, vec4(0.9, 0.95, 1.05, 1.0), fppOpacity);
+        reflectMult *= 1.0 - fppOpacity;
+    }
+    """ + anchor)
+        fragment = once(fragment, """vec3 slope = fppOpenWater(playerPos.xz + cameraPosition.xz, FPP_DETAIL);
+        normalM = mat3(gbufferModelView) * normalize(vec3(slope.x, 1.4, slope.z));""", sample)
     start = "#if WATER_STYLE >= 2 || RAIN_PUDDLES >= 1 && WATER_STYLE == 1 && WATER_MAT_QUALITY >= 2"
     for size in ("normalMed", "normalSmall"):
         material = once(material, "vec2 " + size + " =", size + " =")
-    material = once(material, start, FRAGMENT + start)
+    material = once(material, start, fragment + start)
     end = "fresnel = clamp(1.0 + dot(normalM, nViewPos), 0.0, 1.0);\n        #endif\n    #endif"
     material = once(material, end, end + "\n    }")
     material = once(material, "vec3 lightNormal = normalize(",
@@ -119,7 +140,7 @@ def _adapt(files, defines, ocean):
     ipbr = once(files[IPBR], include(MATERIAL), include(PRIVATE_WATER))
     program = once(program, '#include "/lib/common.glsl"',
                    '#include "/lib/common.glsl"\n' + ocean.replace("texelFetch2D(", "texelFetch("))
-    program = once(program, "playerPos = position.xyz;", VERTEX + "    playerPos = position.xyz;")
+    program = once(program, "playerPos = position.xyz;", vertex + "    playerPos = position.xyz;")
     program = once(program, "DoWave(position.xyz, mat);", "if (!fppMarked) DoWave(position.xyz, mat);")
     result = {PRIVATE: program, PRIVATE_IPBR: ipbr, PRIVATE_WATER: material}
     for stage in ("vsh", "fsh"):
@@ -131,15 +152,41 @@ def export(source, destination, *, origin=(0, 0), detail=1.0):
     classic_overlay(source, destination, origin, detail, PROFILES, b"FPP-spooklementary", _adapt)
 
 
-def run_cli(exporter, description):
+def export_advanced(source, destination, *, origin=(0, 0), heading=122., resolution=256,
+                    foam_jar=None, foam_amount=.8, foam_opacity=.5):
+    from advanced_water import export_pack
+    return export_pack(source, destination, PROFILES, b"FPP-spooklementary", _adapt,
+                       origin=origin, heading=heading, resolution=resolution, foam_jar=foam_jar,
+                       foam_amount=foam_amount, foam_opacity=foam_opacity)
+
+
+def run_cli(exporter, description, advanced):
+    from export_bliss import foam_options
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--origin", type=int, nargs=2, default=(0, 0))
-    parser.add_argument("--detail", type=float, default=1.0)
+    parser.add_argument("--detail", type=float)
+    parser.add_argument("--fft", action="store_true")
+    parser.add_argument("--heading", type=float)
+    parser.add_argument("--resolution", type=int, choices=(64, 128, 256))
+    parser.add_argument("--foam-jar", type=Path, help="Private v190b FFT foam source")
+    foam_options(parser)
     args = parser.parse_args()
-    exporter(args.source, args.destination, origin=args.origin, detail=args.detail)
+    if args.fft:
+        if args.detail is not None:
+            parser.error("--detail applies only to Classic water")
+        print(advanced(args.source, args.destination, origin=args.origin,
+                       heading=122. if args.heading is None else args.heading,
+                       resolution=args.resolution or 256, foam_jar=args.foam_jar,
+                       foam_amount=args.foam_amount, foam_opacity=args.foam_opacity))
+    else:
+        if (args.heading is not None or args.resolution is not None or args.foam_jar or
+                (args.foam_amount, args.foam_opacity) != (.8, .5)):
+            parser.error("FFT options require --fft")
+        exporter(args.source, args.destination, origin=args.origin,
+                 detail=1.0 if args.detail is None else args.detail)
 
 
 if __name__ == "__main__":
-    run_cli(export, __doc__)
+    run_cli(export, __doc__, export_advanced)

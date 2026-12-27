@@ -1,4 +1,4 @@
-"""Build a private four-cascade FFT variant from the supplied unmodified Bliss 3LR ZIP."""
+"""Build a private four-cascade FFT variant from a supplied unmodified Bliss 2.1.2 ZIP."""
 import argparse
 import hashlib
 from io import BytesIO
@@ -46,7 +46,7 @@ def sub(text, before, after, count=2):
     return text.replace(before, after)
 
 
-def water(text, vertex, waves, foam):
+def water(text, vertex, waves, foam, paths):
     # Remove the Classic kernel and both wrappers inside the same pass guard.
     begin = text.index("vec3 fppSpectrum(")
     end = text.index("\n}", text.index("vec3 fppOpenWater(vec2 absoluteXZ, int bands)")) + 2
@@ -56,11 +56,11 @@ def water(text, vertex, waves, foam):
         shader += "uniform sampler2D lightmap;\n" if vertex else '#include "/lib/fpp_fft_foam.glsl"\n'
     text = text[:begin] + shader + text[end:]
     if vertex:
-        text = sub(text, "fppDepth = 0.0;", "fppDepth = 0.0;\n        fppFftPoint=vec2(0.0);")
+        text = sub(text, "fppDepth = 0.0;", "fppDepth = 0.0;\n        fppFftPoint=vec2(0.0);", paths)
         text = sub(text, "position += gbufferModelView[1].xyz * fppOpenWater(fppWorld.xz, 13).y;", """
             fppFftPoint=fppWorld.xz-FPP_ORIGIN;
             vec3 fppShift=fppFftVertex(fppFftPoint,fppDepth);
-            position+=mat3(gbufferModelView)*fppShift;""")
+            position+=mat3(gbufferModelView)*fppShift;""", paths)
         if waves:
             text = sub(text, "fppRippleHeight(fppWorld.xz-cameraPosition.xz)",
                        "fppRippleHeight(fppWorld.xz-cameraPosition.xz+fppShift.xz)")
@@ -68,7 +68,7 @@ def water(text, vertex, waves, foam):
             text = sub(text, "lmtexcoord.zw = lmcoord;", """lmtexcoord.zw = lmcoord;
 #ifdef FPP_FFT_FOAM
     fppFftLight=texture2DLod(lightmap,clamp(lmcoord,0.0,1.0),0.0).rgb;
-#endif""")
+#endif""", paths)
     else:
         pattern = r"vec2 advected;\s+float weight;\s+vec3 slope = fppOpenWater.*?normal = worldToView\(n\);"
         normal = """float weight=fppDepth;
@@ -80,8 +80,8 @@ def water(text, vertex, waves, foam):
         if foam:
             normal += "            fppCoverage=fppFftCoverage(fppFftPoint,fppHistory,weight);\n"
         text, count = re.subn(pattern, normal + "            normal = worldToView(n);", text, flags=re.S)
-        if count != 2:
-            raise ValueError("Expected both 3LR normal paths")
+        if count != paths:
+            raise ValueError("Unexpected number of Bliss normal paths")
         if foam:
             text = base.insert_after(text, r"void main\(\)\s*\{", """
 #ifdef FPP_FFT_FOAM
@@ -91,12 +91,14 @@ def water(text, vertex, waves, foam):
             text = base.insert_after(text, r"gl_FragData\[3\]\.a = clamp\(lightmap.y,0.0,1.0\);", """
 #ifdef FPP_FFT_FOAM
     if(fppCoverage>0.0) {
-        vec4 fppTint=vec4(fppFftLight,1.0);
-        gl_FragData[0]=mix(gl_FragData[0],fppTint,fppCoverage);
-        gl_FragData[1]=mix(gl_FragData[1],fppTint,fppCoverage);
+        // Bliss uses straight alpha. Compose the foam layer before the
+        // driver applies SRC_ALPHA, preserving the material ID in target 1.
+        float fppBase=gl_FragData[0].a*(1.0-fppCoverage);
+        float fppAlpha=fppBase+fppCoverage;
+        gl_FragData[0]=vec4((gl_FragData[0].rgb*fppBase+fppFftLight*fppCoverage)/fppAlpha,fppAlpha);
     }
 #endif
-""", 2)
+""", paths)
     return text
 
 
@@ -104,8 +106,9 @@ def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5), wind=F
     names = src.namelist()
     if len(set(names)) != len(names) or not src.comment.endswith(b"fABsPhysicsPro/Bliss-depth-v2"):
         raise ValueError("Expected an unambiguous depth-enabled base")
-    if "shaders/include/horizon/bliss_water.glsl" not in names:
-        raise ValueError("Expected Bliss 3LR")
+    paths = 2 if "shaders/include/horizon/bliss_water.glsl" in names else 1
+    if paths == 1 and waves:
+        raise ValueError("Ripple relay requires Bliss 3LR")
     props = src.read(PROPS).decode()
     if "CUSTOM_IMAGES" not in props or "fppFft" in props or ("fppRippleA" in props) != waves:
         raise ValueError("Unexpected custom image declarations")
@@ -156,7 +159,7 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
                 raise ValueError("Unexpected FFT foam image")
         add("shaders/texture/fpp-fft-foam.png", image)
         add(MATERIAL, render("foam.glsl"))
-        props += "texture.gbuffers.fppFftFoam = texture/fpp-fft-foam.png\n"
+        props += "customTexture.fppFftFoam = texture/fpp-fft-foam.png\n"
     if wind:
         props += "\nimage.fppWindSignal = fppWindHeading RGBA RGBA32F FLOAT false false 1 1\n"
         changed[ripples.RECEIVE] = ripples.wind_receiver(src.read(ripples.RECEIVE).decode())
@@ -168,7 +171,7 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
         if foam_jar:
             defines += "\n#define FPP_FFT_FOAM"
         changed[entry] = sub(src.read(entry).decode(), "#define FPP_DEPTH", "#define FPP_DEPTH"+defines, 1)
-        changed[program] = water(src.read(program).decode(), vertex, waves, bool(foam_jar))
+        changed[program] = water(src.read(program).decode(), vertex, waves, bool(foam_jar), paths)
     return changed
 
 
