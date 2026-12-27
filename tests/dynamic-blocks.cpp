@@ -89,7 +89,8 @@ static void runtime() {
     edit.damping=.1;
     db::VineBinding view(edit);
     auto const planar=view.size({0,.5,.2}).times(view.rules.hitboxScale);
-    assert((planar-edit.scale).sq()<1.e-12);
+    // The flat axis is widened by .04, the others keep the mesh size.
+    assert((planar-vines::Vec{.4,4.5,.02}).sq()<1.e-12);
     auto const geometry=view.size({.5,1,1}).times(view.rules.hitboxScale);
     assert((geometry-vines::Vec{5,9,.1}).sq()<1.e-12);
     reject([&]{(void)view.size({8,8,8});});

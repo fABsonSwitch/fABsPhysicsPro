@@ -82,9 +82,7 @@ class Chain {
     Body& parent(size_t i) {return i?parts[i-1].body:hook;}
     bool append(Block const& block,bool growing) {
         if(!block.valid() || size()>=capacity) return false;
-        Vec s=block.size;
-        if(!s.x || !s.y || !s.z) s={1,1,1};
-        s=s.times(rule.hitboxScale);
+        Vec const s=collisionSize(block.size).times(rule.hitboxScale);
         for(int k=0;k<3;++k) if(s[k]<.001) return false;
         size_t const i=size();
         detail::Segment part{block,block.offset,{},{}};

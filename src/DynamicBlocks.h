@@ -93,8 +93,7 @@ struct VineBinding {
     }
     Vec size(Vec raw) const {
         require(raw.valid() && raw.x>=0 && raw.y>=0 && raw.z>=0,"mesh size");
-        if(!raw.x || !raw.y || !raw.z) raw={1,1,1};
-        raw=raw.times(factor);
+        raw=vines::collisionSize(raw).times(factor);
         require(raw.x<=8 && raw.y<=8 && raw.z<=8,"solver extent");
         return raw;
     }
@@ -240,14 +239,26 @@ public:
         if(!settings.enabled) return nullptr;
         auto const base=id.starts_with("minecraft:")?id.substr(10):id;
         if(base.find(':')!=base.npos) return find(id);
-        if(base=="reeds") return find("minecraft:sugar_cane");
-        if(base=="wooden_door") return find("minecraft:oak_door");
-        if(base=="trapdoor") return find("minecraft:oak_trapdoor");
+        // A mapping saved under the Bedrock ID comes before the Java one. A
+        // row of another type cannot drive the block and is passed over.
+        auto own=[&](Type type)->Rule const* {
+            auto const it=active.find("minecraft:"+std::string(base));
+            return it!=active.end() && it->second.type==type?&it->second:nullptr;
+        };
+        auto either=[&](Type type,std::string_view java) {
+            auto const* rule=own(type);
+            return rule?rule:find(java);
+        };
+        if(base=="reeds") return either(Type::Vine,"minecraft:sugar_cane");
+        if(base=="wooden_door") return either(Type::Door,"minecraft:oak_door");
+        if(base=="trapdoor") return either(Type::Trapdoor,"minecraft:oak_trapdoor");
         if(base=="seagrass") {
             if(variant==0) return find("minecraft:seagrass");
             return variant==1 || variant==2?find("minecraft:tall_seagrass"):nullptr;
         }
         if(base=="double_plant") {
+            // One Bedrock row covers all six plants.
+            if(auto const* rule=own(Type::Vine)) return rule;
             constexpr std::string_view names[]={"minecraft:sunflower","minecraft:lilac","minecraft:tall_grass",
                 "minecraft:large_fern","minecraft:rose_bush","minecraft:peony"};
             return variant>=0 && variant<6?find(names[variant]):nullptr;

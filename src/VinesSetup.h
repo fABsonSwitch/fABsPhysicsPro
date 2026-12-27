@@ -38,6 +38,13 @@ struct Block {
         return true;
     }
 };
+// BoxRigidBody.createFromConvexWithOffset widens a thin axis by 0.02 on each
+// side and keeps the others. Only a missing mesh becomes a full block.
+inline Vec collisionSize(Vec size) {
+    if(!size.x && !size.y && !size.z) return {1,1,1};
+    for(int k=0;k<3;++k) if(size[k]<.02) size[k]+=.04;
+    return size;
+}
 inline bool follows(Block const& low,Block const& high) {
     return low.kind==high.kind && low.cell.x==high.cell.x && low.cell.z==high.cell.z &&
            int64_t(high.cell.y)-low.cell.y==1;
