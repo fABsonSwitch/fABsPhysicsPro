@@ -17,6 +17,10 @@ BLISS = {
     "59951ec74ac05977f55b82bfb91eb69bc316a11a84d6fd532c730b7a5fc32349": "bliss-2.1.2-3lr",
     "92e3cfcd1dbf302c7887c80a82b41657c8530a23ebcd478ecd464b3daaddd519": "bliss-2.1.2",
 }
+PHOTON = {
+    "8603840a4d8d06cd4b588cefe1e46732d6f8e2e581a8e73f479bc132e8eba747": "photon-1.4-3lr",
+    "6bc1184212150d4ac5932f4f27ee2067b0f568e0784061620bbafbecafef68fa": "photon-1.4",
+}
 TEXT = (".vsh", ".fsh", ".glsl", ".gsh", ".csh", ".properties")
 COMMENTS = re.compile(r"/\*.*?(?:\*/|\Z)|//[^\r\n]*", re.S)
 V3 = re.compile(r"\bPHYSICS_OCEAN_V3\b", re.ASCII)
@@ -78,6 +82,8 @@ def _tag(comment):
         if max(abs(x), abs(z)) > 30_000_000 or (fft and
                 (not 0 <= fft[0] < 360 or fft[1] not in (64, 128, 256))):
             return "invalid"
+        if prefix == b"FPP-photon" and mode == "classic":
+            return mode
         prefix = prefix.removeprefix(b"FPP-tris-v2").removeprefix(b"FPP-liquid")
         if b"FPP-ripples" in prefix:
             prefix = prefix.removeprefix(b"FPP-layered").removeprefix(b"FPP-ripples")
@@ -209,6 +215,7 @@ def inspect_pack(source):
     with ZipFile(source) as pack:
         files, digest = _read(pack)
         tag = _tag(pack.comment)
+        photon = pack.comment.startswith(b"FPP-photon")
     root = "shaders/world0/"
     if not any(root + "gbuffers_water." + s in files for s in STAGES):
         root = "shaders/"
@@ -228,7 +235,7 @@ def inspect_pack(source):
                 not stages.get(program+".vsh", {}).get("calls")):
             issues.add("fragment-without-vertex")
     api = any(row["calls"] for row in stages.values())
-    profile = BLISS.get(digest)
+    profile = BLISS.get(digest) or PHOTON.get(digest)
     entries = [files.get(root+"gbuffers_water."+s,"") for s in ("vsh","fsh")]
     wrappers = all('#include "/dimensions/all_translucent.'+s+'"' in COMMENTS.sub("",body)
                    for s,body in zip(("vsh","fsh"),entries))
@@ -238,13 +245,20 @@ def inspect_pack(source):
         fft = "shaders/lib/fpp_fft_water.glsl" in files
         mismatch = (fft != (tag == "fft") or
                     fft != bool(re.search(r"(?m)^\s*#define\s+FPP_FFT_VERTEX\b", COMMENTS.sub("",entries[0]))))
-        if (tag == "invalid" or not all(injected) or not wrappers or mismatch or
-                "shaders/world0/deferred4.fsh" not in files or "unresolved-include" in issues):
+        if photon:
+            valid = all('#include "/program/fpp_water.'+s+'"' in COMMENTS.sub("",body)
+                        for s,body in zip(("vsh","fsh"),entries))
+            clock = "shaders/world0/deferred7."
+        else:
+            valid = wrappers
+            clock = "shaders/world0/deferred4."
+        if (tag == "invalid" or not all(injected) or not valid or mismatch or
+                clock+"fsh" not in files or "unresolved-include" in issues):
             issues.add("inconsistent-export-marker")
         elif api or families:
             issues.add("mixed-export")
         else:
-            profile = "bliss-adapted-layout"
+            profile = "photon-adapted-layout" if photon else "bliss-adapted-layout"
     elif wrappers and not profile:
         issues.add("unverified-bliss-layout")
     if len(families)>1 or (families and wrappers):
@@ -253,10 +267,15 @@ def inspect_pack(source):
         family = "ambiguous"
     else:
         family = profile or next(iter(families),"unknown")
-    eligible = digest in BLISS and not (issues or api or tag)
+    candidate = None
+    if not (issues or api or tag):
+        if digest in BLISS:
+            candidate = "export_bliss.py"
+        elif digest in PHOTON:
+            candidate = "export_photon.py"
     return {"family": family, "java_api_calls": api, "export_tag": tag,
             "overworld": stages, "issues": sorted(issues),
-            "exporter_candidate": "export_bliss.py" if eligible else None,
+            "exporter_candidate": candidate,
             "effect_support": "unverified"}
 
 

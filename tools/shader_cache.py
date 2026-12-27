@@ -18,6 +18,7 @@ import export_debris
 import export_fft
 import export_layered
 import export_liquid
+import export_photon
 import export_particle_fog
 import export_ripples
 import export_sky
@@ -80,7 +81,7 @@ def _json(obj):
 def _tools():
     # Include every shader helper, even if unused by a particular combination.
     modules = [export_bliss, export_debris, export_fft, export_layered, export_liquid,
-               export_ripples, export_sky, export_particle_fog, shader_profile]
+               export_ripples, export_sky, export_photon, export_particle_fog, shader_profile]
     paths = [Path(__file__), *(Path(m.__file__) for m in modules)]
     paths += [p for p in (ROOT/"shaders").iterdir() if p.suffix in shader_profile.TEXT]
     tree = {p.resolve().relative_to(ROOT).as_posix(): sha256(p.read_bytes()).hexdigest() for p in paths}
@@ -150,13 +151,23 @@ def _build(source, work, cfg, jar):
     return _particle_fog(path, work) if cfg.sky and cfg.debris else path
 
 
-def _verify(raw, cfg):
+def _build_photon(source, work, cfg, jar):
+    path = work/"photon.zip"
+    export_photon.export(source, path, origin=cfg.origin, detail=cfg.detail)
+    return path
+
+
+def _verify(raw, cfg, family):
+    photon = family in shader_profile.PHOTON.values()
+    expected = "photon-adapted-layout" if photon else "bliss-adapted-layout"
     info = _check(raw)
-    if (info["family"] != "bliss-adapted-layout" or info["issues"] or info["java_api_calls"] or
+    if (info["family"] != expected or info["issues"] or info["java_api_calls"] or
             info["export_tag"] != cfg.mode):
         raise ValueError("Unexpected adapter profile")
     prefix = ((b"FPP-tris-v2" if cfg.debris else b"") + (b"FPP-liquid" if cfg.liquid != "off" else b"") +
               (b"FPP-layeredFPP-ripples" if cfg.ripple_size else b"") + (b"FPP-wind" if cfg.wind else b""))
+    if photon:
+        prefix = b"FPP-photon"
     if cfg.mode == "fft":
         tag = struct.pack("<iifI", *cfg.origin, cfg.heading, cfg.resolution) + export_fft.SIGNATURE
     else:
@@ -195,7 +206,7 @@ def _hit(folder, identity, cfg):
         digest = sha256(raw).hexdigest()
         if manifest != {"identity": identity, "sha256": digest}:
             return None
-        _verify(raw, cfg)
+        _verify(raw, cfg, identity["family"])
         return digest
     except (BadZipFile, ValueError, NotImplementedError):
         return None
@@ -208,12 +219,15 @@ def prepare(source, settings=Settings(), *, foam_jar=None, cache_dir=CACHE):
     profile = _check(raw)
     report = {"family": profile["family"], "effect_support": "unverified", "source": str(source),
               "source_sha256": sha256(raw).hexdigest(), "status": "fallback", "path": str(source)}
-    if profile["exporter_candidate"] != "export_bliss.py":
-        return dict(report, reason="No matching unmodified Bliss exporter profile")
+    build = {"export_photon.py": _build_photon, "export_bliss.py": _build}.get(profile["exporter_candidate"])
+    if build is None:
+        return dict(report, reason="No matching unmodified exporter profile")
+    if build is _build_photon and foam_jar is not None:
+        return dict(report, reason="Photon currently supports Classic displacement and normals only")
     cfg = settings.normalized(foam_jar)
     if profile["family"] != "bliss-2.1.2-3lr" and (
             cfg.mode != "classic" or cfg.sky or cfg.debris or cfg.liquid != "off" or cfg.ripple_size):
-        return dict(report, reason="Advanced stages require the matched 3LR layout")
+        return dict(report, reason="Advanced stages require the matched Bliss 3LR layout")
     foam = _bytes(Path(foam_jar), 192*MIB) if foam_jar is not None else None
     identity = {"schema": VERSION, "version": _release(), "tools": _tools(), "family": profile["family"],
                 "source": report["source_sha256"], "settings": json.loads(_json(asdict(cfg))),
@@ -232,12 +246,12 @@ def prepare(source, settings=Settings(), *, foam_jar=None, cache_dir=CACHE):
             work = Path(tmp)
             src = work/"source.zip"
             src.write_bytes(raw)
-            adapted = _build(src, work, cfg, BytesIO(foam) if foam is not None else None)
+            adapted = build(src, work, cfg, BytesIO(foam) if foam is not None else None)
             _plain(adapted)
             if adapted.parent != work or adapted == src:
                 raise ValueError("Invalid staged output location")
             result = _bytes(adapted, 64*MIB)
-            _verify(result, cfg)
+            _verify(result, cfg, identity["family"])
             digest = sha256(result).hexdigest()
             if (_tools() != identity["tools"] or _release() != identity["version"] or
                     _bytes(source, 64*MIB) != raw or

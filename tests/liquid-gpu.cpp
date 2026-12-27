@@ -49,7 +49,7 @@ static std::string read(std::filesystem::path const& dir,char const* file) {
     return text.str();
 }
 int main(int argc,char** argv) try {
-    ensure(argc==2,"Usage liquid-gpu ROOT");
+    ensure(argc==2 || (argc==3 && std::string(argv[2])=="--water"),"Usage liquid-gpu ROOT [--water]");
     std::filesystem::path root=argv[1];
     Context context;
 #pragma warning(push)
@@ -119,6 +119,12 @@ int main(int argc,char** argv) try {
     auto pair=[&](char const* vs,char const* fs) {
         return program({compile(vs,0x8b31),compile(fs,0x8b30)});
     };
+    if(argc==3) {
+        pair("clock.vsh","clock.fsh");
+        pair("water.vsh","water.fsh");
+        std::cout<<"Clock and Overworld water linked\n";
+        return 0;
+    }
     auto draw=pair("ball.vsh","ball.fsh");
     auto resolve=pair("resolve.vsh","resolve.fsh");
     GLuint composite{},carriers[2]{};

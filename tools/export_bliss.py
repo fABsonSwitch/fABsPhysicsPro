@@ -19,17 +19,9 @@ def insert_after(source, pattern, addition, expected):
     return result
 
 
-def adapt(source, stage, count, kernel):
-    vertex = stage == "vsh"
-    # Limit the adapter to the Overworld terrain water pass. The same file
-    # is also included by entity, hand and other dimension programs.
-    source = insert_after(source, r'#include "/lib/settings\.glsl"', """
-#ifdef FPP_CLASSIC_SURFACE
-#undef LARGE_WAVE_DISPLACEMENT
-#endif
-""", 1)
+def open_water(kernel):
     declarations = "uniform sampler2D colortex22;\n#ifdef FPP_DEPTH\nvarying float fppDepth;\n#endif\n"
-    code = """
+    return """
 #ifdef FPP_CLASSIC_SURFACE
 """ + declarations + kernel + """
 vec3 fppOpenWater(vec2 absoluteXZ, int bands, out vec2 advected, out float weight) {
@@ -52,6 +44,18 @@ vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
 }
 #endif
 """
+
+
+def adapt(source, stage, count, kernel):
+    vertex = stage == "vsh"
+    # Limit the adapter to the Overworld terrain water pass. The same file
+    # is also included by entity, hand and other dimension programs.
+    source = insert_after(source, r'#include "/lib/settings\.glsl"', """
+#ifdef FPP_CLASSIC_SURFACE
+#undef LARGE_WAVE_DISPLACEMENT
+#endif
+""", 1)
+    code = open_water(kernel)
     if source.count("void main()") != 1:
         raise ValueError("Expected a single water entry point")
     source = source.replace("void main()", code + "\nvoid main()")

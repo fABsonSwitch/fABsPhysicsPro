@@ -7,11 +7,12 @@
 Run from the project root with Python 3.12. Inspect the JSON report before using an output.
 
 ```powershell
+python -B tools/shader_cache.py "C:/local/Photon.zip" --origin 608 -3552
 python -B tools/shader_cache.py "C:/local/Bliss.zip" --origin 608 -3552
 python -B tools/shader_cache.py "C:/local/Bliss-3LR.zip" --mode fft --origin 608 -3552 --resolution 128 --heading 122 --ripple-size 512 --wind --liquid filtered --debris --sky
 ```
 
-The filenames above are examples. The [profile detector](../tools/shader_profile.py) matches source fingerprints. Only the known unmodified Bliss 2.1.2 and Bliss 2.1.2 3LR shader trees qualify. The adapter reads the Overworld water program. The default is Classic with depth and hull, full detail and origin (0, 0). Use the same wave origin as the native client.
+The filenames above are examples. The [profile detector](../tools/shader_profile.py) matches source fingerprints. Known unmodified Bliss 2.1.2 and Photon 1.4 trees qualify, including the tested 3LR layouts. Both default to Classic waves with depth, full detail and origin (0, 0). Bliss also masks boat interiors. Use the same wave origin as the native client.
 
 | Report status | Meaning |
 | --- | --- |
@@ -19,13 +20,17 @@ The filenames above are examples. The [profile detector](../tools/shader_profile
 | `hit` | The cache reused a matching verified ZIP. |
 | `fallback` | The reported path is the input ZIP. No adapter or cache write occurred. |
 
-For unsupported, mixed, already adapted or API-only packs the status is `fallback`. A Complementary marker or Java ocean call cannot supply an Arke implementation. Plain Bliss requests for the extended 3LR stages also fall back. Invalid settings on an eligible input, unsafe archives, invalid CRCs and failed exporters produce errors. A caller should keep its previous selection on any error. `effect_support` is always `unverified`. Neither the ZIP nor the report establishes in-game rendering, performance or support for stock or Vibrant Visuals.
+For unsupported, mixed, already adapted or API-only packs the status is `fallback`. A Complementary marker or Java ocean call cannot supply an Arke implementation. Extended stages require the matching Bliss 3LR layout. Invalid settings on an eligible input, unsafe archives, invalid CRCs and failed exporters produce errors. A caller should keep its previous selection on any error. `effect_support` is always `unverified`. Neither the ZIP nor the report establishes in-game rendering, performance or support for stock or Vibrant Visuals.
+
+## Photon 1.4
+
+The [Photon exporter](../tools/export_photon.py) uses private copies of the Overworld water stages. It preserves the shared translucent programs, distant terrain, entity and hand sources. It runs the wave clock in deferred7 and uses the Classic v2 depth channel. Keep Photon water waves enabled for matching normals and refraction. Foam, hull masking, ripples, FFT and the extended Bliss passes are unavailable here. Requests for unsupported stages fall back to the source pack.
 
 ## Options
 
-- Classic accepts `--detail` from 0 to 1. On 3LR, FFT accepts a side of 64, 128 or 256 and a finite heading in degrees. The default side is 128 and heading is 122°.
-- On 3LR, `--ripple-size` of 256, 512, 1024 or 2048 includes the three-layer relay. Wind requires FFT and a ripple receiver. Both require the corresponding native signal path and resource pack.
-- On 3LR, `--liquid raw` or `--liquid filtered` uses the existing liquid exporter. Only filtered liquid accepts a custom `--radius` from 0.025 to 0.25. The default is 0.075. `--debris` adds the triangle decoder. `--sky` applies the existing guarded cloud fix. No debug overlay is added.
+- Classic accepts `--detail` from 0 to 1. On Bliss 3LR, FFT accepts a side of 64, 128 or 256 and a finite heading in degrees. The default side is 128 and heading is 122°.
+- On Bliss 3LR, `--ripple-size` of 256, 512, 1024 or 2048 includes the three-layer relay. Wind requires FFT and a ripple receiver. Both require the corresponding native signal path and resource pack.
+- On Bliss 3LR, `--liquid raw` or `--liquid filtered` uses the existing liquid exporter. Only filtered liquid accepts a custom `--radius` from 0.025 to 0.25. The default is 0.075. `--debris` adds the triangle decoder. `--sky` applies the existing guarded cloud fix. No debug overlay is added.
 - Optional `--foam-jar` reads the supplied v190b texture checked by the selected exporter. `--foam-amount` and `--foam-opacity` use the existing 0 to 2 range. Nondefault foam settings require the JAR. Generated packs can include that private texture. The cache stores no JAR.
 
 ## Cache integrity and limits
