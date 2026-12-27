@@ -1,0 +1,18 @@
+# ID 11 · Adaptive ocean tessellation
+
+The supplied Fabric and Forge 26.4 v190b `OceanTessellation` disassemblies match after normalization. Both defaults and the inspected Fabric profile have tessellation disabled and distance 64. ConfigClient clamps a supplied distance to 16–512 blocks. OceanRenderer selects four-control-point patches only when the active Iris water or shadow program supports tessellation. Its unsigned short patch index buffer is limited to 65,536 entries. Otherwise Java draws triangles.
+
+## Portable adaptation
+
+[Tessellation.h](../src/Tessellation.h) works on complete water quadrilaterals. It adds no hooks. Use the original control points in SE, NE, NW, SW order. A unit face from [OceanMesh.h](../src/OceanMesh.h) uses indices 0, 1, 2 and 4 of its six-index triangle group. Preserve `baseY` and original signed weights.
+
+1. Build a `physics_pro::tessellation::Quad` in local blocks and call `plan(quad, modelOffset, settings)`. Model offset is local origin minus camera XYZ. For each shared edge, Java measures the full 3D distance to its unmoved midpoint. It divides the edge length by 0.25 and clamps to 1–8. A smooth fade from min(32, distance / 2) to the configured distance reduces this level to 1, rounded half up.
+2. `Topology::build(levels)` fills reusable UV and index arrays. Outer levels are left, bottom, right and top. The opposing maxima determine the vertical and horizontal inner subdivisions. [Khronos quad rules](https://docs.vulkan.org/spec/latest/chapters/tessellation.html) determine the equal-spacing interior, including promotion of an inner level of 1 to 2 on a subdivided patch. The deterministic connecting triangles can use different diagonals from a GPU. A uniform near unit block needs 25 vertices and 32 triangles. The maximum is 81 and 128.
+3. Call `evaluate(quad, uv, displace)` for each vertex. The callback receives interpolated base XYZ and signed waviness. Return a delta in blocks. For Classic, evaluate the 13-band vertex field and optional ripple Y there. For FFT, evaluate XYZ and sample ripples at shifted X/Z. Keep the original X/Z for the FFT varying. Reuse the identical phase, origin and control values on shared edges. Reuse level-pattern topology between faces when beneficial.
+4. Interpolate numeric varyings with `weights(uv)` and copy flat or nonnumeric values from control 0. If a prior shader pass produced displaced corners, `correctedClip` adds the MVP-transformed difference between the newly evaluated position and the interpolated coarse result to the interpolated clip coordinates. The correction uses direction W=0. Otherwise project the final position once.
+
+The current Arke exporter modifies vertex and fragment shaders on existing geometry. No supported route to submitting quad patches and extra stages has been verified. Those two stages cannot create missing vertices. Use this topology with a dedicated geometry path, or confirm an actual control and evaluation stage path before enabling. Do not change topology on only one side of a shared edge.
+
+## Verification
+
+[Standalone checks](../tests/tessellation.cpp) passed MSVC /std:c++20 /O2 /W4 /WX /fp:strict. All 4,096 level combinations passed perimeter counts, equal spacing, orientation, area and interior-edge pairing checks. Adjacent patches with different interiors matched exact displaced edge coordinates at all eight levels. Tests also cover disabled settings, the near/far thresholds, signed weight interpolation, nonlinear Classic displacement and clip correction. A local run built 50,000 plans and topologies in 12.06 ms without sampling waves. No client rendering was tested.
