@@ -4,6 +4,16 @@
 #include <cstdint>
 
 namespace physics_pro::classic {
+// Bedrock's upper build limit is exclusive. Air beyond that limit is clear.
+template<class Water,class Air>
+int columnClearance(int y,int bottom,int top,Water&& water,Air&& air) {
+    if (y<bottom || y>=top || (y+1<top && !air(y+1))) return 0;
+    for(int i=1;i<32;++i) {
+        if (y-i<bottom || !water(y-i) || (i>1 && y+i<top && !air(y+i))) return i;
+    }
+    return 32;
+}
+
 // A meshing task visits a 16x16 section in an unspecified order. Cache the
 // minimum Manhattan distance to any obstruction, including its vertical cost.
 // No world references survive the call. Use a separate instance per worker.

@@ -6,6 +6,18 @@
 using namespace physics_pro::classic;
 int main() {
     OceanTile tile;
+    for(int y : {-64,-43,0,62,126,319}) {
+        for(int depth : {1,2,11,32,40}) for(int roof : {1,2,8,32,36}) {
+            auto check=[](int p){assert(p>=-64 && p<320);};
+            int const result=columnClearance(y,-64,320,
+                [&](int p){check(p);return p>y-depth;},
+                [&](int p){check(p);return p<y+roof;});
+            int const expected=std::min({32,depth,y+65,y+roof>=320?32:roof==1?0:roof});
+            assert(result==expected);
+        }
+        tile.begin(7,-16,y,-16);
+        assert(tile.clearance(-16,-16,[&](int,int h,int){assert(h==y);return 10;})==10);
+    }
     int compared=0;
     for (int seed=0;seed<10;seed++) {
         auto read=[&](int x,int y,int z) {

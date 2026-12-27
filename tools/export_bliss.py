@@ -53,7 +53,11 @@ vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
     #endif
     if (mc_Entity.x == 8.0) {
         vec3 fppWorld = (gbufferModelViewInverse * vec4(position, 1.0)).xyz + cameraPosition;
+        #ifdef FPP_DEPTH
+        if (abs(fract(fppWorld.y) - 0.888) < 0.05) {
+        #else
         if (abs(fppWorld.y - 62.89) < 0.14) {
+        #endif
             #ifdef FPP_DEPTH
                 float clearance = floor(gl_Color.a * 255.0 + 0.5) - 128.0;
                 if (clearance >= 0.0 && clearance <= 32.0) {
@@ -69,7 +73,10 @@ vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
 #ifdef FPP_CLASSIC_SURFACE
     if (isWater && abs(worldSpaceNormal.y) > 0.9995) {
         vec3 fppWorld = (gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz + cameraPosition;
-        if (abs(fppWorld.y - 62.89) < 7.0) {
+        #ifndef FPP_DEPTH
+        if (abs(fppWorld.y - 62.89) < 7.0)
+        #endif
+        {
             vec3 slope = fppOpenWater(fppWorld.xz, FPP_DETAIL);
             vec3 n = normalize(vec3(slope.x, 0.6, slope.z));
             normal = worldToView(n);
