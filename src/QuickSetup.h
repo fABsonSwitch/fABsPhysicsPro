@@ -4,7 +4,7 @@
 #include <optional>
 
 namespace physics_pro::menu::quick {
-enum class Topic : size_t { Mobs,Blocks,Weather,Ocean,Snow,Dynamic,Smoke,Liquids,Count };
+enum class Topic : size_t { Mobs,Blocks,Weather,Ocean,Snow,Dynamic,Smoke,Liquids,Cape,Count };
 struct Card {
     char const* id;
     char const* name;
@@ -36,7 +36,10 @@ inline constexpr std::array<Card,size_t(Topic::Count)> cards{{
      "Keep current\0Off\0Fire (low)\0Fire and pixel smoke (medium)\0Fire and volume smoke (high)\0",4},
     {"quick_liquids","Liquid streams",
      "Toggle locally simulated streams. Use a stick while crouching. The existing particle budget is preserved.",
-     "Keep current\0Off\0On (high)\0",2}
+     "Keep current\0Off\0On (high)\0",2},
+    {"quick_cape","Cape cloth",
+     "Toggle cape physics and custom wearable cloth together. Banner, leash and fishing line settings stay as they are.",
+     "Keep current\0Off\0On (low)\0",2}
 }};
 
 inline constexpr size_t count=std::size(options);
@@ -98,6 +101,7 @@ bool plan(Fields const& fields,Topic topic,int64_t choice,Preview& changes) {
            (choice!=3 || set("fire.json","/fireSmokeParticles",0));
         break;
     case Topic::Liquids:ok=set("liquids.json","/liquidPhysics",on);break;
+    case Topic::Cape:ok=set("cloth.json","/capePhysics",on);break;
     default:break;
     }
     if(ok) changes=next;

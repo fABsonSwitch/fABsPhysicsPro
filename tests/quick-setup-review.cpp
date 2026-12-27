@@ -49,6 +49,49 @@ void checkCards() {
     assert(!blocks.pendingComplete && blocks.finishPending && fields[life].value==1.25);
 }
 
+// Saved values that the v190b QuickSetupScreen actions assign for each card.
+void checkReference() {
+    struct Field { bool visible=true; double value{}; };
+    struct Row { q::Topic topic; int64_t choice; char const* file; char const* path; double saved; };
+    constexpr char blocks[]="block-debris.json",blockType[]="/client/blockSettings/Physics Type";
+    constexpr char fire[]="fire.json",shapes[]="snow-shapes.json";
+    Row const rows[]{
+        {q::Topic::Snow,1,"snow.json","/snowPhysics",0},{q::Topic::Snow,1,shapes,"/snowType",0},
+        {q::Topic::Snow,1,shapes,"/snowSmoothShading",1},
+        {q::Topic::Snow,2,"snow.json","/snowPhysics",1},{q::Topic::Snow,2,shapes,"/snowType",1},
+        {q::Topic::Snow,2,shapes,"/snowSmoothShading",0},
+        {q::Topic::Snow,3,shapes,"/snowType",0},{q::Topic::Snow,3,shapes,"/snowSmoothShading",1},
+        {q::Topic::Ocean,1,"config.json","/oceanPhysics",0},
+        {q::Topic::Ocean,1,"ocean-detail.json","/oceanTessellation",0},
+        {q::Topic::Ocean,2,"config.json","/oceanPhysics",1},
+        {q::Topic::Ocean,2,"ocean-detail.json","/oceanTessellation",0},
+        {q::Topic::Ocean,3,"ocean-detail.json","/oceanTessellation",1},
+        {q::Topic::Smoke,1,fire,"/fireVfx",0},{q::Topic::Smoke,1,fire,"/mobFireVfx",0},
+        {q::Topic::Smoke,1,"smoke.json","/smokeMode",0},
+        {q::Topic::Smoke,2,fire,"/fireVfx",1},{q::Topic::Smoke,2,"smoke.json","/smokeMode",0},
+        {q::Topic::Smoke,3,"smoke.json","/smokeMode",1},{q::Topic::Smoke,3,fire,"/fireSmokeParticles",0},
+        {q::Topic::Smoke,4,"smoke.json","/smokeMode",2},
+        {q::Topic::Blocks,4,blocks,blockType,5},
+        {q::Topic::Dynamic,1,"dynamic-blocks.json","/client/vinePhysics",0},
+        {q::Topic::Liquids,1,"liquids.json","/liquidPhysics",0},
+        {q::Topic::Cape,1,"cloth.json","/capePhysics",0},{q::Topic::Cape,2,"cloth.json","/capePhysics",1}
+    };
+    std::array<Field,q::count> fields{};
+    for(auto const& row:rows) {
+        q::Draft draft;
+        q::Preview view{};
+        assert(draft.choose(row.topic,row.choice) && draft.preview(fields,view));
+        auto const i=q::index(row.file,row.path);
+        assert(i<q::count && view[i] && options[i].control.encode(*view[i])==row.saved);
+    }
+    // Only pixel smoke changes the extra puffs.
+    auto const puffs=q::index(fire,"/fireSmokeParticles");
+    for(int64_t choice:{1,2,4}) {
+        q::Preview view{};
+        assert(q::plan(fields,q::Topic::Smoke,choice,view) && !view[puffs]);
+    }
+}
+
 #if __has_include(<nlohmann/json.hpp>)
 using T=Api::Text;
 struct Line {
@@ -63,6 +106,63 @@ struct Line {
 };
 std::map<std::string,Line> lines;
 int failures{};
+// The card needs a readable cloth.json. It changes that one key and nothing else.
+void checkCape() {
+    auto dir=fs::temp_directory_path()/("fpp-cape-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(fs::create_directory(dir));
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup(){std::error_code ec;fs::remove_all(path,ec);}
+    } cleanup{dir};
+    static int errors;
+    static std::vector<double> queued;
+    errors=0;
+    auto report=[](std::string_view,char const*){++errors;};
+    auto queue=[](size_t i,double value){
+        assert(std::string_view(options[i].path)=="/capePhysics");
+        queued.push_back(value);
+    };
+    auto const card=size_t(q::Topic::Cape);
+    auto const file=dir/"cloth.json";
+    std::ofstream(dir/"smoke.json")<<R"({"smokeMode":"OFF"})";
+    q::Tab tab;
+    Store store;
+    std::mutex mutex;
+    auto open=[&]{store.open(dir,report);tab.open(store,mutex,queue,report);};
+    open();
+    assert(tab.enabled && !tab.slots[card].owner);
+    Json const base{{"version",1},{"bannerPhysics",false},{"bannerPhysicsRange",48},{"clothSmoothShading",true},
+        {"leashPhysics",true},{"leashLength",3},{"fishingRodPhysics",true},{"fishingLineLength",12},{"keep",7}};
+    auto write=[&](Json const& data){std::ofstream(file)<<data;};
+    auto text=[&](auto read){char out[128]{};read(&tab,out,128);return std::string(out);};
+    // Files from before the key existed use the default, which is on.
+    write(base);
+    open();
+    assert(!errors && tab.slots[card].owner);
+    tab.set(&tab.slots[card],2);
+    assert(text(q::Tab::readReview<false>)=="No setting changes");
+    for(int64_t choice:{1,2}) {
+        bool const on=choice==2;
+        tab.set(&tab.slots[card],choice);
+        assert(text(q::Tab::readReview<false>)=="1/1 Cloth / Cape physics *");
+        assert(text(q::Tab::readReview<true>)==(on?"Off -> On":"On -> Off"));
+        auto const before=contents(file);
+        tab.commit(&tab);
+        assert(contents(file)==before && queued.size()==size_t(choice) && queued.back()==double(on));
+        assert(store.save(report)>0);
+        tab.saved();
+        auto expected=base;
+        expected["capePhysics"]=on;
+        assert(!errors && Json::parse(contents(file))==expected);
+        open();
+        assert(tab.completion.done);
+    }
+    auto bad=base;
+    bad["capePhysics"]="yes";
+    write(bad);
+    open();
+    assert(errors && tab.enabled && !tab.slots[card].owner);
+}
 void checkProgress() {
     auto dir=fs::temp_directory_path()/("fpp-review-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     assert(fs::create_directory(dir));
@@ -153,6 +253,27 @@ void checkProgress() {
     tab.saved();
     open();
     assert(tab.completion.done);
+    // Resetting progress keeps a preset that was already confirmed.
+    {
+        static size_t queued;
+        queued=0;
+        tab.queue=[](size_t,double){++queued;};
+        auto const mode=q::index("smoke.json","/smokeMode");
+        tab.set(&tab.slots[size_t(q::Topic::Smoke)],4);
+        tab.set(&tab.slots[size_t(q::Topic::Dynamic)],1);
+        tab.advance(&tab);
+        assert(row.read().starts_with("2/2 "));
+        tab.set(&tab.slots[size_t(q::Topic::Dynamic)],0);
+        assert(row.read().starts_with("1/1 "));
+        tab.commit(&tab);
+        assert(queued==1 && options[mode].control.encode(store.fields[mode].value)==2);
+        assert(row.read()=="Pending save" && values.read()=="Setup last next launch");
+        reset();
+        assert(queued==1 && options[mode].control.encode(store.fields[mode].value)==2);
+        assert(row.read()=="Pending save" && values.read()=="Setup first next launch");
+        store.fields[mode]=Store{}.fields[mode];
+        open();
+    }
     reset();
     std::ofstream(path)<<"external";
     tab.saved();
@@ -162,8 +283,11 @@ void checkProgress() {
 }
 int main() {
     checkCards();
+    checkReference();
     std::cout<<"Quick setup preview checks passed\n";
 #if __has_include(<nlohmann/json.hpp>)
+    checkCape();
+    std::cout<<"Cape setup checks passed\n";
     checkProgress();
     std::cout<<"Quick setup reset and save checks passed\n";
 #endif

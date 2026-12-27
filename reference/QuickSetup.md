@@ -17,7 +17,7 @@ All cards begin at **Keep current**. The low, medium and high labels are Java hi
 | Fire and smoke | Off disables flame switches and smoke. Fire enables both block and actor flames with smoke mode OFF. Pixelated and volumetric enable both flames with their respective smoke mode. Only pixelated disables extra fire smoke. The separate Java pixelated flame style has no native switch. |
 | Liquid streams | Toggles local liquid simulation without changing budgets. |
 
-Java also offers server block collapse and cape cloth. Those cards are omitted. A client menu should not authorize changes to a world, and the native settings have no matching cape toggle. Cards require every affected control to be available, validated and in range.
+The **Cape cloth** card changes cape physics and wearable cloth together after a restart. Banners, leashes and fishing lines keep their own settings. Server block collapse stays under the world owner's control. Cards require every affected control to be available, validated and in range.
 
 ## Session and save behavior
 
