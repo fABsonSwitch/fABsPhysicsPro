@@ -18,6 +18,7 @@ import export_debris
 import export_fft
 import export_layered
 import export_liquid
+import export_particle_fog
 import export_ripples
 import export_sky
 import shader_profile
@@ -79,7 +80,7 @@ def _json(obj):
 def _tools():
     # Include every shader helper, even if unused by a particular combination.
     modules = [export_bliss, export_debris, export_fft, export_layered, export_liquid,
-               export_ripples, export_sky, shader_profile]
+               export_ripples, export_sky, export_particle_fog, shader_profile]
     paths = [Path(__file__), *(Path(m.__file__) for m in modules)]
     paths += [p for p in (ROOT/"shaders").iterdir() if p.suffix in shader_profile.TEXT]
     tree = {p.resolve().relative_to(ROOT).as_posix(): sha256(p.read_bytes()).hexdigest() for p in paths}
@@ -114,6 +115,19 @@ def _check(raw):
     return shader_profile.inspect_pack(BytesIO(raw))
 
 
+def _particle_fog(path, work):
+    # Only apply the near-particle pass to the exact compatible 3LR stages.
+    with ZipFile(path) as z:
+        for name, expected in export_particle_fog.DIGESTS.items():
+            if name not in z.namelist() or z.getinfo(name).file_size > 65536:
+                return path
+            if sha256(z.read(name).replace(b"\r\n", b"\n")).hexdigest() != expected:
+                return path
+    destination = work / "particle-fog.zip"
+    export_particle_fog.export(path, destination)
+    return destination
+
+
 def _build(source, work, cfg, jar):
     path = work/"base.zip"
     options = dict(origin=cfg.origin, foam_jar=jar, foam_amount=cfg.foam_amount, foam_opacity=cfg.foam_opacity)
@@ -133,7 +147,7 @@ def _build(source, work, cfg, jar):
             next_path = work/(stage.__name__+".zip")
             stage.export(path, next_path, **extra)
             path = next_path
-    return path
+    return _particle_fog(path, work) if cfg.sky and cfg.debris else path
 
 
 def _verify(raw, cfg):
