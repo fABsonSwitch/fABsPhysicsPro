@@ -63,6 +63,7 @@ constexpr char const* materials[LayerCount]={"particles_opaque","particles_alpha
 struct Key {std::string name;uint32_t data;bool white{};uint32_t color{};unsigned tint{};};
 struct Frame {
     uint64_t serial{};
+    std::chrono::steady_clock::time_point publishedAt{};
     bool nether{},taggedPack{};
     uintptr_t level{};
     std::weak_ptr<::ActorResourceDefinition> resources;
@@ -92,6 +93,7 @@ struct AtlasView {
     uintptr_t level;
     unsigned client;
     double partial;
+    bool gameplay{};
     std::shared_ptr<Frame const> bodies,prior;
     mce::TexturePtr texture;
     AtlasView(uintptr_t id,BaseActorRenderContext& ctx)
@@ -132,6 +134,10 @@ struct MotionStats {
     }
 };
 MotionStats motion,rawMotion;
+struct StallCounts {
+    uint64_t inGame{},menu{},stale{},run{},longest{},active{},activeHeld{},rawActiveHeld{};
+    double oldest{};
+} stalls;
 std::atomic_uint64_t captured{},modern{},emptyPasses{},noView{},wrongView{};
 std::atomic<RenderMode> mode{RenderMode::Off};
 std::atomic_uint64_t calls{},passes{},published{},missing{},overflow{},skipped{},unavailable{},rejected{},submitted{},vertices{};
@@ -346,6 +352,7 @@ LL_TYPE_INSTANCE_HOOK(
             auto capture=std::make_shared<AtlasView>(level,ctx);
             // Keep the tick pair and its interpolation fraction together.
             capture->prior=history.load();
+            if(hasBodies) capture->gameplay=static_cast<IClientInstance&>(ctx.mClientInstance).isInGameInputEnabled();
             capture->bodies=std::move(frame);
             currentAtlas.store(std::move(capture));
             ++captured;
@@ -399,9 +406,23 @@ LL_TYPE_INSTANCE_HOOK(
             else ++unavailable;
             std::lock_guard lock(diagnosticLock);
             if(result.result==particles::Result::Submitted) {
+                auto const held=motion.stationary,rawHeld=rawMotion.stationary,seen=motion.frames;
                 rawMotion.record(*frame,view->partial);
                 if(buffered) ++motion.bufferedFrames;
                 motion.record(*chosen,phase);
+                bool const repeat=motion.stationary!=held;
+                if(view->gameplay) {
+                    stalls.active+=motion.frames!=seen;
+                    stalls.activeHeld+=repeat;
+                    stalls.rawActiveHeld+=rawMotion.stationary!=rawHeld;
+                }
+                if(repeat) {
+                    double const age=std::chrono::duration<double,std::milli>(now-frame->publishedAt).count();
+                    if(view->gameplay) ++stalls.inGame;else ++stalls.menu;
+                    if(age>100.) ++stalls.stale;
+                    stalls.oldest=std::max(age,stalls.oldest);
+                    stalls.longest=std::max(stalls.longest,++stalls.run);
+                } else stalls.run=0;
             }
             ++spriteResults[size_t(result.result)];
             spriteFaces+=result.count;spriteBodies+=result.bodies;
@@ -462,7 +483,9 @@ std::string renderDiagnostics() {
        <<" >12ms="<<motion.spikes<<" skipped="<<motion.missed<<" maxErrorMs="<<motion.maxError<<']';
     out<<" [buffered="<<motion.bufferedFrames<<" end="<<motion.clipped<<" start="<<motion.boundary<<" interior="<<motion.interior<<"] [raw samples="<<rawMotion.frames<<" held="<<rawMotion.stationary<<" reverse="<<rawMotion.reverse
        <<" >12ms="<<rawMotion.spikes<<" maxErrorMs="<<rawMotion.maxError<<']';
-    rawMotion={};motion={};
+    out<<" [gameplay samples="<<stalls.active<<" held="<<stalls.activeHeld<<" rawHeld="<<stalls.rawActiveHeld
+       <<" guiHeld="<<stalls.menu<<" stale="<<stalls.stale<<" streak="<<stalls.longest<<" oldestMs="<<stalls.oldest<<']';
+    stalls={};rawMotion={};motion={};
     out<<" [spriteStatus";
     for(auto n:spriteResults) out<<' '<<n;
     out<<" inner="<<spriteInner.load()<<" player="<<spritePlayer<<" other="<<spriteOther
@@ -568,6 +591,8 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
         if(b.fire.burning()) frame->instances.back().brightness*=b.fire.light();
         frame->cellLight.push_back(cell);
     }
+    if(frame->taggedPack) particles::triangles::allocateDetail(frame->instances);
+    frame->publishedAt=std::chrono::steady_clock::now();
     frame->serial=++sequence;
     history.store(std::move(old));
     published+=frame->instances.size();

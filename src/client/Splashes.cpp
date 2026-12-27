@@ -483,7 +483,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     };
     timings.begin();
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
-                   settings.pack.tickClock && settings.pack.liquid);
+                   settings.pack.tickClock && settings.pack.liquid,settings.blocks.get());
     timings.end(controls::Liquid);
     if(timings.active) {
         timings.sample.bodies=blocksClient.world.bodies().size();

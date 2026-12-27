@@ -28,6 +28,11 @@ inline Pose support(Placement const& at) {
     // followed by a half-turn around X.
     return {origin,ragdoll::dynamics::product(yaw,{{1,0,0},0}),{.6666667,.6666667,.6666667}};
 }
+inline Pose beamPose(Placement const& at) {
+    auto pose=support(at);
+    pose.origin=at.block()+Vec{.5,0.,.5};
+    return pose;
+}
 inline Pose attachment(Placement const& at) {
     Pose pose=support(at);
     auto const mixed=std::bit_cast<int32_t>(uint32_t(at.x)*7+uint32_t(at.y)*9+uint32_t(at.z)*13);
@@ -99,6 +104,7 @@ inline Vec gust(WindNoise const& noise,Vec origin,int64_t ticks,float strength) 
 class Banner {
     Placement at{};
     Pose pole{},anchor{};
+    Pole standing;
     Simulation sim;
     Box bounds{};
     void measure() {
@@ -113,10 +119,14 @@ public:
         auto const pose=attachment(where);
         if(!sim.initialize(pattern,pose)) return false;
         at=where;anchor=pose;pole=support(where);
+        if(at.mount==Mount::Standing) standing.place(beamPose(where));
         measure();
         return true;
     }
     Counts stats() const {return sim.stats();}
+    bool clearRectangle(Vec center,Vec x,Vec y) const {
+        return at.mount!=Mount::Standing || standing.clearRectangle(center,x,y);
+    }
     std::optional<Vec> position(size_t i,double partial=1.) const {return sim.position(i,partial);}
     bool step(Environment const& weather,WindNoise const& noise) {
         if(!sim.active() || weather.parts.size()>6) return false;
@@ -137,12 +147,10 @@ public:
         auto supportBox=[&](Vec low,Vec high) {
             colliders[count++]={pole,pole,{low*(1./16.),high*(1./16.)}};
         };
-        if(at.mount==Mount::Standing) {
-            supportBox({-1,-42,-1},{1,0,1});
-            supportBox({-10,-44,-1},{10,-42,1});
-        } else supportBox({-10,-20.5,9.5},{10,-18.5,11.5});
+        if(at.mount!=Mount::Standing) supportBox({-10,-20.5,9.5},{10,-18.5,11.5});
         Frame frame{anchor,{colliders.data(),count},weather.world};
         frame.banner=true;
+        if(at.mount==Mount::Standing) frame.standingPole=&standing;
         frame.seconds=weather.seconds;
         frame.gravity=weather.gravity;
         frame.windDirection=weather.windDirection;
@@ -154,7 +162,16 @@ public:
     }
     template<class Emit> bool draw(double partial,std::span<Layer const> layers,Emit&& emit,bool smooth=false) const {
         auto const count=std::min(layers.size(),size_t(17));
-        if(!count) return false;
+        if(!count || !(partial>=0. && partial<=1.) || !sim.active()) return false;
+        std::array<Vec,153> points;
+        std::span<Vec const> positions;
+        if(at.mount==Mount::Standing && partial>0. && partial<1.) {
+            // Between two valid ticks a fold can sweep across the pole.
+            // Project a single shared grid before emitting either side.
+            for(unsigned i=0;i<points.size();++i) points[i]=*sim.position(i,partial);
+            standing.separate([&](unsigned i)->Vec& {return points[i];});
+            positions=points;
+        }
         for(size_t i=0;i<count;++i) if(!layers[i].valid()) return false;
         for(size_t i=0;i<count;++i) {
             auto const& l=layers[i];
@@ -166,7 +183,7 @@ public:
                 }
                 emit(t,l.tint,alpha);
             };
-            if(!sim.draw(partial,remap,smooth,l.texture)) return false;
+            if(!sim.draw(partial,remap,smooth,l.texture,nullptr,positions)) return false;
         }
         return true;
     }

@@ -1,5 +1,6 @@
 #pragma once
 #include "ClothPattern.h"
+#include "BannerPole.h"
 
 namespace physics_pro::cloth {
 // Default cape eligibility only. An assigned Back/Elytra layer has its own
@@ -37,6 +38,7 @@ struct Frame {
     Rotation gravityRotation{};
     bool banner=false;
     Vec gust{};
+    banner::Pole const* standingPole=nullptr;
     bool valid() const {
         if(!anchor.valid() || !(seconds>=0. && seconds<=.25) || parts.size()>64 || world.size()>256 ||
            !(gravity.sq()<=1.e6 && buoyancy.sq()<=1.e6 && waveForce.sq()<=1.e6 &&
@@ -192,7 +194,7 @@ public:
     // One call per Java client physics tick. Cap both collider lists outside
     // the solver, before publishing a complete frame.
     bool step(Frame const& frame) {
-        if(!live || !frame.valid()) return false;
+        if(!live || !frame.valid() || (frame.standingPole && (!frame.banner || state.size()!=153))) return false;
         counts={};
         if(frame.seconds==0.) return true;
         auto const iterations=frame.banner?25u:frame.localPlayer?90u:45u;
@@ -244,6 +246,10 @@ public:
                     }
                 }
             }
+            if(frame.standingPole) {
+                for(size_t i=9;i<state.size();++i)
+                    counts.bodyContacts+=frame.standingPole->project(state[i].position);
+            }
             ++counts.iterations;
         }
         for(size_t i=0;i<state.size();++i) {
@@ -255,6 +261,8 @@ public:
             }
             if(!p.position.valid()) {live=false;return false;}
         }
+        if(frame.standingPole) counts.bodyContacts+=frame.standingPole->separate(
+            [&](unsigned i)->Vec& {return state[i].position;});
         anchor=frame.anchor;
         computeNormals();
         return true;
@@ -262,7 +270,9 @@ public:
     // Supply a render-time attachment pose to lock local-player pins to
     // the current animated body rather than interpolating a second time.
     template<class Emit>
-    bool draw(double partial,Emit&& emit,bool smooth=false,uint32_t texture=0,Pose const* renderAnchor=nullptr) const {
+    bool draw(double partial,Emit&& emit,bool smooth=false,uint32_t texture=0,Pose const* renderAnchor=nullptr,
+              std::span<Vec const> positions={}) const {
+        if(!positions.empty() && positions.size()!=state.size()) return false;
         if(!live || !(partial>=0. && partial<=1.) || (renderAnchor && !renderAnchor->valid())) return false;
         for(size_t i=0;i<data->faces.size();++i) {
             auto const& f=data->faces[i];
@@ -271,7 +281,8 @@ public:
                 auto const& c=f.corners[j];
                 auto const& node=data->nodes[c.point];
                 auto const& p=state[c.point];
-                Vec xyz=renderAnchor && node.locked()?renderAnchor->apply(node.position):
+                Vec xyz=!positions.empty()?positions[c.point]:
+                    renderAnchor && node.locked()?renderAnchor->apply(node.position):
                     p.previous+(p.position-p.previous)*partial;
                 vertices[j]={xyz,smooth?p.normal:normals[i],c.u,c.v};
             }

@@ -78,14 +78,18 @@ inline bool append(std::vector<Sprite>& out,draw::Instance const& b,draw::Skin c
         unsigned const side=draw::face((tri.b-tri.a).cross(tri.c-tri.a));
         auto uv=[&](Vec p){return draw::project(side,p,skin.tiles[side],b,skin.region);};
         Vec p[]{tri.a,tri.b,tri.c};
+        // Pick the split in model space. In a rotating equilateral or
+        // isosceles face rounding noise must not change the UV mapping.
+        Vec local[]{p[0].times(b.size),p[1].times(b.size),p[2].times(b.size)};
         Vec v[]{world(p[0]),world(p[1]),world(p[2])};
         size_t edge=0;
         for(size_t i=1;i<3;++i)
-            if((v[(i+1)%3]-v[i]).sq()>(v[(edge+1)%3]-v[edge]).sq()) edge=i;
+            if((local[(i+1)%3]-local[i]).sq()>(local[(edge+1)%3]-local[edge]).sq()) edge=i;
         size_t const next=(edge+1)%3,peak=(edge+2)%3;
         Vec const line=v[next]-v[edge];
         if(!(line.sq()>1.e-18)) {out.resize(at);return false;}
-        double const f=std::clamp((v[peak]-v[edge]).dot(line)/line.sq(),0.,1.);
+        Vec const base=local[next]-local[edge];
+        double const f=std::clamp((local[peak]-local[edge]).dot(base)/base.sq(),0.,1.);
         Vec const foot=v[edge]+line*f;
         auto const footUV=uv(p[edge]+(p[next]-p[edge])*f);
         // Top-left is the right angle. Reverse the two legs on the second
@@ -105,6 +109,20 @@ inline bool append(std::vector<Sprite>& out,draw::Instance const& b,draw::Skin c
     return out.size()>at;
 }
 
+// Allocate detail at publication, once per tick. Always retain room for
+// six box faces per visible body. A shard demoted under pressure keeps its
+// silhouette until it expires even if earlier neighbours disappear.
+inline void allocateDetail(std::span<draw::Instance> items,size_t budget=faceCap) {
+    size_t extra=budget-std::min(budget,items.size()*6);
+    for(auto& item:items) {
+        if(item.simplified || !item.shape || item.shape==mesh::cube()) continue;
+        size_t const full=item.shape->faces.size()*2;
+        size_t const cost=full-std::min<size_t>(full,6);
+        if(cost>extra) item.simplified=true;
+        else extra-=cost;
+    }
+}
+
 // Use only after explicit detection of an exported shader pack. An untagged
 // cube can share the same batch. Reserve six slots for each remaining body
 // to avoid dropping the tail of a normal 512-body frame.
@@ -116,7 +134,7 @@ inline Build prepareTagged(std::span<draw::Instance const> items,std::span<draw:
     size_t reserve=0;
     for(auto const& b:items) {
         if(!b.shape) continue;
-        reserve+=b.shape==mesh::cube()?6:std::max(size_t(6),std::min(budget,b.shape->faces.size())*2);
+        reserve+=b.simplified || b.shape==mesh::cube()?6:std::max(size_t(6),std::min(budget,b.shape->faces.size())*2);
         if(reserve>=budget) break;
     }
     build.faces.reserve(std::min(budget,reserve));
@@ -124,7 +142,7 @@ inline Build prepareTagged(std::span<draw::Instance const> items,std::span<draw:
         auto const& item=items[i];
         size_t const free=budget-build.faces.size();
         auto const leave=std::min(free/6,items.size()-1-i)*6;
-        if(item.skin<skins.size() && item.shape!=mesh::cube() && append(build.faces,item,
+        if(!item.simplified && item.skin<skins.size() && item.shape!=mesh::cube() && append(build.faces,item,
            skins[item.skin],t,nether,budget-leave)) {++build.bodies;continue;}
         appendRegular(build,{&item,1},skins,t,false,budget,nether);
     }

@@ -94,6 +94,7 @@ public:
     }
     explicit ClientSimulation(Config cfg=clientDefaults()):solver(cfg) {}
     float baseRadius() const {return solver.settings().radius;}
+    void setGravity(V value) {solver.setGravity(value);}
     void clear() {
         solver.clear();trail.clear();range.clear();sources.clear();audio.reset();dimension=0;
     }

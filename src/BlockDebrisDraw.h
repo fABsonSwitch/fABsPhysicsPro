@@ -29,6 +29,7 @@ struct Instance {
     size_t skin{};
     double alpha=1.,oldAlpha=1.;
     uint8_t sky=15,blockLight=0;
+    bool simplified{};
     double opacity(double t) const {return oldAlpha+(alpha-oldAlpha)*t;}
 };
 inline Instance snapshot(Body const& b,size_t skin,double brightness,Instance const* previous=nullptr,
@@ -38,7 +39,7 @@ inline Instance snapshot(Body const& b,size_t skin,double brightness,Instance co
     double const scale=visual?visual->scale:b.scale(),alpha=visual?visual->alpha:1.;
     return {b.shape,b.id,continuous?previous->p:b.previous,b.position,b.size,
         continuous?previous->q:b.prior,b.rotation,scale,continuous?previous->scale:scale,
-        brightness,b.u,b.v,b.uvSize,skin,alpha,continuous?previous->alpha:alpha};
+        brightness,b.u,b.v,b.uvSize,skin,alpha,continuous?previous->alpha:alpha,15,0,continuous && previous->simplified};
 }
 inline unsigned face(Vec n) {
     auto x=std::abs(n.x),y=std::abs(n.y),z=std::abs(n.z);

@@ -1,5 +1,6 @@
 #pragma once
 #include "LiquidSurface.h"
+#include "LiquidParameters.h"
 #include "LiquidUse.h"
 #include "client/LiquidRuntime.h"
 
@@ -9,7 +10,7 @@ namespace physics_pro::liquid {
 inline Config clientConfig(Settings const& cfg) {
     Config config;
     config.amount=cfg.liquidComputeAmount;
-    config.capacity=cfg.cpuParticleBudget;
+    config.capacity=effectiveParticleLimit(cfg.cpuParticleBudget,cfg.liquidComputeMaxParticles);
     config.radius=cfg.liquidComputeParticleSize;
     config.viscosity=cfg.liquidComputeViscosity;
     config.friction=cfg.liquidComputeFriction;

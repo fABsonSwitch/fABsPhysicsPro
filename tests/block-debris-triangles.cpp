@@ -127,6 +127,18 @@ int main() {
     auto bounded=triangles::prepareTagged(burst,{&skin,1},t);
     assert(!bounded.skipped && bounded.bodies==512 && bounded.faces.size()<=faceCap &&
            bounded.approximated>0 && bounded.approximated<512);
+    triangles::allocateDetail(burst);
+    assert(!burst.front().simplified && burst.back().simplified);
+    auto saved=draw::snapshot(world.bodies().front(),0,1.,&burst.back());
+    assert(saved.simplified);
+    triangles::allocateDetail({&saved,1});
+    assert(saved.simplified);
+    for(double phase:{.01,.25,.51,.99}) {
+        auto fixed=triangles::prepareTagged(burst,{&skin,1},phase);
+        assert(fixed.bodies==512 && fixed.approximated && fixed.faces.size()<=faceCap);
+        auto lone=triangles::prepareTagged({&saved,1},{&skin,1},phase);
+        assert(lone.faces.size()==6 && lone.approximated==1);
+    }
     auto plain=prepare(burst,{&skin,1},t);
     assert(plain.faces.size()==3072 && plain.approximated==512);
     for(auto const& s:plain.faces) assert(valid(s) && !triangles::decode(float(s.lo.u),float(s.lo.v)));

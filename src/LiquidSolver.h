@@ -236,6 +236,11 @@ public:
     explicit Solver(Config settings={}) :config(validate(settings)),kernel(config.radius) {}
     void clear() {particles.clear();cursor=sequence=segment=pending=overwritten=0;anchor={};}
     Config const& settings() const {return config;}
+    bool setGravity(V value) {
+        if(!std::isfinite(value.square())) return false;
+        config.gravity=value;
+        return true;
+    }
     BlockKey origin() const {return anchor;}
     std::span<Particle const> data() const {return particles;}
     Vector world(V p) const {return {anchor.x+double(p.x),anchor.y+double(p.y),anchor.z+double(p.z)};}

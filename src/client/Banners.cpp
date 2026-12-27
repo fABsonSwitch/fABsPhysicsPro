@@ -93,11 +93,10 @@ bool prepare(BlockSource& source,IVanillaRenderBlockActorComponent& component,Bl
     flag.site=site;flag.seen=tickId;flag.color=color;
     if(!flag.initialized)return false;
     batch.definition=resource;batch.triangulated=false;batch.solid=true;
-    auto pole=b::support(site);
-    pole.origin=site.block()+Vec{.5,0.,.5};
+    auto pole=b::beamPose(site);
     if(site.mount==b::Mount::Standing) {
-        beam(batch,pole,{-1,-42,-1},{1,0,1});
-        beam(batch,pole,{-10,-44,-1},{10,-42,1});
+        beam(batch,pole,b::post.min,b::post.max);
+        beam(batch,pole,b::rail.min,b::rail.max);
     } else beam(batch,pole,{-10,-20.5,9.5},{10,-18.5,11.5});
     b::Layer layer{0,dye(color)};
     auto start=batch.vertices.size();
@@ -122,6 +121,7 @@ bool prepare(BlockSource& source,IVanillaRenderBlockActorComponent& component,Bl
         }
         if(!(width>1.e-6 && height>1.e-6))return false;
         auto x=right*(width+.0003),y=up*(height+.0003);
+        if(!flag.cloth.clearRectangle(center,x,y))continue;
         v[0].position=v[3].position=center-x+y;
         v[1].position=center+x+y;
         v[2].position=v[4].position=center+x-y;

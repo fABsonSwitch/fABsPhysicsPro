@@ -1,5 +1,6 @@
 #include "client/LiquidRuntime.h"
 #include "client/LiquidClient.h"
+#include "BlockDebrisRules.h"
 #include "client/ClientLiquidRender.h"
 #include "LiquidSinkRipples.h"
 #include "WeatherScene.h"
@@ -155,7 +156,7 @@ bool stop() {
     airHook=false;
     return true;
 }
-void update(Level& level,WeatherScene& scene,bool ripples,bool shading) {
+void update(Level& level,WeatherScene& scene,bool ripples,bool shading,debris::RuleBook const* rules) {
     if(!sim) return;
     auto client=ll::service::getClientInstance();
     auto* player=client?client->getLocalPlayer():nullptr;
@@ -179,6 +180,7 @@ void update(Level& level,WeatherScene& scene,bool ripples,bool shading) {
     overflow+=use.overflow;
     Sink sink{scene,ripples};
     auto const start=Clock::now();
+    sim->setGravity(worldGravity(rules,int(player->getDimensionId())));
     auto const result=sim->tick(*player,frame,volume,sink);
     if(result.crouching) crouched+=use.presses;
     if(result.hasStick) withStick+=use.presses;

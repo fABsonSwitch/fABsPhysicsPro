@@ -1,9 +1,11 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <optional>
 class Level;
 namespace physics_pro {
 class WeatherScene;
+namespace debris {struct RuleBook;}
 namespace liquid {
 struct Settings {
     int version=2;
@@ -15,6 +17,8 @@ struct Settings {
     uint32_t cpuParticleBudget=3072;
     // Optional edge capture for mouse clicks shorter than one game tick.
     int quickUseMouseButton=2;
+    // Optional for existing v1/v2 settings. A missing field uses the Java reset value.
+    std::optional<int32_t> liquidComputeMaxParticles=5242880;
     bool valid() const {
         return quickUseMouseButton>=0 && quickUseMouseButton<=6 && cpuParticleBudget>0 && cpuParticleBudget<=4096 && liquidComputeAmount>=0 &&
             liquidComputeAmount<=256 && liquidComputeParticleSize>=.02f && liquidComputeParticleSize<=.25f &&
@@ -28,7 +32,7 @@ struct Settings {
 };
 void setVolume(float value);
 bool start(Settings const&);
-void update(Level&,WeatherScene&,bool,bool);
+void update(Level&,WeatherScene&,bool,bool,debris::RuleBook const* rules=nullptr);
 void reset();
 bool stop();
 }
