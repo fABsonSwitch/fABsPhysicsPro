@@ -60,7 +60,17 @@ int main() {
     assert(maps.at("minecraft:player").at("left_arm").at(0)=="Sleeve");
     assert(maps.at("physicsmod:player:Alex").at("body").at(0)=="Cape");
     tab.target=0;
+    // A pre-existing account outfit wins over the fallback. Editing a
+    // different slot must keep that account's sleeve and other players.
+    auto overrideDoc=data;
+    overrideDoc["entityCustomizations"]["player-uuid"]=Json::parse(R"({"left_arm":["Sleeve"],"body":["Shirt"]})");
+    assert(store.wardrobe->open(overrideDoc));
+    assert(tab.selected(arm)==1 && !store.wardrobe->dirty());
     assert(tab.choose(shirt,0));
+    assert(tab.selected(arm)==1 && !tab.selected(shirt));
+    auto const& changedMaps=store.wardrobe->document().at("entityCustomizations");
+    assert(changedMaps.at("player-uuid")==changedMaps.at("physicsmod:yourself"));
+    assert(changedMaps.at("physicsmod:player:Alex")==maps.at("physicsmod:player:Alex"));
     {std::ofstream changed(file);changed<<"{}";}
     assert(!store.save(report) && errors==1 && store.wardrobe->dirty() && contents(file)=="{}");
     fs::remove(file);fs::remove(path/"cloth");fs::remove(path);

@@ -187,6 +187,16 @@ public:
         });
         return commit(identity,std::move(next));
     }
+    // Start an edit from the same UUID override the renderer currently uses.
+    // Invoke only on a draft, never when opening or browsing the menu.
+    Result beginLocal(std::string const& uuid) {
+        if(!storable(uuid))return {Status::BadIdentity,{}};
+        auto profile=slots(entries,uuid);
+        if(!profile)return {};
+        auto result=commit(yourself,profile);
+        if(result.ok())selfBefore=profile;
+        return result;
+    }
     // Call when the menu closes. An entry under the player's own UUID wins
     // over "yourself", so Java copies a changed selection there, or removes
     // the UUID entry when nothing is worn. An unchanged selection leaves it.

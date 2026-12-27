@@ -60,6 +60,10 @@ struct Tab {
         if(!e::storable(id)) return 0;
         a::Actor actor;
         actor.type=actor.uuid=id;
+        if(target==0) {
+            actor.local=true;
+            actor.uuid=identity();
+        }
         auto const* slots=store->wardrobe->book().resolve(actor);
         if(!slots) return 0;
         for(size_t i=1;i<row.values.size();++i) {
@@ -74,12 +78,11 @@ struct Tab {
         if(value<0 || size_t(value)>=row.values.size() || !e::storable(id)) return false;
         auto const& option=row.values[size_t(value)];
         auto next=*store->wardrobe;
+        auto uuid=target==0?identity():std::string{};
+        if(!uuid.empty() && !next.beginLocal(uuid).ok())return false;
         auto result=value?next.select(id,option.name,option.part):next.clear(id,row.category);
         if(!result.ok())return false;
-        if(target==0) {
-            auto uuid=identity();
-            if(!uuid.empty() && !next.finish(uuid).ok())return false;
-        }
+        if(!uuid.empty() && !next.finish(uuid).ok())return false;
         *store->wardrobe=std::move(next);
         return true;
     }
