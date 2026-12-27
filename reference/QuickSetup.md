@@ -1,0 +1,32 @@
+# Quick setup in ModMenuBE
+
+The supplied Fabric and Forge 26.4 v190b archives agree on the normalized `javap -p -c` trace of `net.diebuddies.physics.settings.QuickSetupScreen`. The reference methods are `createCategories`, its 28 action lambdas, the `apply*` helpers, `saveSetupState`, `onClose`, `skipAndExit` and `finishSetup`.
+
+## Supported presets
+
+All cards begin at **Keep current**. The low, medium and high labels are Java hints. They are not Bedrock performance measurements.
+
+| Card | Effects of confirmation |
+| --- | --- |
+| Mob deaths | Off, blocky, ragdoll or fractured. Sets the native master switch and the active default. Imported settings also use 4 seconds lifetime and 3 seconds variance. Individual rules remain. |
+| Default block debris | Off, blocky, particles, crumbled or fractured. Restores 4 seconds lifetime, 3 seconds variance and scale 1 on the default rule. Crumbled uses persisted ordinal 5. |
+| Weather and wind | Toggles both precipitation physics and wind. |
+| Ocean | Off, waves or subdivided waves. Uses the current active shader. No Iris reload, shader switch or automatic change to ocean detail. |
+| Snow terrain | Off, cubic or rounded. The two positive choices explicitly enable the experimental Bedrock renderer. Cubic uses shape 1 without smooth shading. Rounded and off use shape 0 with smooth shading. |
+| Dynamic blocks | Changes only the global vine physics toggle. |
+| Fire and smoke | Off disables flame switches and smoke. Fire enables both block and actor flames with smoke mode OFF. Pixelated and volumetric enable both flames with their respective smoke mode. Only pixelated disables extra fire smoke. The separate Java pixelated flame style has no native switch. |
+| Liquid streams | Toggles local liquid simulation without changing budgets. |
+
+Java also offers server block collapse and cape cloth. Those cards are omitted. A client menu should not authorize changes to a world, and the native settings have no matching cape toggle. Cards require every affected control to be available, validated and in range.
+
+## Session and save behavior
+
+Java offers a title-screen wizard with image previews. It can show the four normal and six Pro categories separately. Clicked choices are applied as the wizard progresses, and skipping preserves previous changes. ModMenuBE v1 exposes tab controls with help text. Quick setup appears first until the next registration after completion and remains available at the end for manual reruns. It does not open the menu automatically.
+
+Selections are staged until **Confirm**. **Clear choices** discards this draft. **Skip setup** followed by **Confirm** discards unconfirmed choices and records completion. Previously confirmed edits and edits in other tabs remain. No feature is enabled just by opening or closing setup. Restart to pick up all non-live settings.
+
+Confirmation validates the whole selection and checks targeted source files against the menu snapshots before queueing changes. The standard store saves edited files independently, so a later disk error can leave a partial save. Completion waits for every dirty field and mapping to save successfully. The local `quick-setup.json` v1 marker keeps both `quickSetupNormalComplete` and `quickSetupProCompleteV2`. First creation never replaces a competing file. An unknown or malformed marker disables this tab and leaves ordinary settings available. There is no modification to Java profiles or shader assets.
+
+## Checks
+
+`tests/quick-setup.cpp` exercises preset ranges, defaults, ordinal gaps, field visibility and rejected multi-card changes. With nlohmann/json available it also exercises a fake C menu and isolated settings files, skip, rerun, simultaneous edits, unsuccessful saves, invalid markers, imported flags and a two-file fire and smoke update. The proposed wiring for `src/client/PhysicsMenu.cpp` is in the local integration patch. Actual menu layout, refresh after a button press, save callback timing and gameplay still require a client check.

@@ -37,6 +37,21 @@ inline Json defaults() {
     add(0,"default",0,.5,0);
     add(1,"vanish",2,.5,1);
     add(2,"bounce",3,.6,0);
+    auto row=[&](char const* name,int count,double radius,double gain,char const* sound) {
+        Json data={{"Type",name},{"Amount",count},{"Spread Radius",radius},{"Spawn Chance",1.},
+                   {"Velocity X",0.},{"Velocity Y",0.},{"Velocity Z",0.},{"Sound Volume",gain}};
+        if(sound) data["Sound"]=sound;
+        animations.back()["Particle Spawn"].push_back(std::move(data));
+    };
+    add(3,"explosion",1,.5,2);
+    row("minecraft:lava",4,.5,.1,"minecraft:block.lava.extinguish");
+    row("minecraft:poof",7,.5,.1,nullptr);
+    add(4,"poof",0,0,0);
+    row("minecraft:poof",6,.8,.2,"minecraft:entity.fox.sniff");
+    add(5,"portal",0,0,0);
+    row("minecraft:reverse_portal",16,.8,.1,"minecraft:block.portal.ambient");
+    add(6,"splash",0,0,0);
+    row("minecraft:splash",16,.7,.1,"minecraft:entity.dolphin.splash");
     return {{"format",schema},{"aliases",Json::object()},{"client",client},
             {"input",{{"grabKeyCode",0}}},
             {"blocks",{{"customizedBlocks",Json::array()}}},
@@ -88,6 +103,29 @@ inline BlockRule parseRule(Json const& object,bool main) {
     rule.scale=number(object.at("Scale"),.05,8,"Scale");
     return {rule,animationId(object.at("Animation"))};
 }
+inline effects::Row parseSpawn(Json const& row) {
+    check(row.is_object(),"Particle Spawn");
+    effects::Row result;
+    if(row.contains("Type")) {
+        auto id=row.at("Type").get<std::string>();
+        check(validId(id),"particle Type");
+        result.kind=effects::particle(id);
+    }
+    if(row.contains("Amount")) result.amount=unsigned(integer(row.at("Amount"),0,100,"Amount"));
+    auto readValue=[&](char const* key,double initial,double lo,double hi){
+        return row.contains(key)?number(row.at(key),lo,hi,key):initial;
+    };
+    result.spread=readValue("Spread Radius",.2,0,10);
+    result.chance=readValue("Spawn Chance",1.,0,1);
+    result.velocity={readValue("Velocity X",0,-5,5),readValue("Velocity Y",0,-5,5),readValue("Velocity Z",0,-5,5)};
+    result.volume=float(readValue("Sound Volume",.1,0,2));
+    if(row.contains("Sound") && !row.at("Sound").is_null()) {
+        auto id=row.at("Sound").get<std::string>();
+        check(validId(id),"Sound");
+        result.event=effects::soundEvent(id);
+    }
+    return result;
+}
 inline void dimensions(Settings& settings,Json const& entries,bool gravity) {
     check(entries.is_array() && entries.size()%4==0,"dimension vector array");
     constexpr std::string_view names[]={"minecraft:overworld","minecraft:the_nether","minecraft:the_end"};
@@ -137,6 +175,14 @@ inline RuleBook parse(Json const& data) {
         auto type=Despawn(integer(a.at("Type"),0,2,"Type"));
         check(a.at("Name").is_string() && a.at("Particle Spawn").is_array(),"animation metadata");
         book.animations[id]={curve,speed,type};
+        auto const& spawns=a.at("Particle Spawn");
+        check(spawns.size()<=256,"Particle Spawn length");
+        book.effects.erase(id);
+        if(!spawns.empty()) {
+            auto& rows=book.effects[id];
+            rows.reserve(spawns.size());
+            for(auto const& entry:spawns) rows.push_back(parseSpawn(entry));
+        }
     }
     for(auto const& b:blocks) {
         auto id=b.at("identifier").get<std::string>();

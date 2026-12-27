@@ -1,5 +1,6 @@
 #pragma once
 #include "BlockDebrisMesh.h"
+#include "VolumetricSmoke.h"
 #include <array>
 #include <cstdint>
 #include <span>
@@ -11,7 +12,7 @@ namespace physics_pro::smoke {
 using debris::Vec;
 using debris::Bounds;
 
-struct Settings {
+struct Settings : volume::Options {
     std::string smokeMode="PIXELATED";
     bool smokeInNether=false;
     int smokeParticleLimit=6000;
@@ -26,13 +27,15 @@ struct Settings {
         if(smokeMode!="PIXELATED" && smokeMode!="OFF" && smokeMode!="VOLUMETRIC") return false;
         for(auto f:{smokeColorRed,smokeColorGreen,smokeColorBlue,
                     smokeDenseColorRed,smokeDenseColorGreen,smokeDenseColorBlue}) if(!in(f,1)) return false;
-        return smokeParticleLimit>=1 && smokeParticleLimit<=40000 && in(smokeDensity,2) &&
+        return validVolume() && smokeParticleLimit>=1 && smokeParticleLimit<=40000 && in(smokeDensity,2) &&
             smokePhysicsRange>=1 && smokePhysicsRange<=400 && in(smokeFire,3) && in(smokeCampfire,3) &&
             in(smokeBlaze,3) && in(smokeOther,3) && in(particleLifetimeSmoke,300) &&
             in(particleLifetimeVarianceSmoke,30) && in(pixelSmokeDespawnTime,100) &&
             in(pixelSmokeDespawnTimeVariance,30);
     }
-    size_t limit() const {return size_t(std::clamp(smokeParticleLimit,1,4096));}
+    bool volumetric() const {return smokeMode=="VOLUMETRIC";}
+    bool runs(bool nether) const {return enabled(nether) || (volumetric() && (!nether || smokeInNether));}
+    size_t limit() const {return size_t(std::clamp(smokeParticleLimit,1,volumetric()?6000:4096));}
     bool enabled(bool nether) const {return smokeMode=="PIXELATED" && (!nether || smokeInNether);}
 };
 enum class Kind { None,Fire,SoulFire,Campfire,SoulCampfire,Blaze,Other,BurningActor,BurningBody };
@@ -49,7 +52,7 @@ inline bool camp(Kind kind) {return kind==Kind::Campfire || kind==Kind::SoulCamp
 inline bool valid(Vec v) {
     return std::abs(v.x)<=30000064 && std::abs(v.z)<=30000064 && std::abs(v.y)<65536;
 }
-struct Source {Kind kind; Vec p; Vec velocity{};};
+struct Source {Kind kind; Vec p; Vec velocity{}; uint64_t emitterId{}; Vec halfExtents{}; bool soul{};};
 inline double fireChance(float amount) {
     return std::min(1.,(2./11.)*std::max(0.f,amount)/.3);
 }
@@ -138,6 +141,7 @@ class Domain {
     std::vector<Particle> items;
     double accumulator{},simTime{},lastDiff{};
     uint32_t serial=13579;
+    size_t retirement=0;
     float random() {return hash(++serial);}
     size_t bucket(Cell c) const {
         return (unsigned(c.x)*73856093u ^ unsigned(c.y)*19349663u ^ unsigned(c.z)*83492791u)&(heads.size()-1);
@@ -177,29 +181,41 @@ class Domain {
         }
     }
     template<class Scene> bool emit(Vec pos,Scene& scene) {
-        if(items.size()>=settings.limit() || !valid(pos)) return false;
+        bool const volumetric=settings.volumetric();
+        if((!volumetric && items.size()>=settings.limit()) || !valid(pos)) return false;
         Particle p{};
         p.old=p.p=pos;
         p.radius=.15f*(.75f+.5f*random());
-        if(!scene.valid(pos,p.radius)) return false;
+        if(!scene.valid(pos,volumetric?.001:p.radius)) return false;
         p.damping=.015f+.065f*random();
-        p.life=.55f*std::max(2.f,settings.particleLifetimeSmoke+random()*settings.particleLifetimeVarianceSmoke);
-        p.despawn=.55f*(settings.pixelSmokeDespawnTime+random()*settings.pixelSmokeDespawnTimeVariance);
+        if(volumetric) {
+            p.life=std::max(2.f,settings.particleLifetimeSmokeVolumetric+random()*settings.particleLifetimeVarianceSmokeVolumetric);
+            p.despawn=settings.particleDespawnTimeSmokeVolumetric+random()*settings.particleDespawnTimeVarianceSmokeVolumetric;
+        } else {
+            p.life=.55f*std::max(2.f,settings.particleLifetimeSmoke+random()*settings.particleLifetimeVarianceSmoke);
+            p.despawn=.55f*(settings.pixelSmokeDespawnTime+random()*settings.pixelSmokeDespawnTimeVariance);
+        }
         p.id=mix(++serial)&0x00ffffffu;
         p.phase=random();
-        p.scale=std::max(.25f,1.7f*(.55f+.9f*hash(p.id^5349582u)));
-        if(scene.open(pos)) p.expose();
-        items.push_back(p);
+        p.scale=volumetric?1.f:std::max(.25f,1.7f*(.55f+.9f*hash(p.id^5349582u)));
+        if(!volumetric && scene.open(pos)) p.expose();
+        if(items.size()>=settings.limit()) items[(retirement++)%items.size()]=p;
+        else items.push_back(p);
         return true;
     }
-    template<class Scene> void step(Vec eye,Scene& scene) {
+    template<class Scene> void step(Vec eye,Scene& scene,bool first) {
+        auto const volumetric=settings.volumetric();
         auto const range=settings.smokePhysicsRange;
         std::erase_if(items,[&](Particle& p){
-            p.old=p.p;p.age+=.025f;p.life-=.025f;
+            if(!volumetric || first) p.old=p.p;
+            p.age+=.025f;p.life-=.025f;
             if(p.life<=0 || !valid(p.p) || (p.p-eye).sq()>range*range || !scene.valid(p.p,.001)) return true;
             p.average=p.density+(p.average-p.density)*.94f;
             p.density=1;
-            if(!p.open && scene.open(p.p)) p.expose();
+            if(!p.open && scene.open(p.p)) {
+                if(volumetric) {p.life=std::min(p.life,std::max(2.f,p.despawn));p.open=true;}
+                else p.expose();
+            }
             float const ramp=smooth(p.age/.85f);
             p.radial=.75f*(.12f+.88f*ramp);p.swirl=.22f*(.35f+.65f*ramp);
             p.change=turbulence(p,simTime,ramp);
@@ -212,25 +228,27 @@ class Domain {
             p.velocity.y+=9.81*.005*.7f;
             auto const wind=scene.wind(p.p);
             if(wind.valid()) p.velocity=p.velocity+wind.times({.35,.07,.35});
-            if(!p.velocity.valid() || !displace(p.p,p.radius,p.velocity,.025,[&](auto bounds,auto visit){
-                return scene.visit(bounds,visit);
-            })) p.life=0;
+            auto boxes=[&](auto bounds,auto visit){return scene.visit(bounds,visit);};
+            if(!p.velocity.valid() || !(volumetric ? volume::displace(p.p,p.radius,p.velocity,.025,boxes) :
+                displace(p.p,p.radius,p.velocity,.025,boxes))) p.life=0;
         }
         std::erase_if(items,[](Particle const& p){return p.life<=0 || !valid(p.p);});
     }
 public:
     Settings settings;
     std::span<Particle const> particles() const {return items;}
-    void clear() {items.clear();lastDiff=accumulator=simTime=0;}
-    double interpolation(double partial) const {return std::clamp((accumulator+partial*lastDiff*.55)/.025,0.,1.);}
+    void clear() {items.clear();retirement=0;lastDiff=accumulator=simTime=0;}
+    double interpolation(double partial) const {return settings.volumetric() ? std::clamp(partial,0.,1.) : std::clamp((accumulator+partial*lastDiff*.55)/.025,0.,1.);}
     template<class Scene> unsigned tick(double seconds,Vec eye,bool nether,std::span<Source const> sources,Scene& scene) {
-        if(!settings.enabled(nether) || !valid(eye)) {clear();return 0;}
+        if(!settings.runs(nether) || !valid(eye)) {clear();return 0;}
         if(!(seconds>0 && std::isfinite(seconds))) return 0;
+        bool const volumetric=settings.volumetric();
+        double const chance=volumetric?settings.smokeVolumeFire:fireChance(settings.smokeFire);
         lastDiff=seconds;
         auto const range=settings.smokePhysicsRange*settings.smokePhysicsRange;
         auto candidate=[&](Vec p,float amount){
             if(!valid(p) || (p-eye).sq()>=range) return;
-            for(;amount>0 && items.size()<settings.limit();amount-=1)
+            for(;amount>0 && (volumetric || items.size()<settings.limit());amount-=1)
                 if(amount>=1 || random()<amount) emit(p,scene);
         };
         for(auto const& s:sources) {
@@ -242,14 +260,14 @@ public:
             } else if(s.kind==Kind::Blaze) candidate(s.p,settings.smokeBlaze);
             else if(s.kind==Kind::Other) candidate(s.p,settings.smokeOther);
         }
-        accumulator+=seconds*.55;
+        accumulator+=seconds*(volumetric?1.:.55);
         for(int n=0;accumulator+1.e-12>=.025 && n<8;++n) {
             accumulator-=.025;simTime+=.005;
             for(auto const& s:sources) {
-                if(!fire(s.kind) || !valid(s.p) || (s.p-eye).sq()>=range || random()>=fireChance(settings.smokeFire)) continue;
+                if(!fire(s.kind) || !valid(s.p) || (s.p-eye).sq()>=range || random()>=chance) continue;
                 emit(s.p+Vec{.3+.4*random(),.3+.4*random(),.3+.4*random()},scene);
             }
-            step(eye,scene);
+            step(eye,scene,n==0);
         }
         if(accumulator>=.025) accumulator=std::fmod(accumulator,.025);
         return unsigned(items.size());

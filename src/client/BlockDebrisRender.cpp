@@ -5,6 +5,7 @@
 #include "client/Wearables.h"
 #include "client/Vegetation.h"
 #include "client/SmokeClient.h"
+#include "client/FireClient.h"
 #include "client/Banners.h"
 #include "MobDraw.h"
 #include "mc/client/game/IClientInstance.h"
@@ -12,6 +13,7 @@
 #include "mc/deps/core/file/PathView.h"
 #include "mc/deps/core_graphics/TextureSetLayerType.h"
 #include "BlockDebrisDraw.h"
+#include "DebrisClock.h"
 #include "BlockDebrisMining.h"
 #include "BlockDebrisParticles.h"
 #include "client/WeatherParticles.h"
@@ -49,6 +51,7 @@
 #include "mc/world/level/block/BlockType.h"
 #include "mc/world/level/dimension/Dimension.h"
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <sstream>
 #include <variant>
@@ -59,6 +62,7 @@ enum Layer : size_t {Opaque,Cutout,Blend,LayerCount};
 constexpr char const* materials[LayerCount]={"particles_opaque","particles_alpha","particles_blend"};
 struct Key {std::string name;uint32_t data;bool white{};uint32_t color{};unsigned tint{};};
 struct Frame {
+    uint64_t serial{};
     bool nether{},taggedPack{};
     uintptr_t level{};
     std::weak_ptr<::ActorResourceDefinition> resources;
@@ -81,19 +85,47 @@ struct Record {
 std::mutex diagnosticLock;
 std::array<Record,LayerCount> records;
 constexpr size_t maxInstances=512,maxVertices=49152;
-std::atomic<std::shared_ptr<Frame const>> latest;
+std::atomic<std::shared_ptr<Frame const>> latest,history;
 // The block pass owns the authoritative atlas and interpolation fraction.
 // Keep only a texture handle and scalar view metadata, never render contexts.
 struct AtlasView {
     uintptr_t level;
     unsigned client;
     double partial;
+    std::shared_ptr<Frame const> bodies,prior;
     mce::TexturePtr texture;
     AtlasView(uintptr_t id,BaseActorRenderContext& ctx)
         :level(id),client(ctx.mScreenContext.subClientId),partial(ctx.mFrameAlpha),
          texture(ctx.mItemRenderer.mAtlasTexture.get()) {}
 };
 std::atomic<std::shared_ptr<AtlasView const>> currentAtlas;
+std::atomic_uint64_t sequence{};
+struct MotionStats {
+    uint64_t id{},frames{},stationary{},reverse{},spikes{},missed{};
+    double previous{},maxError{};
+    Vec point{};
+    std::chrono::steady_clock::time_point time{};
+    void record(Frame const& frame,double fraction) {
+        auto const& item=frame.instances.front();
+        auto const now=std::chrono::steady_clock::now();
+        double const ms=std::chrono::duration<double,std::milli>(now-time).count();
+        double const cursor=double(frame.serial)+fraction;
+        auto const delta=item.p-item.old;
+        auto const p=item.old+delta*fraction;
+        if(id==item.id && ms>1 && ms<100 && delta.sq()>1.e-6) {
+            ++frames;
+            double const advanced=(cursor-previous)*50.;
+            double const error=std::abs(advanced-ms);
+            if(advanced<-.1) ++reverse;
+            if((point-p).sq()<1.e-12) ++stationary;
+            if(error>12.) ++spikes;
+            if(advanced>55.) ++missed;
+            maxError=std::max(error,maxError);
+        }
+        time=now;previous=cursor;point=p;id=item.id;
+    }
+};
+MotionStats motion,rawMotion;
 std::atomic_uint64_t captured{},modern{},emptyPasses{},noView{},wrongView{};
 std::atomic<RenderMode> mode{RenderMode::Off};
 std::atomic_uint64_t calls{},passes{},published{},missing{},overflow{},skipped{},unavailable{},rejected{},submitted{},vertices{};
@@ -279,7 +311,7 @@ LL_TYPE_INSTANCE_HOOK(
     auto const level=reinterpret_cast<uintptr_t>(&mLevel);
     bool const hasBodies=frame && !frame->instances.empty() && frame->level==level;
     bool const plants=vegetation::levelKey()==level;
-    bool const smokeView=smoke::levelKey()==level;
+    bool const smokeView=smoke::levelKey()==level || flames::levelKey()==level;
     if(!hasBodies && (state!=RenderMode::Atlas || (!plants && !smokeView && weather_particles::levelKey()!=level && wearables::levelKey()!=level && throwable::levelKey()!=level && item_effects::levelKey()!=level && ragdoll::native::levelKey()!=level))) return;
     if(!ctx.mImpl || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap) {++skipped;return;}
     if(ctx.mImpl->mOffscreenCaptureDescription->index()!=0) {++skipped;return;}
@@ -293,7 +325,7 @@ LL_TYPE_INSTANCE_HOOK(
                 auto const& camera=ctx.mImpl->mCameraPosition.get();
                 MobView mobView{screen,ctx.mImpl->mCameraTargetPosition.get(),camera,ctx.mClientInstance};
                 if(plants) vegetation::render(level,ctx);
-                if(smokeView) smoke::render(level,ctx);
+                if(smokeView) {smoke::render(level,ctx);flames::render(level,ctx);}
                 wearables::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 throwable::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 item_effects::render(level,ctx.mFrameAlpha,&mobView,drawMob);
@@ -305,7 +337,11 @@ LL_TYPE_INSTANCE_HOOK(
             AtlasView view(frame->level,ctx);
             drawFrame(ctx.mScreenContext,view,ctx.mImpl->mCameraPosition,*frame,state);
         } else {
-            currentAtlas.store(std::make_shared<AtlasView>(level,ctx));
+            auto capture=std::make_shared<AtlasView>(level,ctx);
+            // Keep the tick pair and its interpolation fraction together.
+            capture->prior=history.load();
+            capture->bodies=std::move(frame);
+            currentAtlas.store(std::move(capture));
             ++captured;
         }
     } catch(std::exception const&) {++rejected;}
@@ -321,13 +357,13 @@ LL_TYPE_INSTANCE_HOOK(
     origin(screen,target,cameraPos,data);
     auto const state=mode.load();
     if(state!=RenderMode::Atlas && state!=RenderMode::Observe) return;
-    auto frame=latest.load();
     auto const weatherLevel=weather_particles::levelKey();
-    if(!weatherLevel && (!frame || frame->instances.empty())) return;
+    if(!weatherLevel && !currentAtlas.load()) return;
     if(screen.isDrawingUI || screen.isDrawingFirstPersonObjects || screen.isCapturingPanorama ||
        screen.tessellator.mTessellating) {++skipped;return;}
     auto view=currentAtlas.exchange({});
     if(!view) {++noView;return;}
+    auto const& frame=view->bodies;
     if(view->client!=unsigned(screen.subClientId)) {++wrongView;return;}
     if(state==RenderMode::Atlas && weatherLevel && weatherLevel==view->level) {
         try {weather_particles::render(screen,target,cameraPos,view->partial,view->level);}
@@ -340,11 +376,26 @@ LL_TYPE_INSTANCE_HOOK(
     if(state==RenderMode::Atlas) {
         try {
             ++passes;
-            auto result=particles::render(screen,target,cameraPos,view->texture,frame->resources.lock(),
-                                          frame->instances,frame->skins,view->partial,false,frame->nether,frame->taggedPack);
+            static thread_local DebrisClock clock;
+            static thread_local std::chrono::steady_clock::time_point last{};
+            auto const now=std::chrono::steady_clock::now();
+            double const elapsed=std::chrono::duration<double,std::milli>(now-last).count();
+            last=now;
+            auto const& prior=view->prior;
+            bool const buffered=prior && prior->serial+1==frame->serial && prior->level==frame->level &&
+                !prior->instances.empty() && prior->nether==frame->nether && !prior->resources.expired();
+            double const cursor=clock.sample(frame->serial,view->partial,elapsed,buffered);
+            auto const& chosen=cursor<0.?prior:frame;
+            double const phase=cursor<0.?1.+cursor:cursor;
+            auto result=particles::render(screen,target,cameraPos,view->texture,chosen->resources.lock(),
+                                          chosen->instances,chosen->skins,phase,false,chosen->nether,chosen->taggedPack);
             if(result.result==particles::Result::Submitted) {++submitted;vertices+=result.count*4;}
             else ++unavailable;
             std::lock_guard lock(diagnosticLock);
+            if(result.result==particles::Result::Submitted) {
+                rawMotion.record(*frame,view->partial);
+                motion.record(*chosen,phase);
+            }
             ++spriteResults[size_t(result.result)];
             spriteFaces+=result.count;spriteBodies+=result.bodies;
             spriteSkipped+=result.skipped;spriteApprox+=result.approximated;
@@ -381,7 +432,7 @@ bool enableRender(RenderMode requested) {
     return installed;
 }
 void clearRender() {
-    latest.store({});
+    latest.store({});history.store({});
     if(mode.load()==RenderMode::Off || !weather_particles::levelKey()) currentAtlas.store({});
 }
 bool disableRender() {
@@ -400,6 +451,11 @@ std::string renderDiagnostics() {
     std::ostringstream out;
     out.precision(4);
     std::lock_guard lock(diagnosticLock);
+    out<<" [motion samples="<<motion.frames<<" held="<<motion.stationary<<" reverse="<<motion.reverse
+       <<" >12ms="<<motion.spikes<<" skipped="<<motion.missed<<" maxErrorMs="<<motion.maxError<<']';
+    out<<" [raw samples="<<rawMotion.frames<<" held="<<rawMotion.stationary<<" reverse="<<rawMotion.reverse
+       <<" >12ms="<<rawMotion.spikes<<" maxErrorMs="<<rawMotion.maxError<<']';
+    rawMotion={};motion={};
     out<<" [spriteStatus";
     for(auto n:spriteResults) out<<' '<<n;
     out<<" inner="<<spriteInner.load()<<" player="<<spritePlayer<<" other="<<spriteOther
@@ -503,6 +559,8 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
         }
         frame->cellLight.push_back(cell);
     }
+    frame->serial=++sequence;
+    history.store(std::move(old));
     published+=frame->instances.size();
     latest.store(std::move(frame));
 }

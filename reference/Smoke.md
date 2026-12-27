@@ -6,7 +6,7 @@ The original 128 × 128 atlas at `packs/PhysicsPro/textures/fpp/smoke.png` conta
 
 ## Audited reference
 
-Fabric v190b for 26.4 was the primary source. PixelSmokeAppearance, SmokeDomainPixelated, SmokeParticleDomain, SmokeParticle, SmokeSpriteWriter and the campfire and generic client particle mixins match the Forge class hashes. SmokeDomainVolumetric and MixinBlaze differ between loaders. The inherited force, damping, same-cell interaction and fire probability methods and the Blaze redirect matched in normalized disassembly. Fire spawning also references loader-dependent ember code. This implementation does not generate embers.
+Fabric v190b for 26.4 was the primary source. PixelSmokeAppearance, SmokeDomainPixelated, SmokeParticleDomain, SmokeParticle, SmokeSpriteWriter and the campfire and generic client particle mixins match the Forge class hashes. SmokeDomainVolumetric and MixinBlaze differ between loaders. The inherited force, damping, same-cell interaction and fire probability methods and the Blaze redirect matched in normalized disassembly. Fire spawning also references loader-dependent ember code. The [fire module](Fire.md) emits embers independently.
 
 The optional client file `smoke.json` is read at start. Missing keys inherit the inspected Fabric settings. No automatic write occurs. To make fire and Blaze easy to spot in an isolated world, try the following temporary contrast test.
 
@@ -29,7 +29,7 @@ The client tick feeds a 0.55-speed accumulator with fixed 0.025 s steps. The Jav
 
 - The Java FireSearcher indexes loaded fire blocks. Bedrock tracks ordinary and soul fire, and lit ordinary and soul campfires. It uses block edits, matching particle hints and a rolling 256-cell scan of a 17 × 17 × 9 region around the camera. It retains up to 512 known sources. Existing distant fires without events can be missed. Native chunk loading is never requested.
 - The installed Java 26.4 CampfireBlockEntity uses an 11% chance per tick and two or three calls per burst. MixinCampfireBlockEntity randomly samples the central half-block between 0.75 and 1.35 above its base. Blaze AI attempts two particles within its bounds. Ordinary smoke is excluded. MixinClientLevel lists large smoke and both campfire smoke types. Native Level particle events matching those types are candidates for smokeOther when separated from known managed sources. This proximity association is heuristic.
-- Vanilla particles remain visible during this trial. A native smoke notice hook forwards every original call. Stock suppression, actor flame visuals, ember emission, moving burning fragment detection and volumetric rendering are pending. The source stream includes burning actor centers and motion for follow-up work. Existing debris bodies expose no burning flag. The optional notice hook shares a target with the precipitation gate and needs a live coexistence check.
+- Stock particles can coexist with the replacement. The client checks the source location and recent draw state before hiding a matching campfire or large smoke particle. Ordinary small smoke remains untouched. [Volumetric smoke](VolumetricSmoke.md) and [fire effects](Fire.md) share the source scan.
 - Smoke uses the existing Atlas render pass. An inactive pass or missing texture can leave only vanilla particles. Level-exit diagnostics report source ticks, extra events, peak particles, submitted draws and quads, missing resources and errors. A successful submission does not prove visibility.
 
 ## Checks

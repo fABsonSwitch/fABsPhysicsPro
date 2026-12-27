@@ -44,6 +44,7 @@ struct Queue {
            shape.max.x>2 || shape.max.y>2 || shape.max.z>2) return;
         Pending entry{reinterpret_cast<uintptr_t>(&region.getDimension()),
                       {{double(p.x),double(p.y),double(p.z)},block.getTypeName(),shape,{},block.getData()}};
+        entry.event.flammable=block.mDirectData->mFlameOdds!=FlameOdds::Never;
         std::lock_guard lock(guard);
         if(events.size()<128) events.push_back(std::move(entry));
         else ++dropped;

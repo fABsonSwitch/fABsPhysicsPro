@@ -1,5 +1,9 @@
 #include "client/SmokeClient.h"
+#include "client/FireClient.h"
 #include "Smoke.h"
+#include "BurningDebris.h"
+#include "mc/legacy/ActorRuntimeID.h"
+#include "client/VolumetricSmokeRender.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisWindClient.h"
 #include "client/WeatherParticles.h"
@@ -18,6 +22,9 @@ namespace physics_pro::smoke {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings,smokeMode,smokeInNether,smokeParticleLimit,
     smokeDensity,smokePhysicsRange,smokeFire,smokeCampfire,smokeBlaze,smokeOther,particleLifetimeSmoke,
     particleLifetimeVarianceSmoke,pixelSmokeDespawnTime,pixelSmokeDespawnTimeVariance,
+    particleLifetimeSmokeVolumetric,particleLifetimeVarianceSmokeVolumetric,particleDespawnTimeSmokeVolumetric,
+    particleDespawnTimeVarianceSmokeVolumetric,smokeVolumeFire,smokeVolumeBaseScale,smokeVolumeShadowStrength,
+    smokeVolumeColorRed,smokeVolumeColorGreen,smokeVolumeColorBlue,smokeVolumeShadow,smokeVolumeQuality2,
     smokeColorRed,smokeColorGreen,smokeColorBlue,smokeDenseColorRed,smokeDenseColorGreen,smokeDenseColorBlue)
 
 namespace {
@@ -31,13 +38,17 @@ struct Frame {
     mce::TexturePtr texture;
     std::weak_ptr<ActorResourceDefinition> model;
     std::vector<Row> rows;
+    std::vector<Source> managed;
+    uint64_t sequence{};
+    std::vector<volume::Sample> samples;
     Settings settings;
     double start{},end{};
     explicit Frame(mce::TexturePtr const& t):texture(t) {}
 };
 std::atomic<std::shared_ptr<Frame const>> latest{};
-std::atomic_uint64_t draws{},submits{},errors{};
+std::atomic_uint64_t draws{},submits{},errors{},notices{},suppressed{};
 std::atomic_uintptr_t accepting{},currentDim{};
+std::atomic_uint64_t lastShown{},nextFrame{},eligible{},matched{};
 bool enabled{},hooked{};
 ll::event::ListenerPtr edits;
 struct Hint {Vec p;bool other;};
@@ -49,11 +60,34 @@ void remember(uintptr_t key,Vec pos,bool other) {
     if(pending.size()<256 && accepting.load()==key) pending.push_back({pos,other});
 }
 // Unscoped normal Smoke is deliberately ignored. Level callbacks also help
-// discover remote fires, while direct vanilla visuals remain untouched.
+// discover remote fires. Keep stock effects until a replacement has drawn.
 LL_TYPE_INSTANCE_HOOK(SmokeNotice,ll::memory::HookPriority::Low,Level,&Level::$addParticle,::Particle*,
     ParticleType id,Vec3 const& pos,Vec3 const& dir,int data,CompoundTag const* tag,bool global) {
-    if(id==ParticleType::LargeSmoke || id==ParticleType::CampfireSmoke || id==ParticleType::CampfireSmokeTall)
-        remember(reinterpret_cast<uintptr_t>(this),{pos.x,pos.y,pos.z},true);
+    bool const isCamp=id==ParticleType::CampfireSmoke || id==ParticleType::CampfireSmokeTall;
+    if(isCamp || id==ParticleType::LargeSmoke) {
+        auto const key=reinterpret_cast<uintptr_t>(this);
+        Vec const point{pos.x,pos.y,pos.z};
+        remember(key,point,true);
+        auto const frame=latest.load();
+        if(frame && key==frame->level && !global && !tag) {
+            ++notices;
+            // Stock particle events can arrive after publication but before
+            // the first draw of this tick. Accept a successful prior tick.
+            auto const shown=lastShown.load();
+            bool const visible=shown && shown<=frame->sequence && frame->sequence-shown<=2;
+            if(visible) ++eligible;
+            for(auto const& src:frame->managed) {
+                if(isCamp!=camp(src.kind)) continue;
+                Vec const offset=point-src.p;
+                if(offset.x>=0 && offset.x<=1 && offset.z>=0 && offset.z<=1 &&
+                   offset.y>=0 && offset.y<=1.5) {
+                    ++matched;
+                    if(visible) {++suppressed;return nullptr;}
+                    break;
+                }
+            }
+        }
+    }
     return origin(id,pos,dir,data,tag,global);
 }
 struct Scene {
@@ -90,7 +124,11 @@ struct Scene {
 };
 struct World {
     Domain domain;
+    volume::Field field;
+    uint64_t volumeTicks{},volumeRetries{},volumeCompacts{},peakCells{};
+    double maxCellSize{};
     native::Terrain terrain;
+    BurningDebris burns;
     std::vector<BlockPos> known;
     std::vector<Hint> hints;
     std::vector<Source> sources;
@@ -105,7 +143,7 @@ struct World {
         if(camp(kind) && block.getState<bool>(VanillaStates::Extinguished()).value_or(true)) return Kind::None;
         return kind;
     }
-    void discover(BlockSource& region,Vec eye,std::span<Actor* const> actors,Dimension* dim) {
+    void discover(BlockSource& region,Vec eye,std::span<Actor* const> actors,Dimension* dim,Actor const* hidden) {
         sources.clear();
         hints.clear();
         {std::lock_guard lock(pendingLock);pending.swap(hints);}
@@ -136,7 +174,7 @@ struct World {
         });
         auto random=[&]{return hash(++sequence);};
         for(auto* actor:actors) {
-            if(!actor || sources.size()>=1024 || &actor->getDimension()!=dim || !actor->isAlive()) continue;
+            if(!actor || actor==hidden || sources.size()>=1024 || &actor->getDimension()!=dim || !actor->isAlive()) continue;
             bool const blaze=actor->getEntityTypeId()==ActorType::Blaze;
             if(!blaze && !actor->isOnFire()) continue;
             auto const box=native::bounds(actor->getAABB());
@@ -147,7 +185,7 @@ struct World {
             } else {
                 ++burning;
                 auto v=actor->getPosDelta();
-                sources.push_back({Kind::BurningActor,box.center(),{v.x,v.y,v.z}});
+                sources.push_back({Kind::BurningActor,box.center(),{v.x,v.y,v.z},actor->hasRuntimeID()?uint64_t(actor->getRuntimeID().rawID):0,box.size()*.5});
             }
         }
         auto const managed=sources.size();
@@ -173,7 +211,8 @@ bool ready(mce::TexturePtr const& t) {
 bool active() {return enabled;}
 uintptr_t levelKey() {auto f=latest.load();return f?f->level:0;}
 void reset() {
-    accepting=0;currentDim=0;latest.store({});
+    flames::reset();
+    accepting=0;currentDim=0;latest.store({});lastShown=0;
     {std::lock_guard lock(pendingLock);pending.clear();}
     if(!world) return;
     auto& w=*world;
@@ -181,7 +220,17 @@ void reset() {
         ll::mod::NativeMod::current()->getLogger().info(
             "Smoke fireTicks {} campTicks {} blazeTicks {} other {} burningTicks {} peak {} draws {} quads {} missing {} errors {}",
             w.fires,w.camps,w.blazes,w.other,w.burning,w.maxLive,draws.load(),submits.load(),w.missing,errors.load());
+    if(auto count=notices.exchange(0)) ll::mod::NativeMod::current()->getLogger().info(
+        "Stock smoke candidates {} ready {} matched {} replaced {}",count,eligible.exchange(0),matched.exchange(0),suppressed.exchange(0));
+    if(w.volumeTicks) ll::mod::NativeMod::current()->getLogger().info(
+        "Volumetric smoke ticks {} peak cells {} peak spacing {} retries {} compact ticks {}",
+        w.volumeTicks,w.peakCells,w.maxCellSize,w.volumeRetries,w.volumeCompacts);
+    w.volumeTicks=w.volumeRetries=w.volumeCompacts=w.peakCells=0;w.maxCellSize=0;
     draws=0;submits=0;errors=0;
+    if(w.burns.samples) ll::mod::NativeMod::current()->getLogger().info(
+        "Burning debris ignited {} extinguished {} soulTicks {} probes {} limited {}",
+        w.burns.ignited,w.burns.extinguished,w.burns.soulTicks,w.burns.samples,w.burns.limited);
+    w.burns={};
     w.domain.clear();w.known.clear();w.hints.clear();w.sources.clear();
     w.fires=w.camps=w.blazes=w.other=w.burning=w.maxLive=w.missing=0;
 }
@@ -195,7 +244,7 @@ bool start(std::filesystem::path const& path) {
             settings=nlohmann::json::parse(file).get<Settings>();
         }
         if(!settings.valid()) return false;
-        if(settings.smokeMode!="PIXELATED") return true;
+        if(!settings.runs(false) && !flames::active()) return true;
         world=std::make_unique<World>();
         world->domain.settings=settings;
         pending.reserve(256);world->hints.reserve(256);
@@ -222,14 +271,14 @@ bool stop() {
     return true;
 }
 void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDomain& wind,
-          std::span<Actor* const> actors) {
+          std::span<Actor* const> actors,std::span<debris::Body const> bodies) {
     if(!enabled || !world) return;
     try {
         auto const level=reinterpret_cast<uintptr_t>(&local.getLevel());
         auto const dimension=reinterpret_cast<uintptr_t>(dim);
         if(currentDim!=dimension || accepting!=level) reset();
         if(!dim || dim!=&local.getDimension() || !local.getLevel().isClientSide() ||
-           !world->domain.settings.enabled(int(local.getDimensionId())==1)) return;
+           (!flames::active() && !world->domain.settings.runs(int(local.getDimensionId())==1))) return;
         auto client=ll::service::getClientInstance();
         if(!client || client->getLocalPlayer()!=&local) {reset();return;}
         auto const& camera=client->getCamera().mPosition.get();
@@ -240,7 +289,22 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         currentDim=dimension;accepting=level;
         auto& w=*world;
         auto& blocks=dim->getBlockSourceFromMainChunkSource();
-        w.discover(blocks,from,actors,dim);
+        w.discover(blocks,from,actors,dim,(from-Vec{eye.x,eye.y,eye.z}).sq()>4.?nullptr:&local);
+        if(flames::burnsBodies() && !bodies.empty()) {
+            w.burns.collect(bodies,w.sources,[&](int x,int y,int z){
+                BlockPos const pos{x,y,z};
+                if(y<blocks.getMinHeight() || y>=blocks.getMaxHeight() || !blocks.hasChunksAt(pos,0,false))
+                    return Heat::Clear;
+                auto const& block=blocks.getBlock(pos);
+                auto const& liquid=block.getMaterial().mLiquid ? block : blocks.getLiquidBlock(pos);
+                if(liquid.getMaterial().mLiquid) return liquid.getMaterial().mSuperHot?Heat::Lava:Heat::Water;
+                if(block.isAir()) return Heat::Clear;
+                auto const kind=identify(block.getTypeName());
+                return kind==Kind::Fire?Heat::Fire:kind==Kind::SoulFire?Heat::Soul:Heat::Clear;
+            });
+        } else w.burns.clear();
+        if(flames::active()) flames::tick(local,dim,weather,wind,w.sources,&w.domain.settings);
+        if(!w.domain.settings.runs(int(local.getDimensionId())==1)) {latest.store({});return;}
         if(w.sources.empty() && w.domain.particles().empty()) {latest.store({});return;}
         Scene scene{w.terrain.begin(blocks),debris::wind::Reader(local,dim,weather,wind),{}};
         auto const count=w.domain.tick(.05,from,int(local.getDimensionId())==1,w.sources,scene);
@@ -249,18 +313,35 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         auto group=client->getTextureGroup();
         auto resource=particles::definition(local);
         if(!group || !resource) {latest.store({});++w.missing;return;}
-        ResourceLocation const path{Core::PathView(asset)};
+        ResourceLocation const path{Core::PathView(w.domain.settings.volumetric()?"textures/fpp/volumetric":asset)};
         auto tex=group->getTexture(path,false,std::nullopt,cg::TextureSetLayerType::Color);
         if(!ready(tex)) {latest.store({});++w.missing;return;}
         auto f=std::make_shared<Frame>(tex);
+        f->sequence=++nextFrame;
         f->level=level;f->client=unsigned(client->getClientSubId());f->model=resource;
         f->settings=w.domain.settings;
+        auto const range=f->settings.smokePhysicsRange;
+        for(auto const& src:w.sources) {
+            if((src.p-from).sq()>=range*range) continue;
+            if((camp(src.kind) && f->settings.smokeCampfire>0) ||
+               (fire(src.kind) && (f->settings.volumetric()?f->settings.smokeVolumeFire:f->settings.smokeFire)>0))
+                f->managed.push_back(src);
+        }
         f->start=w.domain.interpolation(0);f->end=w.domain.interpolation(1);
         weather_particles::detail::Lighting light(blocks);
         f->rows.reserve(count);
         for(auto const& p:w.domain.particles()) if(auto l=light({p.p.x,p.p.y,p.p.z}))
             f->rows.push_back({p,l->sky,l->block,l->daylight});
-        std::sort(f->rows.begin(),f->rows.end(),[&](Row const& a,Row const& b){
+        if(f->settings.volumetric()) {
+            auto const stats=w.field.prepare(f->samples,f->rows,f->settings,f->settings.smokeDensity);
+            ++w.volumeTicks;w.volumeRetries+=stats.retries;w.volumeCompacts+=stats.compact>0;
+            w.peakCells=std::max<uint64_t>(w.peakCells,f->samples.size());
+            w.maxCellSize=std::max(w.maxCellSize,stats.spacing);
+            std::sort(f->samples.begin(),f->samples.end(),[&](auto const& a,auto const& b){
+                return (a.point-from).sq()>(b.point-from).sq();
+            });
+            f->rows.clear();
+        } else std::sort(f->rows.begin(),f->rows.end(),[&](Row const& a,Row const& b){
             return (a.p.p-from).sq()>(b.p.p-from).sq();
         });
         latest.store(std::move(f));
@@ -279,7 +360,8 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
     batch.faces.clear();
     batch.faces.reserve(f->rows.size());
     double const partial=f->start+(f->end-f->start)*ctx.mFrameAlpha;
-    for(auto const& row:f->rows) {
+    if(f->settings.volumetric()) volume::append(f->samples,batch,eye,partial);
+    else for(auto const& row:f->rows) {
         auto const sprite=appearance(row.p,f->settings,partial);
         if(sprite.alpha<.005f) continue;
         auto n=(eye-sprite.center).unit();
@@ -293,7 +375,7 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
     }
     if(batch.faces.empty()) return;
     auto result=particles::submit(ctx.mScreenContext,ctx.mImpl->mCameraTargetPosition.get(),camera,f->texture,model,batch);
-    if(result.result==particles::Result::Submitted) {++draws;submits+=result.count;}
+    if(result.result==particles::Result::Submitted) {lastShown=f->sequence;++draws;submits+=result.count;}
     else ++errors;
 }
 }

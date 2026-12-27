@@ -44,6 +44,13 @@ constexpr auto lifetime=slider(4,0,100,.1);
 constexpr auto variance=slider(3,0,30,.1);
 constexpr auto blockRange=slider(96,0,512,1);
 constexpr auto strength=slider(1,0,4);
+inline constexpr char const* smokeModes[]={"OFF","PIXELATED","VOLUMETRIC"};
+constexpr auto smokeLifetime=slider(60,0,300,.1);
+constexpr auto smokeLifetimeSpread=slider(15,0,30,.1);
+constexpr auto openAirTime=slider(0,0,100,.1);
+constexpr auto openAirSpread=slider(2.5,0,30,.1);
+constexpr auto lightSmoke=slider(.56,0,1,.001);
+constexpr auto denseSmoke=slider(.364,0,1,.001);
 
 inline constexpr Option options[]={
     {"General","debris.json","/sprintingPhysicsParticles","Sprint particles",toggle(true)},
@@ -148,6 +155,55 @@ inline constexpr Option options[]={
     {"Dynamic blocks","dynamic-blocks.json","/client/maxLoadedDynamicBlocks","Active assemblies",integer(20,1,400),"Keep the closest assemblies when the limit is reached."},
     {"Dynamic blocks","dynamic-blocks.json","/client/particleLifetimeVines","Detached lifetime (s)",slider(4,0,100,.1)},
     {"Dynamic blocks","dynamic-blocks.json","/client/particleLifetimeVarianceVines","Lifetime variation (s)",slider(3,0,30,.1)},
+
+    {"Smoke","smoke.json","/smokeMode","Smoke mode",choice("Off\0Pixelated\0Volumetric (CPU)\0",2,1),
+        "Requires the effects pack. Stock smoke is retained when replacement is unavailable."},
+    {"Smoke","smoke.json","/smokeInNether","Smoke in the Nether",toggle(false)},
+    {"Smoke","smoke.json","/smokePhysicsRange","Range (blocks)",slider(100,1,400,1)},
+    {"Smoke","smoke.json","/smokeParticleLimit","Particle limit",integer(6000,1,40000),
+        "The client caps pixelated smoke at 4,096 particles and volumetric smoke at 6,000."},
+    {"Smoke","smoke.json","/smokeDensity","Density",slider(.9,0,2)},
+    {"Smoke","smoke.json","/smokeCampfire","Campfire smoke",slider(.3,0,3),"Includes lit soul campfires."},
+    {"Smoke","smoke.json","/smokeBlaze","Blaze smoke",slider(0,0,3)},
+    {"Smoke","smoke.json","/smokeOther","Other smoke",slider(1,0,3),"Additional smoke events away from identified sources."},
+
+    {"Pixelated","smoke.json","/particleLifetimeSmoke","Smoke lifetime (s)",smokeLifetime,"Choose Pixelated on the Smoke tab. Minimum effective lifetime is 2 seconds."},
+    {"Pixelated","smoke.json","/smokeFire","Fire smoke",slider(.3,0,3),"Includes soul fire."},
+    {"Pixelated","smoke.json","/particleLifetimeVarianceSmoke","Lifetime variation (s)",smokeLifetimeSpread},
+    {"Pixelated","smoke.json","/pixelSmokeDespawnTime","Open air lifetime (s)",openAirTime,"Limits remaining lifetime after smoke reaches open air."},
+    {"Pixelated","smoke.json","/pixelSmokeDespawnTimeVariance","Open air variation (s)",openAirSpread},
+    {"Pixelated","smoke.json","/smokeColorRed","Light smoke red",lightSmoke},
+    {"Pixelated","smoke.json","/smokeColorGreen","Light smoke green",lightSmoke},
+    {"Pixelated","smoke.json","/smokeColorBlue","Light smoke blue",lightSmoke},
+    {"Pixelated","smoke.json","/smokeDenseColorRed","Dense smoke red",denseSmoke},
+    {"Pixelated","smoke.json","/smokeDenseColorGreen","Dense smoke green",denseSmoke},
+    {"Pixelated","smoke.json","/smokeDenseColorBlue","Dense smoke blue",denseSmoke},
+
+    {"Volumetric","smoke.json","/smokeVolumeQuality2","Smoke quality",
+        choice("Very low\0Low\0Medium\0High\0Very high\0",4,2),"Choose Volumetric on the Smoke tab. Uses a CPU approximation."},
+    {"Volumetric","smoke.json","/smokeVolumeBaseScale","Base scale",slider(.85,0,5)},
+    {"Volumetric","smoke.json","/smokeVolumeShadow","Self-shadowing",toggle(true)},
+    {"Volumetric","smoke.json","/smokeVolumeShadowStrength","Puffiness",slider(.5),"Higher values darken self-shadows. Base scale controls size."},
+    {"Volumetric","smoke.json","/smokeVolumeFire","Fire emission chance",slider(.25),"Probability per fire block per 25 ms simulation step."},
+    {"Volumetric","smoke.json","/smokeVolumeColorRed","Smoke red",slider(.2,0,2,.005)},
+    {"Volumetric","smoke.json","/smokeVolumeColorGreen","Smoke green",slider(.175,0,2,.005)},
+    {"Volumetric","smoke.json","/smokeVolumeColorBlue","Smoke blue",slider(.15,0,2,.005)},
+    {"Volumetric","smoke.json","/particleLifetimeSmokeVolumetric","Smoke lifetime (s)",smokeLifetime},
+    {"Volumetric","smoke.json","/particleLifetimeVarianceSmokeVolumetric","Lifetime variation (s)",smokeLifetimeSpread},
+    {"Volumetric","smoke.json","/particleDespawnTimeSmokeVolumetric","Open air lifetime (s)",openAirTime},
+    {"Volumetric","smoke.json","/particleDespawnTimeVarianceSmokeVolumetric","Open air variation (s)",openAirSpread},
+
+    {"Fire","fire.json","/fireVfx","Block flames",toggle(true),"Adds flame particles to fire and soul fire with the effects pack."},
+    {"Fire","fire.json","/mobFireVfx","Burning actors",toggle(true),"Uses the actor's bounding box."},
+    {"Fire","fire.json","/firePhysicsRigidBodiesV2","Burning debris",toggle(true),"Requires block flames and a burning fragment source."},
+    {"Fire","fire.json","/fireSmokeParticles","Extra fire smoke",toggle(false),"Adds small smoke puffs when the regular smoke simulation is inactive."},
+    {"Fire","fire.json","/fireParticleAmount","Block flame amount",slider(.6,0,4)},
+    {"Fire","fire.json","/mobFireParticleAmount","Actor and debris amount",slider(2.4,0,8)},
+    {"Fire","fire.json","/fireParticleLimit","Particle limit",integer(100000,1,250000),"The client draws up to 4,096 live fire particles."},
+    {"Fire","fire.json","/fireParticleScale","Particle scale",slider(1,.25,4)},
+    {"Fire","fire.json","/fireOpacityPower","Opacity power",slider(1,.05,4),"Higher values fade the flame edges faster."},
+    {"Fire","fire.json","/fireEmissionPower","Emission",slider(3,0,8),"Affects particle brightness only."},
+    {"Fire","fire.json","/smokeEmberParticlesAmount","Volumetric smoke embers",slider(1,0,3),"Additional sparks from fires with volumetric smoke."},
 
     {"Sounds","wind-audio.json","/windVolume","Wind volume",slider(0,0,2),"Requires the local wind sound pack."},
     {"Sounds","water-effects.json","/localSplashPack","Use local splash sounds",toggle(false),"Enable only with the splash audio pack."},

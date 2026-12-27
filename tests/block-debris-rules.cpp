@@ -51,7 +51,7 @@ int main(int argc,char** argv) {
         sound["client"]["soundVolume"]=volume;
         rejects([&]{(void)cfg::parse(sound);});
     }
-    assert(defaults.animations.size()==3 && defaults.blocks.empty() && defaults.settings.range==96);
+    assert(defaults.animations.size()==7 && defaults.blocks.empty() && defaults.settings.range==96);
     for(auto const& dim:defaults.settings.dimension) assert(dim.gravity.y==-9.81 && dim.buoyancy.y==2.);
     auto value=fixture();
     auto rules=cfg::parse(value);

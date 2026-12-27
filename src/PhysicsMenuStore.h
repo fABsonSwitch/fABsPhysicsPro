@@ -22,11 +22,19 @@ inline void require(bool valid,char const* why) {
     if(!valid) throw std::runtime_error(why);
 }
 
+inline bool effectFile(std::string_view file) {
+    return file=="smoke.json" || file=="fire.json";
+}
+inline size_t menuFileLimit(fs::path const& path) {
+    return effectFile(path.filename().string()) ? 262144 : 16*1024*1024;
+}
+
 inline std::string contents(fs::path const& path) {
-    if(!fs::exists(path) && (path.filename()=="projectiles.json" || path.filename()==dynamic_blocks::config::nativeFile)) return {};
+    if(!fs::exists(path) && (path.filename()=="projectiles.json" || effectFile(path.filename().string()) ||
+                             path.filename()==dynamic_blocks::config::nativeFile)) return {};
     require(fs::is_regular_file(path) && !fs::is_symlink(path),"expected a regular file");
     auto length=fs::file_size(path);
-    require(length>0 && length<=16*1024*1024,"invalid file length");
+    require(length>0 && length<=menuFileLimit(path),"invalid file length");
     std::string bytes(size_t(length),'\0');
     std::ifstream in(path,std::ios::binary);
     require(in.read(bytes.data(),std::streamsize(length)) && in.peek()==EOF,"cannot read file");
@@ -58,7 +66,7 @@ inline void validate(std::string_view file,Json const& data) {
     } else if(file=="projectiles.json") {
         for(auto name:{"snowball","egg","enderpearl"})
             require(!data.contains(name) || data.at(name).is_object(),"invalid projectile settings");
-    } else if(file!="physics_cloth_config.json") {
+    } else if(file!="physics_cloth_config.json" && !effectFile(file)) {
         auto const& version=data.at("version");
         require(version.is_number_integer() && (version==1 || (file=="liquids.json" && version==2)),
                 "unknown settings version");
@@ -72,15 +80,21 @@ inline double fieldValue(Option const& option,Json const& data) {
         return control.decode(data.value("breakable",false) ? 6 : 0);
     if(!data.contains(path)) {
         auto file=std::string_view(option.file);
-        require(file=="mobs.json" || file=="projectiles.json" || file=="item-depths.json" ||
+        require(file=="mobs.json" || file=="projectiles.json" || file=="item-depths.json" || effectFile(file) ||
                 file=="physics_cloth_config.json" || file==dynamic_blocks::config::nativeFile || option.path=="/client/soundVolume"sv,
                 "missing required field");
         return control.initial;
     }
     auto const& v=data.at(path);
+    if(option.path=="/smokeMode"sv) {
+        for(size_t i=0;i<std::size(smokeModes);++i)
+            if(v==smokeModes[i]) return double(i);
+        throw std::invalid_argument("invalid smoke mode");
+    }
     if(control.kind==Kind::Toggle) return v.get<bool>() ? 1 : 0;
     require(control.kind==Kind::Slider ? v.is_number() : v.is_number_integer(),"wrong numeric type");
     double n=control.decode(v.get<double>());
+    if(effectFile(option.file)) require(control.accepts(n),"invalid effect setting");
     require(std::isfinite(n) && (control.kind!=Kind::Choice || control.accepts(n)),"invalid choice");
     return n;
 }
@@ -89,14 +103,15 @@ inline void edit(Json& data,Option const& option,double value) {
     auto const& control=option.control;
     require(control.accepts(value),"invalid menu value");
     auto& field=data[Json::json_pointer(option.path)];
-    if(control.kind==Kind::Toggle) field=value!=0;
+    if(option.path=="/smokeMode"sv) field=smokeModes[size_t(value)];
+    else if(control.kind==Kind::Toggle) field=value!=0;
     else if(control.kind==Kind::Slider) field=value;
     else field=int64_t(control.encode(value));
 }
 
 // Keep the original bytes until commit. A concurrently edited or removed file wins.
 inline void replaceFile(fs::path const& path,std::string const& original,std::string const& updated) {
-    require(updated.size()<=16*1024*1024,"settings exceed size limit");
+    require(updated.size()<=menuFileLimit(path),"settings exceed size limit");
     auto folder=path;
     folder+=".menu-tmp";
     require(fs::create_directory(folder),"settings write already in progress");
@@ -119,7 +134,7 @@ inline void replaceFile(fs::path const& path,std::string const& original,std::st
 }
 
 inline Json menuDocument(std::string_view file,std::string const& bytes) {
-    if(!bytes.empty()) return Json::parse(bytes,nullptr,true,file!=dynamic_blocks::config::nativeFile);
+    if(!bytes.empty()) return Json::parse(bytes,nullptr,true,file!=dynamic_blocks::config::nativeFile && !effectFile(file));
     if(file==dynamic_blocks::config::nativeFile)
         return dynamic_blocks::config::document(dynamic_blocks::defaults());
     return Json::object();
@@ -164,7 +179,7 @@ struct Store {
             try {
                 if(file=="projectiles.json") {
                     if(!fs::is_regular_file(dir/"projectiles.bin")) continue;
-                } else if(file!=dynamic_blocks::config::nativeFile && !fs::exists(dir/file)) continue;
+                } else if(file!=dynamic_blocks::config::nativeFile && !effectFile(file) && !fs::exists(dir/file)) continue;
                 if(file=="physics_cloth_config.json" && !fs::is_directory(dir/"cloth")) continue;
                 load(file,imported);
             } catch(std::exception const& e) {report(file,e.what());}

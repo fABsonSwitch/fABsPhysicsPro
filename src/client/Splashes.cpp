@@ -7,13 +7,16 @@
 #include "client/Wearables.h"
 #include "client/Vegetation.h"
 #include "client/SmokeClient.h"
+#include "client/FireClient.h"
 #include "client/Banners.h"
 #include "client/Leads.h"
 #include "client/Fishing.h"
 #include "client/PhysicsMenu.h"
+#include "client/PhysicsControls.h"
 #include "LiveSettings.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisAudio.h"
+#include "client/BlockDebrisEffectsClient.h"
 #include "client/BlockDebrisGrabInput.h"
 #include "client/BlockDebrisWindClient.h"
 #include "client/WeatherParticles.h"
@@ -135,6 +138,7 @@ uint64_t droplets{},collisions{},unavailablePaths{};
 debris::Client blocksClient;
 debris::grab::WithGrab<debris::sound::ClientFeedback> blockAudio;
 debris::grab::GrabInput grabInput;
+debris::effects::Timeline blockEffects;
 uint64_t windApplied{},windSheltered{},windUnavailable{},windLimited{},windWoken{};
 struct SplashAudioStats {
     unsigned requests{},muted{},outOfRange{},delayed{},started{},failed{};
@@ -320,6 +324,8 @@ void movementRipples(Actor& actor, bool boat, bool airborne, Vector const* recov
 
 void onTick(ll::event::ClientLevelTickEvent& event) {
     std::lock_guard lock(sceneGuard);
+    bool const gameplay=controls::poll(event.level());
+    controls::Tick timings;
     if(logViews) viewSample.poll();
     menu::Changes changes;
     if(menu::take(changes)) {
@@ -367,6 +373,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     if(snowEnabled) snowChanges.apply(reinterpret_cast<uintptr_t>(snowDimension));
     bool const sampleSnow=snowEnabled && tracks.begin(reinterpret_cast<uintptr_t>(snowDimension),eye,settings.snow);
     if (snowEnabled && !sampleSnow && tracks.collect(snowFrame)) publishSnow(snowFrame);
+    timings.begin();
     if (camera && (settings.weather.weatherParticles || settings.weather.windPhysics || settings.windVolume>0.f)) {
         auto client=ll::service::getClientInstance();
         auto* local=client && weatherRenderer ? client->getLocalPlayer() : nullptr;
@@ -396,9 +403,15 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     if (settings.replaceStockPrecipitation)
         updatePrecipitationGate(dimensionHere, settings.surface.nativePrecipitation &&
             settings.weather.weatherParticles && weatherScene.liveCount() > 0);
+    timings.end(controls::Weather);
+    timings.begin();
     std::vector<debris::WaterEntry> blockSpray;
     LocalPlayer* renderOwner=nullptr;
     if(blocksActive) {
+        if(auto key=controls::takeGrab();key>=0) {
+            if(!grabInput.disable(blockAudio.joint) || !grabInput.enable(key))
+                ll::mod::NativeMod::current()->getLogger().warn("Debris grab rebind unavailable. Restart to retry.");
+        }
         auto client=ll::service::getClientInstance();
         auto* local=client ? client->getLocalPlayer() : nullptr;
         if(local && &local->getLevel()==&level) {
@@ -408,15 +421,20 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             debris::Vec const fallback{playerEye.x,playerEye.y,playerEye.z};
             if(!from.valid() || (from-fallback).sq()>64.) from=fallback;
             blockAudio.beginAt(from,reinterpret_cast<std::uintptr_t>(dimensionHere),settings.blocks->soundVolume);
-            grabInput.sample(*local,blockAudio.joint,blocksClient.world.bodies());
+            if(gameplay) grabInput.sample(*local,blockAudio.joint,blocksClient.world.bodies());
+            else grabInput.reset(blockAudio.joint);
             debris::wind::Tick blockStep(*local,dimensionHere,settings.weather,field,blockAudio);
+            blockEffects.begin(from,reinterpret_cast<std::uintptr_t>(dimensionHere));
+            debris::effects::Listener expiry(blockEffects,*settings.blocks,blockStep);
             auto stats=blocksClient.tick(*local,*settings.blocks,[&](debris::Impact hit) {
                 if(!settings.oceanPhysics || !dimensionHere || &local->getDimension()!=dimensionHere) return;
                 auto e=debris::waterEntry(hit,blocksClient.world.bodies(),settings.surface.oceanRipples,particlesEnabled);
                 if(e.ripple) weatherScene.addImpulse(*e.ripple);
                 if(e.splash.count) scheduleSplash(ImpactKind::Entry,e.splash,e.position,0.,eye);
                 if(e.spray) blockSpray.push_back(e);
-            },&blockStep,settings.oceanPhysics && settings.pack.tickClock);
+            },&expiry,settings.oceanPhysics && settings.pack.tickClock);
+            debris::effects::ClientSink effectSink{local->getLevel()};
+            blockEffects.flush(effectSink);
             auto const id=unsigned(int(local->getDimensionId()));
             if(id<perDimension.size() && (stats.live || stats.spawn.spawned || stats.motion.retired)) {
                 auto& total=perDimension[id];
@@ -450,16 +468,25 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             renderOwner=local;
         } else {
             blockAudio.reset();
+            blockEffects.reset();
             grabInput.reset(blockAudio.joint);
             debris::clearRender();
         }
     }
+    timings.end(controls::Debris);
     auto publishBlocks=[&]{
         if(renderOwner) debris::publishRender(*renderOwner,blocksClient.world.bodies(),settings.blocks.get(),
                                              settings.pack.tickClock && settings.pack.triangles);
     };
+    timings.begin();
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
                    settings.pack.tickClock && settings.pack.liquid);
+    timings.end(controls::Liquid);
+    if(timings.active) {
+        timings.sample.bodies=blocksClient.world.bodies().size();
+        timings.sample.weather=weatherScene.liveCount();
+        timings.sample.grabbing=blockAudio.joint.id()!=0;
+    }
     bool const scan=settings.oceanPhysics || settings.debris.sprintingPhysicsParticles || sampleSnow;
     bool const plants=vegetation::active();
     auto actors=(scan || plants || smoke::active() || leads::active() || fishing::active() || throwable::active())?level.getRuntimeActorList():std::vector<Actor*>{};
@@ -467,7 +494,12 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     if(auto game=ll::service::getClientInstance()) {
         if(auto* owner=game->getLocalPlayer();owner && &owner->getLevel()==&level) {
             if(leads::active())leads::tick(*owner,dimensionHere,settings.weather,field,actors);
-            if(smoke::active()) {smoke::tick(*owner,dimensionHere,settings.weather,field,actors);smokeTick=true;}
+            if(smoke::active()) {
+                timings.begin();
+                smoke::tick(*owner,dimensionHere,settings.weather,field,actors,blocksClient.world.bodies());
+                timings.end(controls::Smoke);
+                smokeTick=true;
+            }
             if(plants) {vegetation::tick(*owner,dimensionHere,settings.weather,field,actors);plantTick=true;}
             if(fishing::active())fishing::tick(*owner,dimensionHere,settings.weather,field,actors);
         }
@@ -681,6 +713,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    controls::reset();
     viewSample={};
     fishing::reset();
     leads::reset();
@@ -801,6 +834,13 @@ void resetScene() {
     grabInput.reset(blockAudio.joint);
     blockAudio.reset();
     blockAudio.stats={};
+    auto const& expiry=blockEffects.stats;
+    if(expiry.bodies || expiry.unavailable) ll::mod::NativeMod::current()->getLogger().info(
+        "Block expiry bodies {} rows {} passed {} unsupported {} particles {} limited {} delayed {} played {} unavailable {}",
+        expiry.bodies,expiry.rows,expiry.passed,expiry.unsupported,expiry.particles,expiry.limited,expiry.delayed,
+        expiry.played,expiry.unavailable);
+    blockEffects.reset();
+    blockEffects.stats={};
     if(splashAudio.requests) ll::mod::NativeMod::current()->getLogger().info(
         "Splash audio requests {} muted or invalid {} out of range {} delayed {} started {} failed {}",
         splashAudio.requests,splashAudio.muted,splashAudio.outOfRange,splashAudio.delayed,
@@ -874,15 +914,21 @@ bool startEffects(ClientEffects config) {
             ll::mod::NativeMod::current()->getLogger().warn("Block rendering unavailable");
         }
     }
-    if(subscription && !smoke::start(ll::mod::NativeMod::current()->getConfigDir()/"smoke.json"))
-        ll::mod::NativeMod::current()->getLogger().warn("Pixel smoke unavailable. Keeping stock particles.");
+    if(subscription) controls::start(ll::mod::NativeMod::current()->getConfigDir(),
+                                    config.blocks?config.blocks->grabKeyCode:0,blocksActive);
+    if(subscription && !flames::start(ll::mod::NativeMod::current()->getConfigDir()/"fire.json"))
+        ll::mod::NativeMod::current()->getLogger().warn("Custom fire unavailable. Keeping stock effects.");
+    if(subscription && (!debris::enableRender(debris::RenderMode::Atlas) ||
+        !smoke::start(ll::mod::NativeMod::current()->getConfigDir()/"smoke.json")))
+        ll::mod::NativeMod::current()->getLogger().warn("Smoke unavailable. Keeping stock particles.");
     if(subscription && !liquid::start(config.liquidSettings))
         ll::mod::NativeMod::current()->getLogger().warn("Liquid source input is only partially available");
     return subscription != nullptr;
 }
 
 bool stopEffects() {
-    if(!smoke::stop()) return false;
+    if(!controls::stop()) return false;
+    if(!smoke::stop() || !flames::stop()) return false;
     if(!stopSnowCameraClip()) return false;
     if(!grabInput.disable(blockAudio.joint)) return false;
     if(!debris::disableRender() || !blocksClient.disable()) return false;

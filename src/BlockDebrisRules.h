@@ -1,5 +1,6 @@
 #pragma once
 #include "BlockDebris.h"
+#include "BlockDebrisEffects.h"
 #include <map>
 #include <functional>
 
@@ -52,6 +53,7 @@ struct RuleBook {
     Settings settings{};
     int64_t mainAnimation=-1;
     std::map<int64_t,Animation> animations;
+    std::map<int64_t,std::vector<effects::Row>> effects;
     std::map<std::string,BlockRule,std::less<>> blocks;
     std::map<std::string,std::string,std::less<>> aliases;
     bool stockParticles=false,cracks=true,serverParticles=true;
@@ -82,7 +84,7 @@ struct RuleBook {
     double duration(std::string_view key,double unit) const {
         auto rule=resolve(lookup(key).rule,settings);
         if(rule.mode==Mode::Off || !std::isfinite(unit)) return 0;
-        return std::max<double>(animation(key).speed,rule.lifetime+std::clamp(unit,0.,1.)*rule.variance);
+        return sampledLife(rule,std::clamp(unit,0.,1.),animation(key).speed);
     }
     void apply(Settings& target) const {
         bool enabled=target.enabled;

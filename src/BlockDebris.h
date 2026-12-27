@@ -29,6 +29,7 @@ struct Break {
     Rule rule{};
     uint32_t data{};
     std::optional<double> despawn{};
+    bool flammable{};
 };
 inline Rule resolve(Rule rule,Settings const& config) {
     if(rule.mode==Mode::MainRule) rule.mode=config.main.mode;
@@ -39,6 +40,11 @@ inline Rule resolve(Rule rule,Settings const& config) {
        !(rule.lifetime>=0 && rule.lifetime<=100 && rule.variance>=0 && rule.variance<=30) ||
        rule.mode==Mode::MainRule || unsigned(rule.mode)>5) rule.mode=Mode::Off;
     return rule;
+}
+// PhysicsWorld.calculateLifetime evaluates the block's two operands as floats.
+inline double sampledLife(Rule const& rule,double unit,double speed) {
+    float const extra=float(unit)*float(rule.variance);
+    return std::max(speed,double(float(rule.lifetime)+extra));
 }
 inline bool inRange(Vec eye,Vec block,double range) {
     return eye.valid() && block.valid() && range>0 &&
@@ -72,6 +78,7 @@ struct Body {
     unsigned still{};
     bool wet=false,sleeping=false,transientParticle=false,sprintParticle=false;
     uint64_t lastSoundNs{};
+    bool flammable{};
     double volume() const {return collision->volume*size.x*size.y*size.z;}
     double mass() const {return .1*volume();}
     double scale() const {return despawn>0 ? std::clamp(life/despawn,0.,1.) : 1.;}
@@ -103,6 +110,7 @@ struct StepEvents {
     virtual ~StepEvents()=default;
     virtual void drive(std::span<Body>,double) {}
     virtual void contact(Body&,Body*,Vec,Vec,double) {}
+    virtual void expired(Body const&) {}
     virtual void finishStep() {}
 };
 struct Stats {
@@ -140,9 +148,9 @@ class World {
         if(active.size()>=std::min(config.maxObjects,hardLimit)) {++result.limited;return;}
         auto& b=active.emplace_back();
         b.collision=collision ? collision : shape;
-        b.name=source.name;b.data=source.data;b.shape=shape;b.size=size;b.mode=rule.mode;b.id=++sequence;
+        b.flammable=source.flammable;b.name=source.name;b.data=source.data;b.shape=shape;b.size=size;b.mode=rule.mode;b.id=++sequence;
         b.despawn=std::clamp(source.despawn.value_or(config.despawn),0.,100.);
-        b.duration=b.life=std::max(b.despawn,rule.lifetime+rng.unit()*rule.variance);
+        b.duration=b.life=sampledLife(rule,rng.unit(),b.despawn);
         b.position=b.previous=p;
         Vec dir{rng.unit()-.5,rng.unit()-.5,rng.unit()-.5};
         if(rule.mode==Mode::Particles) {
@@ -373,7 +381,10 @@ public:
             ++result.steps;
             for(auto& b:active) {
                 b.life-=dt;
-                if(b.life<=1.e-10) {++result.retired;continue;}
+                if(b.life<=1.e-10) {
+                    if(events) events->expired(b);
+                    ++result.retired;continue;
+                }
                 b.previous=b.position;b.prior=b.rotation;
                 auto f=scene.fluid(b.position);
                 bool wet=f.wave ? f.wave->y>=0 : f.wet;

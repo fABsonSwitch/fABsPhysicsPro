@@ -1,0 +1,301 @@
+#pragma once
+#include "Smoke.h"
+#include <map>
+
+namespace physics_pro::flames {
+using debris::Vec;
+using smoke::Source;
+using smoke::Kind;
+
+struct Settings {
+    bool fireVfx=true,mobFireVfx=true,fireSmokeParticles=false,firePhysicsRigidBodiesV2=true;
+    int fireParticleLimit=100000;
+    float fireParticleAmount=.6f,mobFireParticleAmount=2.4f,fireParticleScale=1.f;
+    float fireOpacityPower=1.f,fireEmissionPower=3.f,smokeEmberParticlesAmount=1.f;
+    bool valid() const {
+        return fireParticleLimit>=1 && fireParticleLimit<=250000 &&
+            fireParticleAmount>=0 && fireParticleAmount<=4 && mobFireParticleAmount>=0 && mobFireParticleAmount<=8 &&
+            fireParticleScale>=.25f && fireParticleScale<=4 && fireOpacityPower>=.05f && fireOpacityPower<=4 &&
+            fireEmissionPower>=0 && fireEmissionPower<=8 && smokeEmberParticlesAmount>=0 && smokeEmberParticlesAmount<=3;
+    }
+    size_t limit() const {return size_t(std::clamp(fireParticleLimit,1,4096));}
+    bool burnsBodies() const {return fireVfx && firePhysicsRigidBodiesV2;}
+    bool enabled() const {return fireVfx || mobFireVfx || smokeEmberParticlesAmount>0;}
+};
+
+enum class Type : uint8_t { Flame,Long,Spark,Slow,Ember,Puff };
+inline bool flame(Type t) {return t==Type::Flame || t==Type::Long;}
+inline float random(uint32_t seed,uint32_t lane) {
+    uint32_t n=seed*1664525u+lane*1013904223u;
+    n^=n>>16;
+    return float(n*2246822519u+3266489917u)/4294967296.f;
+}
+inline double smooth(double n) {
+    n=std::clamp(n,0.,1.);
+    return n*n*(3-2*n);
+}
+inline double opacity(Type t,double ratio,bool actor) {
+    if(t==Type::Ember || t==Type::Puff) return smooth(ratio*8.)*smooth((1-ratio)*3.);
+    double const enter=(flame(t)?.30:.12)/(actor?3.77:1.);
+    double const exit=(flame(t)?.70:.32)/(actor?3.55:1.);
+    return (flame(t)?.9899:1.)*std::min(smooth(ratio/enter),smooth((1.-ratio)/exit));
+}
+
+struct Key {
+    Kind kind;
+    uint64_t id;
+    int x,y,z;
+    auto operator<=>(Key const&) const=default;
+};
+struct Particle {
+    Key owner{};
+    Vec old,p,v,rise,outward;
+    Type type{};
+    uint32_t seed{};
+    float speed{},width{},height{},phase{},noise{},fuel{},life{},age{},priorAge{};
+    bool soul{},actor{};
+    double convPhase{};
+};
+struct Emitter {
+    std::array<float,4> carry{};
+    std::array<unsigned,4> count{};
+    float fuel=.8f;
+    unsigned last{};
+};
+inline Key key(Source const& s,uint64_t id) {
+    if(id) return {s.kind,id,0,0,0};
+    return {s.kind,0,int(std::floor(s.p.x)),int(std::floor(s.p.y)),int(std::floor(s.p.z))};
+}
+inline Vec halfSize(Source const& s) {
+    Vec h=s.halfExtents;
+    if(h.valid() && h.x>0 && h.y>0 && h.z>0 && h.sq()<256.) return h;
+    return {.3,.8,.3};
+}
+inline Vec convection(double time,double q) {
+    return {.2*std::sin(time*.78+q)+.1*std::sin(time*.31+q*1.77),0,
+            .2*std::sin(time*.69+q*1.37)+.1*std::sin(time*.27+q*.63)};
+}
+
+inline Vec emberCurl(Particle const& p,double ticks) {
+    auto const a=smoke::mix(p.seed^0x9e3779b9u),b=smoke::mix(a^0x7f4a7c15u);
+    auto phase=[](uint32_t q){return (q&1023u)*.006135923151542565;};
+    double const rate=1.1*(.75+.6*smoke::hash(p.seed^0x13579bdfu));
+    double const t=(ticks+p.age*20.)*.06;
+    auto wave=[&](double x,double factor,double f,uint32_t q) {
+        double const k=rate*factor;
+        return std::cos(x*k+t*f+phase(q))*k;
+    };
+    Vec curl{wave(p.p.y,.89,.91,b>>20)-wave(p.p.z,.93,.97,a>>20),
+             .45*(wave(p.p.z,1.13,1.21,a>>10)-wave(p.p.x,1.11,1.09,b>>10)),
+             wave(p.p.x,1.07,1.17,b)-wave(p.p.y,1.,1.,a)};
+    double const pulse=.5+.5*std::sin(t*.55+phase(a>>20));
+    return curl*(.00825*(.7+.8*smoke::hash(p.seed^0x2468ace0u))*(1.+pulse*pulse*.22)*smooth(p.age/.15));
+}
+
+inline void advance(Particle& p,double dt,double time,bool ceiling) {
+    if(flame(p.type)) {
+        double const pulse=std::sin(time*1.05+p.phase*.61);
+        auto goal=(ceiling?p.outward:p.rise)*p.speed;
+        goal.y*=1.+.1*pulse;
+        if(!p.actor) goal=goal+convection(time,p.convPhase)*(.42+.12*pulse);
+        p.v=p.v+(goal-p.v)*(1.-std::exp(-5.5*dt));
+    } else {
+        bool const slow=p.type==Type::Slow;
+        double const f=time*(slow?2.8:6.8)+p.phase;
+        Vec const change{std::sin(f*1.17+p.noise*23)+.45*std::cos(f*2.03+p.noise*11),
+                         slow?.06:.2+.12*std::sin(f*1.43+p.noise*7),
+                         std::cos(f*.93+p.noise*17)+.45*std::sin(f*1.71+p.noise*29)};
+        p.v=(p.v+change*((slow?.55:1.85)*dt))*std::exp((slow?-.55:-.3)*dt);
+    }
+    p.p=p.p+p.v*dt;
+}
+
+struct FrameSprite {
+    Vec center,color;
+    double width,height,alpha;
+    unsigned tile;
+};
+inline double tone(double x) {
+    return std::clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.);
+}
+inline FrameSprite appearance(Particle const& p,Settings const& cfg,double partial) {
+    partial=std::clamp(partial,0.,1.);
+    double const age=p.priorAge+(p.age-p.priorAge)*partial;
+    double const ratio=age/p.life;
+    auto point=p.old+(p.p-p.old)*partial;
+    double alpha=opacity(p.type,ratio,p.actor);
+    if(p.type==Type::Puff) {
+        double const size=.12+.38*ratio;
+        return {point,{.32,.31,.30},size,size,.63*alpha,66};
+    }
+    double const scale=cfg.fireParticleScale*(p.actor?1.31:1.);
+    bool const isFlame=flame(p.type);
+    if(isFlame) {
+        alpha=std::clamp(alpha*(.78+.27*p.fuel),0.,1.);
+        alpha=std::pow(1.-std::pow(1.-alpha*.135,12.),double(cfg.fireOpacityPower))*.31;
+    }
+    if(p.type==Type::Long) point.y+=.375*scale;
+    double const heat=std::clamp(1.-ratio+.18*p.noise,0.,1.);
+    Vec color=p.soul?Vec{.05+.12*heat,.8,1.}:Vec{1.,.14+.42*heat,.012+.11*heat*heat};
+    if(p.type==Type::Ember) {
+        double const hot=p.noise*p.noise*p.noise;
+        color={1.,(120+125*hot)/255.,hot};
+    }
+    double const gain=cfg.fireEmissionPower*(isFlame?.57:.85)*(.55+.45*heat);
+    color={tone(color.x*gain),tone(color.y*gain),tone(color.z*gain)};
+    unsigned const tile=isFlame?(unsigned(p.phase+35.*age)&63u):(p.type==Type::Ember?65u:64u);
+    return {point,color,p.width*scale,p.height*scale,std::min(.999,alpha),tile};
+}
+
+class Domain {
+    std::map<Key,Emitter> active;
+    std::vector<Particle> particles_;
+    uint32_t serial=1;
+    unsigned ticks=0;
+    double time=0;
+    void emit(Type type,Source const& src,float fuel,double phase,Emitter& owner) {
+        if(particles_.size()>=settings.limit()) return;
+        Particle p;
+        p.type=type;p.seed=serial++;p.soul=src.kind==Kind::SoulFire;
+        p.actor=src.kind==Kind::BurningActor || src.kind==Kind::BurningBody;
+        if(src.kind==Kind::BurningBody) p.soul=src.soul;
+        p.owner=key(src,p.actor?src.emitterId:0);
+        p.fuel=fuel;p.convPhase=phase;
+        auto r=[&](unsigned lane){return random(p.seed,lane);};
+        unsigned const lane=unsigned(type)*11u;
+        Vec normal{0,1,0};
+        double const offset=flame(type)?.025:(type==Type::Spark?.055:.07);
+        Vec motion{};
+        float size=1.f;
+        if(p.actor) {
+            auto const h=halfSize(src);
+            double const angle=r(1)*6.283185307;
+            normal={std::cos(angle),0,std::sin(angle)};
+            p.p=src.p+Vec{normal.x*(h.x+.12),(r(2)*2.-1.)*h.y,normal.z*(h.z+.12)};
+            motion=Vec{src.velocity.x,0,src.velocity.z}*20.;
+            if(!motion.valid()) motion={};
+            if(motion.sq()>400) motion=motion.unit()*20.;
+            size=float(std::clamp((h.x+h.y+h.z)*.45,.5,1.));
+        } else p.p=src.p+Vec{r(lane+1),offset+.03,r(lane+2)};
+        if(flame(type)) {
+            bool const tall=type==Type::Long;
+            p.speed=tall?.55f+.5f*r(5):.72f*(.75f+.5f*r(4));
+            double const angle=r(tall?10:9)*6.283185307;
+            Vec const radial{std::cos(angle),0,std::sin(angle)};
+            auto const lean=motion.unit()*std::min(.42,.14*std::sqrt(motion.sq()));
+            p.rise=(radial*.16+Vec{0,1,0}+(p.actor?normal*.08:Vec{})-lean).unit();
+            p.outward=(radial*(p.actor?.6:.84)+(p.actor?normal*.4:Vec{})+Vec{0,.32,0}).unit();
+            p.v=p.rise*p.speed;
+            p.life=1.5f+.5f*r(tall?6:5);
+            float const factor=(1+.6f*r(tall?9:8))*(p.actor?size:.84f+.26f*fuel);
+            p.width=1.2f*factor;p.height=(tall?3.f:1.8f)*factor;
+            p.phase=64*r(tall?7:6);p.noise=r(tall?8:7);
+        } else if(type==Type::Spark || type==Type::Slow) {
+            bool const slow=type==Type::Slow;
+            double const scatter=slow?.65:1.2;
+            p.v=normal*(slow?.35+.37*r(7):1.1+.95*r(7))+
+                Vec{(r(4)-.5)*scatter,slow?.42:.94,(r(6)-.5)*scatter}-motion*.1;
+            p.life=slow?1.2f+1.2f*r(8):.48f+.57f*r(8);
+            p.width=(slow?.052f:.034f)*(1+.6f*r(9))*size;
+            p.height=(slow?.145f:.118f)*(1+.6f*r(9))*size;
+            p.phase=r(10)*6.2831855f;p.noise=r(11);
+        } else {
+            p.p=src.p+Vec{.35+.3*r(1),.35+.4*r(2),.35+.3*r(3)};
+            p.life=float(20+p.seed%40)*.05f;p.noise=r(4);
+            p.v=Vec{(r(5)-.5)*.3,.181,(r(6)-.5)*.3};
+            p.width=p.height=.14f;
+        }
+        if(p.actor) p.life*=.66f;
+        if(unsigned(type)<4) ++owner.count[unsigned(type)];
+        p.old=p.p;
+        particles_.push_back(p);
+        ++spawned[unsigned(type)];
+    }
+
+public:
+    Settings settings;
+    std::array<uint64_t,6> spawned{};
+    std::span<Particle const> particles() const {return particles_;}
+    void clear() {active.clear();particles_.clear();spawned={};serial=1;ticks=0;time=0;}
+    template<class Solid>
+    void tick(Vec eye,std::span<Source const> sources,smoke::Settings const& smokeCfg,bool nether,Solid solid) {
+        if(!smoke::valid(eye) || !settings.valid() || !settings.enabled()) {clear();return;}
+        double const range=std::max(8.,double(smokeCfg.smokePhysicsRange))+4.;
+        ++ticks;
+        for(auto& p:particles_) {p.old=p.p;p.priorAge=p.age;}
+        // Two 25 ms input steps preserve the 1.69 time scale below Java's 50 ms clamp.
+        constexpr double dt=.025*1.69;
+        auto const simulating=smokeCfg.runs(nether);
+        for(unsigned j=0;j<2;++j) {
+            time+=dt;
+            auto expired=[&](Particle& p){
+                bool const extra=p.type==Type::Ember || p.type==Type::Puff;
+                if(extra && j) return false;
+                p.age+=extra?.05f:float(dt);
+                if(p.age>=p.life || !smoke::valid(p.p) || (p.p-eye).sq()>range*range) return true;
+                if(extra) {
+                    if(p.type==Type::Ember) {
+                        p.v.y+=.003;
+                        p.v=p.v+emberCurl(p,ticks);
+                        p.p=p.p+p.v;
+                        p.v=p.v.times({.999,.98,.999});
+                    } else p.p=p.p+p.v*.5;
+                } else advance(p,dt,time,flame(p.type) && solid(p.p+Vec{0,.3,0}));
+                return !smoke::valid(p.p) || (!flame(p.type) && solid(p.p));
+            };
+            std::erase_if(particles_,[&](Particle& p){
+                if(!expired(p)) return false;
+                if(unsigned(p.type)<4) {
+                    auto found=active.find(p.owner);
+                    if(found!=active.end()) {
+                        auto& count=found->second.count[unsigned(p.type)];
+                        if(count) --count;
+                    }
+                }
+                return true;
+            });
+            size_t admitted=0;
+            for(auto const& s:sources) {
+                bool const body=s.kind==Kind::BurningBody;
+                bool const actor=body || s.kind==Kind::BurningActor;
+                if((body?!settings.burnsBodies():(actor?!settings.mobFireVfx:!smoke::fire(s.kind))) ||
+                   !smoke::valid(s.p) || (s.p-eye).sq()>=range*range) continue;
+                if(++admitted>256) break;
+                auto const id=key(s,actor?s.emitterId:0);
+                auto& e=active[id];
+                double const phase=s.p.x*.73+s.p.y*1.17+s.p.z*.43+1.91;
+                bool const fresh=!e.last || ticks-e.last>1;
+                if(!actor && (fresh || (j==0 && ticks%3==0))) {
+                    auto c=s.p+Vec{.5,.5,.5};
+                    int const free=4-int(solid(c+Vec{1,0,0}))-int(solid(c-Vec{1,0,0}))-
+                                     int(solid(c+Vec{0,0,1}))-int(solid(c-Vec{0,0,1}));
+                    double const target=std::clamp(.60+.085*free+.07*std::sin(time*.58+phase),.22,1.);
+                    e.fuel+=float((target-e.fuel)*(1.-std::exp(-2.4*(fresh?1.:dt*6))));
+                }
+                e.last=ticks;
+                auto spawn=[&](Type type){emit(type,s,e.fuel,phase,e);};
+                if(!actor && simulating && smokeCfg.volumetric() && settings.smokeEmberParticlesAmount>0 &&
+                   random(serial++,17)<smokeCfg.smokeVolumeFire*.35f*settings.smokeEmberParticlesAmount)
+                    spawn(Type::Ember);
+                if(!actor && !settings.fireVfx) continue;
+                if(!actor && !simulating && settings.fireSmokeParticles && !j && random(serial++,18)<.18f)
+                    spawn(Type::Puff);
+                constexpr float initial[]={16,16,3,1};
+                constexpr float rates[]={20,20,4,1.2f};
+                constexpr float actorRates[]={4,3,.8f,.25f};
+                for(unsigned k=0;k<4;++k) {
+                    float const amount=actor?settings.mobFireParticleAmount:settings.fireParticleAmount;
+                    if(fresh && !actor)
+                        for(int n=int(std::round(initial[k]*amount));n>0;--n) spawn(Type(k));
+                    e.carry[k]+=float(dt)*amount*(actor?actorRates[k]:rates[k]);
+                    auto const count=unsigned(e.carry[k]);
+                    e.carry[k]-=float(count);
+                    constexpr unsigned caps[]={43,43,12,6};
+                    for(unsigned n=0;n<count && (actor || e.count[k]<caps[k]);++n) spawn(Type(k));
+                }
+            }
+        }
+        std::erase_if(active,[&](auto const& pair){return pair.second.last!=ticks && pair.second.count==std::array<unsigned,4>{};});
+    }
+};
+}

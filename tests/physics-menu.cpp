@@ -39,7 +39,19 @@ static void schema() {
             if(c.skip>=0) assert(!c.accepts(c.decode(c.skip)));
         }
     }
-    assert(tabs.size()==11 && mobType.encode(5)==6 && mobType.encode(6)==7);
+    assert(tabs.size()==15 && mobType.encode(5)==6 && mobType.encode(6)==7);
+    size_t smokeCount=0;
+    for(size_t i=0;i<std::size(options);++i) {
+        auto const& option=options[i];
+        if(std::string_view(option.file)!="smoke.json") continue;
+        assert(!live(i));
+        ++smokeCount;
+        if(std::string_view(option.path)=="/smokeMode") {
+            assert(option.control.kind==Kind::Choice && option.control.initial==1);
+            assert(option.control.high+1==std::size(smokeModes));
+        }
+    }
+    assert(smokeCount==31);
     assert(impact.initial==1 && volume.initial==1);
     auto liquid=[](std::string_view field) {
         for(auto const& spec:options)
@@ -61,6 +73,81 @@ static size_t indexOf(std::string_view file,std::string_view path) {
         if(file==options[i].file && path==options[i].path) return i;
     throw std::logic_error("option missing");
 }
+
+static void smokeSettings(fs::path const& dir) {
+    auto const path=dir/"smoke.json";
+    auto write=[&](Json const& json) {
+        std::ofstream out(path,std::ios::binary);
+        out<<json.dump();
+        out.close();
+        assert(out);
+    };
+    auto read=[&]{return Json::parse(contents(path));};
+    std::vector<std::string> errors;
+    auto report=[&](std::string_view file,char const*){errors.emplace_back(file);};
+    Store store;
+    store.open(dir,report);
+    Json defaults={
+        {"smokeMode","PIXELATED"},{"smokeInNether",false},{"smokeParticleLimit",6000},
+        {"smokeDensity",.9},{"smokePhysicsRange",100},{"smokeFire",.3},{"smokeCampfire",.3},
+        {"smokeBlaze",0},{"smokeOther",1},{"particleLifetimeSmoke",60},{"particleLifetimeVarianceSmoke",15},
+        {"pixelSmokeDespawnTime",0},{"pixelSmokeDespawnTimeVariance",2.5},
+        {"smokeColorRed",.56},{"smokeColorGreen",.56},{"smokeColorBlue",.56},
+        {"smokeDenseColorRed",.364},{"smokeDenseColorGreen",.364},{"smokeDenseColorBlue",.364},
+        {"smokeVolumeColorRed",.2},{"smokeVolumeColorGreen",.175},{"smokeVolumeColorBlue",.15},
+        {"smokeVolumeFire",.25},{"smokeVolumeBaseScale",.85},{"smokeVolumeShadowStrength",.5},
+        {"smokeVolumeShadow",true},{"smokeVolumeQuality2",2},{"particleLifetimeSmokeVolumetric",60},
+        {"particleLifetimeVarianceSmokeVolumetric",15},{"particleDespawnTimeSmokeVolumetric",0},
+        {"particleDespawnTimeVarianceSmokeVolumetric",2.5}
+    };
+    assert(errors.empty() && store.save(report)==0 && !fs::exists(path));
+    auto mode=indexOf("smoke.json","/smokeMode");
+    for(auto const& [key,value]:defaults.items()) {
+        auto i=indexOf("smoke.json","/"+key);
+        auto const& field=store.fields[i];
+        assert(field.visible && !field.dirty() && field.value==options[i].control.initial);
+        Json out=Json::object();
+        edit(out,options[i],field.value);
+        assert(out.at(key)==value);
+    }
+    store.fields[mode].value=0;
+    assert(store.save(report)==1 && read().size()==1 && read().at("smokeMode")=="OFF");
+    auto custom=read();
+    custom["future"]={{"version",8}};
+    custom["smokeVolumeQuality"]=1;
+    write(custom);
+    store.open(dir,report);
+    assert(store.fields[mode].value==0 && store.fields[indexOf("smoke.json","/smokeVolumeQuality2")].value==2);
+    for(auto const& [key,value]:defaults.items()) {
+        auto i=indexOf("smoke.json","/"+key);
+        auto const& c=options[i].control;
+        store.fields[i].value=(c.initial==c.high ? c.low : c.high);
+    }
+    assert(store.save(report)==1 && read().at("smokeMode")=="VOLUMETRIC");
+    store.open(dir,report);
+    assert(errors.empty() && store.fields[mode].value==2);
+    for(auto const& [key,value]:defaults.items()) {
+        auto i=indexOf("smoke.json","/"+key);
+        assert(store.fields[i].value!=options[i].control.initial);
+        store.fields[i].value=options[i].control.initial;
+    }
+    custom.update(defaults);
+    assert(store.save(report)==1 && read()==custom);
+    assert(read().at("smokeParticleLimit").is_number_integer() && read().at("smokeVolumeQuality2").is_number_integer());
+    for(auto const& invalid:std::vector<Json>{
+            {{"smokeMode","UNKNOWN"}},{{"smokeMode",1}},{{"smokeParticleLimit",40001}},
+            {{"smokeVolumeQuality2",1.5}},{{"smokeVolumeShadow",1}},{{"smokeVolumeColorBlue",2.01}},
+            {{"future",std::string(262144,'x')}}}) {
+        write(invalid);
+        errors.clear();
+        store.open(dir,report);
+        assert(errors==std::vector<std::string>{"smoke.json"} && !store.fields[mode].visible);
+        assert(store.save(report)==0 && fs::file_size(path)==invalid.dump().size());
+    }
+    fs::remove(path);
+    std::cout<<"Smoke defaults, modes, sparse saves, reset and validation checked\n";
+}
+
 static void persistence() {
     auto dir=fs::temp_directory_path()/("physics-menu-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     assert(fs::create_directory(dir));
@@ -182,6 +269,25 @@ static void persistence() {
     write("dynamic-blocks.json",profile);
     assert(store.save(report)==0 && editor.dirty && read("dynamic-blocks.json")==profile);
     fs::remove(path);
+    smokeSettings(dir);
+    errors.clear();
+    auto const body=indexOf("fire.json","/firePhysicsRigidBodiesV2");
+    auto const emission=indexOf("fire.json","/fireEmissionPower");
+    auto const maxFire=indexOf("fire.json","/fireParticleLimit");
+    store.open(dir,report);
+    assert(!fs::exists(dir/"fire.json") && store.fields[body].value==1);
+    assert(store.fields[maxFire].value==100000 && store.fields[emission].value==3);
+    store.fields[body].value=0;
+    assert(store.save(report)==1 && read("fire.json").at("firePhysicsRigidBodiesV2")==false);
+    write("fire.json",{{"firePhysicsRigidBodiesV2",false},{"extra",17}});
+    store.open(dir,report);
+    store.fields[emission].value=6.25;
+    assert(store.save(report)==1 && read("fire.json").at("extra")==17);
+    assert(read("fire.json").at("fireEmissionPower")==6.25 && errors.empty());
+    write("fire.json",{{"fireParticleLimit",0}});
+    store.open(dir,report);
+    assert(errors==std::vector<std::string>{"fire.json"} && !store.fields[maxFire].visible);
+    fs::remove(dir/"fire.json");
     assert(fs::remove(dir));
     std::cout<<"Menu persistence, rule priority and conflicts checked\n";
 }

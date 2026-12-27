@@ -1,0 +1,117 @@
+#include "Fire.h"
+#include <cassert>
+#include <iostream>
+#include <limits>
+
+using namespace physics_pro::flames;
+namespace smoke=physics_pro::smoke;
+
+int main() {
+    Settings cfg;
+    assert(cfg.valid() && cfg.limit()==4096 && cfg.fireParticleLimit==100000 && cfg.burnsBodies());
+    cfg.fireParticleLimit=0;
+    assert(!cfg.valid());
+    cfg.fireParticleLimit=250000;
+    cfg.fireOpacityPower=.05f;
+    cfg.fireEmissionPower=8;
+    cfg.fireParticleAmount=4;
+    cfg.mobFireParticleAmount=8;
+    cfg.fireParticleScale=.25f;
+    assert(cfg.valid());
+    cfg.fireEmissionPower=std::numeric_limits<float>::infinity();
+    assert(!cfg.valid());
+    assert(opacity(Type::Flame,0,false)==0 && opacity(Type::Spark,1,false)==0);
+    assert(std::abs(opacity(Type::Long,.3,false)-.9899)<1.e-6);
+    assert(opacity(Type::Flame,.1,true)>opacity(Type::Flame,.1,false));
+    assert(opacity(Type::Spark,.25,false)==1);
+    Domain world;
+    smoke::Settings air;
+    auto clear=[](Vec){return false;};
+    Source fire[]={{Kind::Fire,{0,0,0}}};
+    world.tick({},fire,air,false,clear);
+    assert(world.spawned[0]==11 && world.spawned[1]==11 && world.spawned[2]==2 && world.spawned[3]==1);
+    assert(world.particles().size()==25);
+    world.tick({},fire,air,false,clear);
+    assert(world.spawned[0]==12 && world.spawned[1]==12);
+    auto p=world.particles().front();
+    assert(p.p.y>p.old.y && p.speed>=.54 && p.speed<=.9 && p.life>=1.5 && p.life<=2);
+    auto sprite=appearance(p,world.settings,.5);
+    assert(sprite.alpha>0 && sprite.tile<64 && sprite.color.x>sprite.color.z);
+    assert(std::abs(sprite.center.y-(p.old.y+p.p.y)*.5)<1.e-7);
+    auto tuned=world.settings;
+    tuned.fireOpacityPower=3;
+    tuned.fireEmissionPower=0;
+    tuned.fireParticleScale=2;
+    auto dark=appearance(p,tuned,.5);
+    assert(dark.width==2*sprite.width && dark.alpha<sprite.alpha && dark.color.sq()==0);
+    auto blocked=p;
+    advance(blocked,.04225,.2,true);
+    advance(p,.04225,.2,false);
+    assert(blocked.v.y<p.v.y);
+    for(int i=0;i<60;++i) world.tick({}, {},air,false,clear);
+    assert(world.particles().empty());
+    world.clear();
+    Source soul[]={{Kind::SoulFire,{1,1,1}}};
+    world.tick({},soul,air,true,clear);
+    auto cold=appearance(world.particles().front(),world.settings,1);
+    assert(cold.color.z>cold.color.x);
+    world.tick({300,0,0},soul,air,true,clear);
+    assert(world.particles().empty());
+    world.clear();
+    world.settings.fireVfx=false;
+    world.tick({},fire,air,false,clear);
+    assert(!world.settings.burnsBodies() && world.particles().empty());
+    Source actor[]={{Kind::BurningActor,{1,2,3},{.12,0,0},123,{.4,.9,.4}}};
+    for(int i=0;i<10;++i) {
+        actor[0].p=actor[0].p+actor[0].velocity;
+        world.tick({},actor,air,false,clear);
+    }
+    assert(world.spawned[0]==8 && world.spawned[1]==6);
+    assert(world.particles().front().actor && world.particles().front().life<=1.32f);
+    world.clear();
+    world.settings.mobFireVfx=false;
+    world.settings.fireVfx=true;
+    actor[0].kind=Kind::BurningBody;
+    actor[0].soul=true;
+    for(int i=0;i<6;++i) world.tick({},actor,air,false,clear);
+    assert(!world.particles().empty() && world.particles().front().soul);
+    world.clear();
+    world.settings.firePhysicsRigidBodiesV2=false;
+    for(int i=0;i<6;++i) world.tick({},actor,air,false,clear);
+    assert(world.particles().empty());
+    air.smokeMode="VOLUMETRIC";
+    air.smokeVolumeFire=1;
+    world.settings.fireVfx=false;
+    world.settings.smokeEmberParticlesAmount=3;
+    world.tick({},fire,air,true,clear);
+    assert(world.particles().empty());
+    world.tick({},fire,air,false,clear);
+    assert(world.spawned[4]==2);
+    auto ember=world.particles().front();
+    world.tick({}, {},air,false,clear);
+    auto const& next=world.particles().front();
+    assert(next.p.y>ember.p.y && next.v.y<ember.v.y && next.v.valid());
+    world.tick({}, {},air,false,[](Vec){return true;});
+    assert(world.particles().empty());
+    world.clear();
+    air.smokeMode="OFF";
+    world.settings={};
+    world.settings.fireSmokeParticles=true;
+    world.settings.fireParticleAmount=0;
+    for(int i=0;i<100;++i) world.tick({},fire,air,false,clear);
+    assert(world.spawned[5]>0 && !world.spawned[0]);
+    world.clear();
+    world.settings={};
+    world.settings.fireParticleAmount=4;
+    std::vector<Source> many;
+    for(int i=0;i<256;++i) many.push_back({Kind::Fire,{double(i%16),0,double(i/16)}});
+    world.tick({},many,air,false,clear);
+    assert(world.particles().size()==4096);
+    world.clear();
+    world.settings.fireParticleLimit=3;
+    world.tick({},many,air,false,clear);
+    assert(world.particles().size()==3);
+    world.tick({std::numeric_limits<double>::quiet_NaN(),0,0},many,air,false,clear);
+    assert(world.particles().empty());
+    std::cout<<"Fire rates, motion, alpha, actor and body gates, embers, smoke and limits checked\n";
+}

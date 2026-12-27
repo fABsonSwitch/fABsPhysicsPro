@@ -1,6 +1,8 @@
 #include "client/PhysicsMenu.h"
 #include "PhysicsMenuApi.h"
 #include "PhysicsMenuStore.h"
+#include "QuickSetupTab.h"
+#include "PhysicsControlTab.h"
 #include "ll/api/mod/NativeMod.h"
 #include "LiveSettings.h"
 #include <atomic>
@@ -10,6 +12,8 @@
 namespace physics_pro::menu {
 namespace {
 Store settings;
+quick::Tab quickSetup;
+controls::Tab controlTab;
 Changes pending;
 std::atomic_bool changed{};
 void queue(size_t index,double value) {
@@ -174,6 +178,8 @@ struct Handler {
             if(auto n=settings.save(report))
                 if(auto owner=ll::mod::NativeMod::current())
                     owner->getLogger().info("ModMenuBE saved {} physics files. Starred options require a restart.",n);
+            quickSetup.saved();
+            controlTab.save();
         } catch(...) {}
     }
 };
@@ -191,11 +197,14 @@ bool take(Changes& changes) {
 
 void stop() noexcept {
     if(!registered) return;
+    controls::menuReady(false);
     registered=false;
     if(auto api=lookup()) api->unregister(modId);
     Handler::save(nullptr);
     std::lock_guard lock(guard);
     pending={};changed=false;
+    quickSetup={};
+    controlTab={};
     settings={};
 }
 
@@ -211,11 +220,15 @@ void start(std::filesystem::path const& directory) noexcept {
         {
             std::lock_guard lock(guard);
             settings.open(directory,report);
+            quickSetup.open(settings,guard,queue,report);
+            controlTab.open(settings,guard,report);
         }
         require(api->beginScreen(modId,"fABs’ Physics Pro"),"screen registration failed");
         registered=true;
         std::string_view tab;
         size_t controls=0,tabs=0;
+        bool const setupFirst=!quickSetup.completion.done;
+        if(setupFirst && quickSetup.add(*api)) ++tabs;
         for(size_t i=0;i<settings.fields.size();++i) {
             auto& field=settings.fields[i];
             if(!field.visible) continue;
@@ -238,8 +251,11 @@ void start(std::filesystem::path const& directory) noexcept {
             ++controls;
         }
         addBlockEditor(*api);
+        if(controlTab.add(*api)) ++tabs;
+        if(!setupFirst && quickSetup.add(*api)) ++tabs;
         if(api->addString && settings.originals.contains(db::config::nativeFile)) ++tabs;
         require(controls && api->setOnSave(modId,Handler::save,nullptr),"save registration failed");
+        physics_pro::controls::menuReady(true);
         owner->getLogger().info("ModMenuBE registered {} physics settings in {} tabs",controls,tabs);
     } catch(std::exception const& e) {
         stop();

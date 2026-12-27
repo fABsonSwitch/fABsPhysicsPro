@@ -17,7 +17,17 @@ The number of controls depends on the installed assets and profiles. The client 
 | Projectiles | With `projectiles.bin`, choose the model, impact and shading for snowballs, eggs and ender pearls. The first edit creates `projectiles.json` if needed. |
 | Snow | Tracks, experimental terrain and appearance use `snow.json`, `snow-render.json` and `snow-shapes.json`. Enable terrain rendering to see the simulated surface. |
 | Weather | Wind, density, opacity and weather replacement use `weather.json`, `surface.json` and `weather-overlay.json`. |
+| Smoke | Choose Off, Pixelated or Volumetric (CPU). Set range, density, particle limit, Nether visibility and emission from campfires, Blazes and other smoke events. |
+| Pixelated | Adjust fire smoke, lifetime, open air timing and separate RGB colors for light and dense smoke. |
+| Volumetric | Adjust quality, size, fire emission chance, color, lifetime and open air timing. Self-shadowing and puffiness control how much light passes through the simulated smoke. |
+| Fire | [Flames, sparks and embers](Fire.md) use `fire.json`. The effects pack supplies the atlas. Restart after changing these controls. |
 | Sounds | Volume and pack options use `wind-audio.json`, `water-effects.json`, `liquids.json` and optionally `block-debris.json`. The local wind and splash sounds require their audio packs. |
+
+## Smoke settings
+
+All three smoke tabs share `smoke.json` and require a restart. Enable the effects pack to see custom smoke. Off disables the extra smoke and leaves Minecraft particles alone. Volumetric mode uses a CPU approximation. Pixelated is the default.
+
+Opening the menu leaves a missing file alone. The first change saves only edited keys. The client supplies defaults for the rest, including a particle limit of 6,000. Pixelated mode can simulate up to 4,096 particles and volumetric mode up to 6,000. Higher saved limits remain intact. Each tab resets independently, so resetting Smoke leaves both modes’ color and lifetime settings alone.
 
 ## Scope and checks
 
@@ -29,4 +39,6 @@ Only files with changed values are written. The menu checks the original file ag
 
 In a local 26.60.14 client with ModMenuBE 0.3.0, 83 controls appeared across ten tabs. A line length of 5.5 and smooth banner shading persisted through a restart. Resetting Cloth during a cast applied the default length of 12 and disabled smooth shading. The snow track distance changed from 48 to 95 and back without a world reload. All 19 backed-up files matched their initial JSON values afterward. Other controls still need individual gameplay checks.
 
-With the installed test profiles, dev.122 registered 88 settings across 12 tabs including the separate block mapping editor. The schema covers 97 possible settings. Liquid amount supports 1–256, particle radius 0.020–0.250 blocks in steps of 0.005 and shrink time 0–10 seconds in steps of 0.1.
+With the installed test profiles, dev.122 registered 88 settings across 12 tabs including the separate block mapping editor. The schema then covered 97 possible settings. Liquid amount supports 1–256, particle radius 0.020–0.250 blocks in steps of 0.005 and shrink time 0–10 seconds in steps of 0.1.
+
+The smoke and fire extensions add 31 and 11 settings respectively for a total of 139 across 15 schema categories, plus the separate block mapping editor. Offline checks cover all smoke defaults, the three mode strings, saving and reloading edits, resets, unknown keys and malformed files. Gameplay and rendering checks are separate.
