@@ -11,6 +11,13 @@ struct Config {
     int amount=4;
     uint32_t capacity=4096; // CPU budget, independently adjustable
 };
+struct Response {
+    float historyBlend,damping,tangent;
+    explicit Response(Config const& c)
+        :historyBlend(std::clamp(c.viscosity,0.f,.35f)),
+         damping(std::clamp(.9985f-std::max(0.f,c.viscosity)*.012f,.9f,.9999f)),
+         tangent(std::clamp(.6f-std::clamp(c.friction,0.f,1.f),0.f,1.f)) {}
+};
 struct Particle {
     V position,previous,velocity; // blocks from origin, blocks/second
     float life{};
@@ -295,9 +302,7 @@ public:
                 collision::process<Stage::Apply>(p.position,old,radius(p),anchor,read);
             }
         }
-        float const damping=std::clamp(.9985f-std::max(0.f,config.viscosity)*.012f,.9f,.9999f);
-        float const blend=std::clamp(config.viscosity,0.f,.35f);
-        float const friction=std::clamp(.6f-std::clamp(config.friction,0.f,1.f),0.f,1.f);
+        Response const response(config);
         for(auto& p:particles) {
             float const r=radius(p);
             collision::Normals normals;
@@ -309,9 +314,9 @@ public:
             auto projection=((p.position-p.previous)*(1.f/timeStep)-p.velocity).limited(2.4f);
             for(int k=0;k<normals.count;++k) {
                 auto const n=normals.data[k],normal=n*projection.dot(n);
-                projection=normal+(projection-normal)*friction;
+                projection=normal+(projection-normal)*response.tangent;
             }
-            auto velocity=(p.velocity+projection*(1.f-blend))*damping;
+            auto velocity=(p.velocity+projection*(1.f-response.historyBlend))*response.damping;
             for(int k=0;k<normals.count;++k) {
                 auto const n=normals.data[k];
                 float const speed=velocity.dot(n);

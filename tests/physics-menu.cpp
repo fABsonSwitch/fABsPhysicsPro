@@ -39,8 +39,19 @@ static void schema() {
             if(c.skip>=0) assert(!c.accepts(c.decode(c.skip)));
         }
     }
-    assert(tabs.size()==10 && mobType.encode(5)==6 && mobType.encode(6)==7);
+    assert(tabs.size()==11 && mobType.encode(5)==6 && mobType.encode(6)==7);
     assert(impact.initial==1 && volume.initial==1);
+    auto liquid=[](std::string_view field) {
+        for(auto const& spec:options)
+            if(field==spec.path && std::string_view(spec.file)=="liquids.json") return spec.control;
+        throw std::logic_error("missing liquid control");
+    };
+    auto const amount=liquid("/liquidComputeAmount");
+    auto const size=liquid("/liquidComputeParticleSize");
+    auto const shrink=liquid("/liquidComputeShrinkTime");
+    assert(amount.low==1 && amount.high==256 && amount.kind==Kind::Integer);
+    assert(size.low==.02 && size.high==.25 && size.step==.005);
+    assert(shrink.low==0 && shrink.high==10 && shrink.step==.1);
     std::cout<<ids.size()<<" settings in "<<tabs.size()<<" categories checked\n";
 }
 
@@ -117,6 +128,60 @@ static void persistence() {
     assert(read("mob-rules.json")==rules);
     for(auto file:{"block-debris.json","mob-rules.json","mobs.json","projectiles.json"})
         fs::remove(dir/file);
+    namespace db=physics_pro::dynamic_blocks;
+    auto const path=dir/db::config::nativeFile;
+    auto const range=indexOf("dynamic-blocks.json","/client/vineRange");
+    assert(store.fields[range].visible && store.fields[range].value==32);
+    assert(!fs::exists(path) && db::config::profile(path).rows.size()==69);
+    store.fields[range].value=400;
+    assert(store.save(report)==1 && db::config::profile(path).global.range==400);
+    auto profile=read("dynamic-blocks.json");
+    assert(profile.at(db::config::rowsKey).size()==69);
+    profile["client"]["vinePhysics"]=false;
+    profile[db::config::rowsKey]=Json::array();
+    profile["extra"]="keep";
+    write("dynamic-blocks.json",profile);
+    store.open(dir,report);
+    store.fields[range].value=20;
+    assert(store.save(report)==1 && read("dynamic-blocks.json")["extra"]=="keep");
+    auto off=db::config::profile(path);
+    assert(!off.global.enabled && off.rows.empty());
+    auto& editor=store.editor;
+    editor.row.id="bad";
+    editor.apply();
+    assert(!editor.dirty && editor.draft.rows.empty());
+    editor.row.id="example:reed";
+    editor.row.partner="example:top";
+    editor.row.noGravity=true;
+    editor.row.scale.x=2.25;
+    editor.apply();
+    editor.choose(db::Type::Trapdoor);
+    assert(editor.row.partner.empty() && editor.row.damping==8 && editor.row.collision);
+    editor.row.id="example:hatch";
+    editor.row.collision=false;
+    editor.apply();
+    editor.advance(true);
+    assert(editor.row.id=="example:reed" && editor.row.noGravity);
+    editor.row.scale.x=5;
+    editor.load();
+    assert(editor.row.scale.x==2.25);
+    assert(store.save(report)==1 && !editor.dirty);
+    auto edited=read("dynamic-blocks.json");
+    edited[db::config::rowsKey][0]["keepMe"]=123;
+    write("dynamic-blocks.json",edited);
+    store.open(dir,report);
+    assert(editor.draft.rows.size()==2 && !editor.draft.rows.back().collision);
+    editor.advance(false);
+    editor.remove();
+    store.fields[range].value=40;
+    assert(store.save(report)==1);
+    auto after=read("dynamic-blocks.json");
+    assert(after.at(db::config::rowsKey).size()==1 && after.at(db::config::rowsKey)[0].at("keepMe")==123);
+    assert(!after.at("client").at("vinePhysics").get<bool>() && after.at("client").at("vineRange")==40);
+    editor.reset();
+    write("dynamic-blocks.json",profile);
+    assert(store.save(report)==0 && editor.dirty && read("dynamic-blocks.json")==profile);
+    fs::remove(path);
     assert(fs::remove(dir));
     std::cout<<"Menu persistence, rule priority and conflicts checked\n";
 }

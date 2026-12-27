@@ -72,5 +72,30 @@ int main() {
     assert(!f.add({256,0,0}));
     f.accepted({},512);
     assert(!step(Backend::Ready,std::numeric_limits<float>::quiet_NaN()));
+    f.clear();
+    played.clear();
+    using physics_pro::Vector;
+    Vector const eye{.5,.5,.5},camera{4.5,.5,.5};
+    assert(flowListener(eye,camera).x==camera.x);
+    assert(flowListener(eye,{9,.5,.5}).x==eye.x);
+    assert(flowListener(eye,{std::numeric_limits<double>::quiet_NaN(),0,0}).x==eye.x);
+    // At 14 blocks from the player, but exactly 10 from a third-person camera.
+    f.accepted({14,0,0},52);
+    assert(f.advance(timeStep,Backend::Ready,flowListener(eye,camera),1,unit,play)==1);
+    assert(played.size()==1 && !f.waitingCount());
+    // When delayed propagation reaches the listener, check their new location.
+    f.accepted({14,0,0},52);
+    assert(step(Backend::Ready,1,1)==1 && f.waitingCount()==1);
+    for(int i=0;i<7;++i) f.levelTick(play,Vector{-3.5,.5,.5});
+    assert(!f.waitingCount() && played.size()==1);
+    f.clear();
+    for(int x:{31,32,33}) f.add({x,0,0});
+    f.accepted({31,0,0},512);
+    assert(step(Backend::Ready,2.f)==2 && f.waitingCount()==2);
+    for(int i=0;i<16;++i) f.levelTick(play,eye);
+    assert(played.size()==3 && near(played.back().volume,2.) && !f.waitingCount());
+    // Partial gain at a volume of two reaches less far than the saturated case.
+    f.accepted({31,0,0},52);
+    assert(!step(Backend::Ready,2.f,1.f) && !f.waitingCount());
     std::cout<<"Liquid flow staging, cooldown, first source, gain, pitch, range, delay, bounds and clear passed\n";
 }

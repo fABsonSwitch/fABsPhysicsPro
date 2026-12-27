@@ -274,7 +274,7 @@ struct World {
     std::vector<Stem> loose,pending;
     std::set<Key> dirty,restore;
     std::set<std::pair<int,int>> recheck;
-    unsigned nearIndex{},farIndex{};
+    unsigned nearIndex{},farIndex{},outerIndex{};
     uint32_t seed=0x271ac5bu;
     void touch(Cell p) {dirty.insert(section(p));}
     void fallback(Cell p) {
@@ -311,7 +311,7 @@ struct World {
         if(owner && reinterpret_cast<uintptr_t>(&owner->getDimension())==dimension)
             drain(owner->getDimension(),dirty.size()+restore.size());
         candidates.clear();live.clear();loose.clear();pending.clear();dirty.clear();restore.clear();recheck.clear();
-        level=dimension=age=nearIndex=farIndex=0;
+        level=dimension=age=nearIndex=farIndex=outerIndex=0;
     }
     db::Rule const* lookup(Block const& block) const {return lookupState(rules,block);}
     static db::Rule const* lookupState(db::Catalog const& table,Block const& block) {
@@ -340,9 +340,20 @@ struct World {
         default:break;
         }
         auto const* rule=table.findBedrock(name,variant,attachment);
-        if(!rule || rule->type!=db::Type::Vine || block.getBlockType().mIsOpaqueFullBlock ||
-           block.getBlockType().getBlockEntityType()!=BlockActorType::Undefined) return nullptr;
+        if(!rule || rule->type!=db::Type::Vine) return nullptr;
+        auto const& type=block.getBlockType();
+        if(type.getBlockEntityType()!=BlockActorType::Undefined) return nullptr;
+        if(type.mIsOpaqueFullBlock && (name.starts_with("minecraft:") || name.find(':')==name.npos ||
+           rule->id!=name)) return nullptr;
         return rule;
+    }
+    static bool safeShape(Block const& b,BlockSource const& region,BlockPos const& pos) {
+        // Pack geometry may carry the full-block flag with collision disabled.
+        // Resolve it once per selected piece, outside the discovery loop.
+        auto const& type=b.getBlockType();
+        if(!type.mIsOpaqueFullBlock) return true;
+        auto const box=type.getCollisionShape(b,region,pos,{});
+        return box.max.x<=box.min.x || box.max.y<=box.min.y || box.max.z<=box.min.z;
     }
     bool linked(db::Rule const& r,Block const& b) const {
         auto const* other=lookup(b);
@@ -350,7 +361,8 @@ struct World {
     }
     void scan(BlockSource& source,Cell eye) {
         int const low=source.getMinHeight(),high=source.getMaxHeight();
-        unsigned const width=unsigned(std::min(72.,rules.global().range+12))*2+1;
+        unsigned const width=unsigned(std::ceil(rules.global().range)+8)*2+1;
+        constexpr unsigned middle=145;
         int fuel=1800;
         for(int n=0;n<64 && fuel>0;++n) {
             int x=eye.x,z=eye.z;
@@ -360,7 +372,13 @@ struct World {
                 x=columnX;z=columnZ;
                 ++stats.rechecks;
             } else {
-                auto const [dx,dz]=offset(n<24?nearIndex++%289:farIndex++%(width*width));
+                // Keep near discovery responsive even with a 400-block setting.
+                // Reuse the same probe budget for the outer ring.
+                unsigned const sample=n<24?nearIndex++%289:
+                    width<=middle?farIndex++%(width*width):
+                    n<48?farIndex++%(middle*middle):
+                    middle*middle+outerIndex++%(width*width-middle*middle);
+                auto const [dx,dz]=offset(sample);
                 x+=dx;z+=dz;
             }
             if(!vines::inRange(eye,x>>4,z>>4,rules.global()) || !source.hasChunksAt({x,eye.y,z},0,false)) continue;
@@ -477,7 +495,7 @@ struct World {
                 s.first=age;s.rule=rule;
                 for(int y=p.y;y<=candidate.top;++y) {
                     auto const& b=source.getBlock({p.x,y,p.z});
-                    if(!linked(*rule,b)) break;
+                    if(!linked(*rule,b) || !safeShape(b,source,{p.x,y,p.z})) break;
                     auto const kind=fixture(b.getTypeName());
                     uint8_t const light=kind==Fixture::Lantern?b.getBlockType().getLightEmission(b).mValue:0;
                     s.parts.push_back({{p.x,y,p.z},std::make_shared<Slot>(state(b),kind,light),{}});
@@ -627,10 +645,9 @@ bool start(std::filesystem::path const& path) {
     if(installed) return false;
     auto& log=ll::mod::NativeMod::current()->getLogger();
     try {
-        if(!std::filesystem::exists(path)) return true;
         measureMotion=std::filesystem::exists(path.parent_path()/"sample-views.enabled");
         confirmedTypes.clear();
-        auto draft=db::config::load(path);
+        auto draft=db::config::profile(path);
         if(!draft.global.enabled || draft.rows.empty()) return true;
         auto instance=std::make_unique<World>();
         instance->rules.apply(draft);
@@ -652,9 +669,9 @@ bool start(std::filesystem::path const& path) {
 bool active() {return enabled.load();}
 // PhysicsUpdater skips ordinary fracture for a linked dynamic block even
 // outside the simulation budget. Never access a live stem from an event.
-bool ownsBreak(Block const& previous) {
+bool ownsBreak(Block const& previous,BlockSource const& region,BlockPos const& pos) {
     auto const table=breakRules.load();
-    if(!table || (!linkedBreak(World::lookupState(*table,previous)) &&
+    if(!table || (!(linkedBreak(World::lookupState(*table,previous)) && World::safeShape(previous,region,pos)) &&
                   !hardware::client::hingedBreak(*table,previous))) return false;
     ++excludedBreaks;
     return true;

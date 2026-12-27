@@ -2,6 +2,7 @@
 #include "LiquidFlowAudio.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
+#include "mc/deps/renderer/Camera.h"
 #include "mc/client/sound/SoundEngine.h"
 #include "mc/deps/audio/ServerSoundHandle.h"
 #include "mc/deps/core/math/Vec3.h"
@@ -21,12 +22,18 @@ class ClientFlowAudio {
     }
 public:
     FlowAudio flow;
-    void levelTick(uintptr_t dimension) {
+    static Vector listener(Vector eye) {
+        auto client=ll::service::getClientInstance();
+        if(!client) return eye;
+        auto const& camera=client->getCamera().mPosition.get();
+        return flowListener(eye,{camera.x,camera.y,camera.z});
+    }
+    void levelTick(uintptr_t dimension,std::optional<Vector> camera={}) {
         if(dimension!=world || !dimension) {
             flow.clear();
             world=dimension;
         }
-        if(dimension) flow.levelTick(play);
+        if(dimension) flow.levelTick(play,camera);
     }
     size_t step(Backend state,Vector eye,float volume=1.f,float seconds=timeStep) {
         if(!world) return 0;

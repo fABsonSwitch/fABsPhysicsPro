@@ -36,7 +36,7 @@ struct Queue {
         auto& region=e.blockSource();
         auto const& block=e.previousBlock();
         if(!region.getLevel().isClientSide() || block.getMaterial().mLiquid || excluded(block.getTypeName()) ||
-           vegetation::ownsBreak(block)) return;
+           vegetation::ownsBreak(block,region,e.pos())) return;
         auto const& p=e.pos();
         AABB local;
         auto shape=bounds(block.getBlockType().getVisualShape(block,local));

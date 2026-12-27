@@ -1,6 +1,7 @@
 #pragma once
 #include "LiquidSolver.h"
-#include "LiquidUse.h"
+#include "LiquidRange.h"
+#include "client/LiquidClient.h"
 #include "client/LiquidAudio.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/world/item/ItemStack.h"
@@ -19,7 +20,7 @@ struct ClientStep {
     unsigned generated{},water{},magma{},missing{},retired{},expired{},sounds{},reads{};
     size_t live{},sources{};
 };
-inline Config clientDefaults() {Config c;c.capacity=3072;return c;}
+inline Config clientDefaults() {return clientConfig(Settings{});}
 
 // Game-thread, per-tick voxel memo. Never keep Block or region pointers in
 // the solver. Treat unavailable chunks as missing rather than loading them.
@@ -41,7 +42,9 @@ class ClientVoxels {
         if(blocks.hasChunksAt(pos,0,false)) {
             auto const& block=blocks.getBlock(pos);
             auto const& material=block.getMaterial();
-            if(material.mType==Mat::Water) value=Voxel::Water;
+            if(waterCell(material.mType==Mat::Water,block.isAir(),[&] {
+                return blocks.getLiquidBlock(pos).getMaterial().mType==Mat::Water;
+            })) value=Voxel::Water;
             else if(block.isAir()) value=Voxel::Empty;
             else {
                 auto const& name=block.getTypeName();
@@ -61,10 +64,7 @@ public:
     }
     unsigned reads() const {return lookups;}
     Voxel get(BlockSource& blocks,BlockKey key) {
-        auto const kind=query(blocks,key);
-        if(kind!=Voxel::Water) return kind;
-        for(auto d:offsets) if(query(blocks,plus(key,d))!=Voxel::Water) return Voxel::Water;
-        return Voxel::Empty;
+        return boundaryVoxel(key,[&](BlockKey p){return query(blocks,p);});
     }
 };
 
@@ -73,6 +73,8 @@ class ClientSimulation {
     Solver solver;
     ClientFlowAudio audio;
     ClientVoxels voxels;
+    CollisionRange range;
+    TickTrail trail;
     uintptr_t dimension=0;
     static Vector toVector(Vec3 const& p) {return {p.x,p.y,p.z};}
     static bool stick(ItemStack const& item) {
@@ -82,41 +84,49 @@ class ClientSimulation {
     }
     static std::optional<Hit> target(Level& level) {
         auto const& hit=level.getHitResult();
-        if(hit.mType!=HitResultType::Tile || hit.mFacing>=6) return {};
-        constexpr Outlet faces[]{Outlet::Down,Outlet::Up,Outlet::North,Outlet::South,Outlet::West,Outlet::East};
+        if(hit.mType!=HitResultType::Tile) return {};
         auto const& b=hit.mBlock;
-        return Hit{{b.x,b.y,b.z},faces[hit.mFacing]};
+        return blockTarget({b.x,b.y,b.z},hit.mFacing);
     }
 public:
+    static bool holdsStick(LocalPlayer& player) {
+        return stick(player.getSelectedItem()) || stick(player.getOffhandSlot());
+    }
     explicit ClientSimulation(Config cfg=clientDefaults()):solver(cfg) {}
+    float baseRadius() const {return solver.settings().radius;}
     void clear() {
-        solver.clear();sources.clear();audio.reset();dimension=0;
+        solver.clear();trail.clear();range.clear();sources.clear();audio.reset();dimension=0;
     }
     std::span<Source const> active() const {return sources.active();}
-    template<class Draw> void positions(Draw&& draw) const {solver.positions(draw);}
+    template<class Draw> void positions(Draw&& draw) const {
+        solver.positions([&](Instance const& p){draw(trail.joined(p));});
+    }
 
     // Caller supplies the actual use action and UI gate. This helper never
     // changes inventory, consumes the original input or modifies a block.
     template<class Sink>
-    ClientStep tick(LocalPlayer& player,bool useDown,bool screenOpen,float volume,Sink&& sink,
-                    unsigned physicalPresses=0) {
+    ClientStep tick(LocalPlayer& player,ClientUseFrame const& frame,float volume,Sink&& sink) {
+        auto const useDown=frame.use.down,screenOpen=frame.use.blocked;
+        auto const physicalPresses=frame.use.presses;
         auto& level=player.getLevel();
         auto& dim=player.getDimension();
         auto const id=reinterpret_cast<uintptr_t>(&dim);
         if(dimension!=id) { clear();dimension=id; }
-        audio.levelTick(id);
         ClientStep result;
         auto const eye=toVector(player.getEyePos());
+        auto const listener=audio.flow.waitingCount() || !sources.active().empty() || useDown ?
+            ClientFlowAudio::listener(eye) : eye;
+        audio.levelTick(id,listener);
         result.crouching=useDown && !screenOpen && player.isSneaking();
-        result.hasStick=result.crouching && (stick(player.getSelectedItem()) || stick(player.getOffhandSlot()));
+        result.hasStick=result.crouching && holdsStick(player);
         auto const hit=result.hasStick ? target(level) : std::nullopt;
         auto const forward=result.hasStick ? toVector(player.getViewVector(1.f)) : Vector{};
-        // Multiple captured clicks share the current level hit. Native use
-        // signals fill in missing mouse input, never add a second action.
+        // Use captured block targets when they match the input edge count.
+        // Air, unknown and ambiguous requests use the original level pick.
         for(unsigned i=0;i<std::clamp(physicalPresses,1u,LiquidUse::limit);++i) {
             auto const action=sources.input(useDown,screenOpen,result.crouching,result.hasStick,
-                                            hit,eye,forward,physicalPresses!=0);
-            if(action.change==Change::Removed) audio.flow.remove(action.key);
+                                            frame.target(i,hit),eye,forward,physicalPresses!=0);
+            if(action.change==Change::Removed && audio.flow.remove(action.key)) range.retire(action.key);
             if(action.change!=Change::None) {
                 result.toggle=action.change;
                 ++result.changes;
@@ -124,16 +134,21 @@ public:
         }
         result.sources=sources.active().size();
         if(!result.sources && solver.data().empty()) {
-            audio.step(Backend::Ready,eye,volume,.05f);
+            range.drained();
+            audio.step(Backend::Ready,listener,volume,.05f);
             return result;
         }
         auto& blocks=dim.getBlockSourceFromMainChunkSource();
         voxels.begin(blocks);
-        auto read=[&](BlockKey pos){return voxels.get(blocks,pos);};
+        auto read=[&](BlockKey pos){
+            return range.contains(pos,audio.flow.activeSources()) ? voxels.get(blocks,pos) : Voxel::Empty;
+        };
         for(int i=0;i<2;++i) {
             sources.produce(solver.settings().amount,audio.flow,[&](Batch const& b){return solver.enqueue(b);});
-            result.sounds+=unsigned(audio.step(Backend::Ready,eye,volume));
+            range.advance(timeStep,!solver.data().empty());
+            result.sounds+=unsigned(audio.step(Backend::Ready,listener,volume));
             auto step=solver.advance(read,sink);
+            if(i==0) trail.capture(solver);
             if constexpr(requires {sink.finishStep();}) sink.finishStep();
             result.generated+=step.admitted;
             result.water+=step.water;result.magma+=step.magma;result.missing+=step.missing;

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace physics_pro::liquid {
 inline constexpr char eventName[]="liquid.water";
@@ -34,6 +35,17 @@ inline std::optional<Batch> batch(BlockKey source,Outlet direction,int amount,bo
 }
 
 struct FlowCue {Vector position;float volume,pitch;};
+inline double flowDistance(Vector a,Vector b) {
+    double const x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;
+    return std::sqrt(x*x+y*y+z*z);
+}
+inline Vector flowListener(Vector eye,Vector camera) {
+    // Guard against a stale or uninitialized Bedrock camera on world entry.
+    return finiteSplashVector(camera) && flowDistance(camera,eye)<=8. ? camera : eye;
+}
+inline bool audible(FlowCue const& cue,double distance) {
+    return distance<=16.*std::max(1.f,cue.volume);
+}
 enum class Backend { Waiting, Ready, Unsupported, Failed };
 class FlowAudio {
     // Bounded client-only snapshot. One owner for source and timing changes.
@@ -46,6 +58,7 @@ class FlowAudio {
     bool anchored=false;
 public:
     size_t activeCount() const {return active;}
+    std::span<BlockKey const> activeSources() const {return {sources.data(),active};}
     size_t waitingCount() const {return queued;}
     uint32_t pendingCount() const {return pending;}
     double remaining() const {return cooldown;}
@@ -94,12 +107,11 @@ public:
             float const draw=float(unit());
             if(!(draw>=0.f && draw<=1.f)) continue;
             float const pitch=.92f+.16f*draw;
-            double const distance=std::hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z);
-            if(!std::isfinite(distance) ||
-               distance>16.*std::max(1.f,gain) || distance>INT32_MAX) continue;
+            double const distance=flowDistance(p,eye);
             FlowCue const cue{p,gain,pitch};
+            if(!std::isfinite(distance) || distance>INT32_MAX || !audible(cue,distance)) continue;
             if(distance<=10.) play(cue);
-            else if(queued<scheduled.size()) scheduled[queued++]={cue,int(distance*.5)};
+            else if(queued<scheduled.size()) scheduled[queued++]={cue,int((distance/40.)*20.)};
             else continue;
             ++dispatched;
         }
@@ -107,12 +119,12 @@ public:
         return dispatched;
     }
     // One call per client level tick, before admitting new simulation steps.
-    template<class Play> void levelTick(Play&& play) {
+    template<class Play> void levelTick(Play&& play,std::optional<Vector> listener={}) {
         size_t keep=0;
         for(size_t i=0;i<queued;++i) {
             auto item=scheduled[i];
-            if(--item.ticks<=0) play(item.cue);
-            else scheduled[keep++]=item;
+            if(--item.ticks>0) scheduled[keep++]=item;
+            else if(!listener || audible(item.cue,flowDistance(item.cue.position,*listener))) play(item.cue);
         }
         queued=keep;
     }

@@ -1,5 +1,5 @@
 #include "client/LiquidRuntime.h"
-#include "LiquidUse.h"
+#include "client/LiquidClient.h"
 #include "client/ClientLiquidRender.h"
 #include "LiquidSinkRipples.h"
 #include "WeatherScene.h"
@@ -14,22 +14,22 @@
 #include "mc/util/MolangVariableMap.h"
 #include "mc/util/MolangScriptArg.h"
 #include "mc/world/gamemode/GameMode.h"
+#include "mc/world/gamemode/InteractionResult.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/input/MouseInputEvent.h"
 #include <chrono>
-#include <atomic>
 
 namespace physics_pro::liquid {
 namespace {
 std::unique_ptr<ClientSimulation> sim;
-std::atomic<uintptr_t> requested{};
-bool placedHook{},airHook{};
+bool placedHook{},airHook{},itemOnHook{};
+uint64_t capturedTargets{},ambiguousTargets{};
 uint64_t generated{},drawn{},sounds{},contacts{},retired{},actions{};
-float volume{},baseRadius{};
+float volume{};
 ClientLiquidRender surface;
 uint64_t markers{},hookUses{},heldTicks{};
 ll::event::ListenerPtr click;
-LiquidUse useInput;
+ClientUse useInput;
 static_assert(MouseAction::ActionRight==2 && MouseAction::DataUp==0 && MouseAction::DataDown==1);
 uint64_t clicks{},liveFrames{};
 uint64_t crouched{},withStick{},duplicates{},cancelled{},overflow{};
@@ -39,20 +39,27 @@ double elapsedMs(Clock::time_point a,Clock::time_point b) {
     return std::chrono::duration<double,std::milli>(b-a).count();
 }
 
-void markUse(Player& player) {
+void markUse(Player& player,ClientUse::Path path,std::optional<Hit> hit={}) {
     if(!player.isSneaking() || player.isSpectator()) return;
     auto client=ll::service::getClientInstance();
-    if(client && client->getLocalPlayer()==&player && client->isInGameInputEnabled())
-        requested.store(reinterpret_cast<uintptr_t>(&player));
+    auto* local=client?client->getLocalPlayer():nullptr;
+    if(local && local==&player && client->isInGameInputEnabled() && ClientSimulation::holdsStick(*local))
+        useInput.request(reinterpret_cast<uintptr_t>(local),reinterpret_cast<uintptr_t>(&local->getDimension()),path,hit);
 }
 LL_TYPE_INSTANCE_HOOK(UseBlock,ll::memory::HookPriority::Normal,GameMode,&GameMode::$startBuildBlock,
                       void,BlockPos const& pos,uchar face,HandSlot hand) {
-    markUse(mPlayer);
+    markUse(mPlayer,ClientUse::Path::Build,blockTarget({pos.x,pos.y,pos.z},face));
     origin(pos,face,hand);
+}
+LL_TYPE_INSTANCE_HOOK(UseItemOn,ll::memory::HookPriority::Normal,GameMode,&GameMode::$useItemOn,
+                      ::InteractionResult,ItemStack& item,BlockPos const& pos,uchar face,
+                      Vec3 const& hit,HandSlot hand,Block const* block,bool first) {
+    if(first) markUse(mPlayer,ClientUse::Path::ItemOn,blockTarget({pos.x,pos.y,pos.z},face));
+    return origin(item,pos,face,hit,hand,block,first);
 }
 LL_TYPE_INSTANCE_HOOK(UseAir,ll::memory::HookPriority::Normal,GameMode,&GameMode::$useItem,
                       bool,ItemStack& item,HandSlot hand) {
-    markUse(mPlayer);
+    markUse(mPlayer,ClientUse::Path::Air);
     return origin(item,hand);
 }
 
@@ -93,20 +100,9 @@ void setVolume(float value){volume=value;}
 bool start(Settings const& cfg) {
     sim.reset();
     useInput.clear();
-    requested=0;
     if(!cfg.liquidPhysics) return true;
-    baseRadius=cfg.liquidComputeParticleSize;
-    auto config=clientDefaults();
-    config.amount=cfg.liquidComputeAmount;
-    config.capacity=cfg.cpuParticleBudget;
-    config.radius=cfg.liquidComputeParticleSize;
-    config.viscosity=cfg.liquidComputeViscosity;
-    config.friction=cfg.liquidComputeFriction;
-    config.lifetime=cfg.particleLifetimeLiquids;
-    config.variance=cfg.particleLifetimeVarianceLiquids;
-    config.shrink=cfg.liquidComputeShrinkTime;
     volume=cfg.liquidComputeSoundVolume;
-    sim=std::make_unique<ClientSimulation>(config);
+    sim=std::make_unique<ClientSimulation>(clientConfig(cfg));
     bool const capture=useMouseButton(cfg.quickUseMouseButton);
     if(!click && capture) {
         click=ll::event::EventBus::getInstance().emplaceListener<ll::event::MouseInputEvent>(
@@ -117,10 +113,10 @@ bool start(Settings const& cfg) {
     }
     if(!placedHook) placedHook=UseBlock::hook()>=0;
     if(!airHook) airHook=UseAir::hook()>=0;
+    if(!itemOnHook) itemOnHook=UseItemOn::hook()>=0;
     return placedHook && airHook && (!capture || click);
 }
 void reset() {
-    requested=0;
     useInput.clear();
     if(sim) sim->clear();
     if(actions || generated)
@@ -137,6 +133,10 @@ void reset() {
         ll::mod::NativeMod::current()->getLogger().info(
             "Liquid input edges {} crouched {} stick {} repeated {} cancelled {} overflow {} native {} held {}",
             clicks,crouched,withStick,duplicates,cancelled,overflow,hookUses,heldTicks);
+    if(capturedTargets || ambiguousTargets || hookUses)
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Liquid captured targets {} ambiguous ticks {} itemOn hook {}",capturedTargets,ambiguousTargets,itemOnHook);
+    capturedTargets=ambiguousTargets=0;
     clicks=liveFrames=0;
     solveTotal=drawTotal=maxFrame=0;
     markers=hookUses=heldTicks=0;
@@ -145,7 +145,8 @@ void reset() {
 }
 bool stop() {
     useInput.clear();
-    requested=0;
+    if(itemOnHook && !UseItemOn::unhook()) return false;
+    itemOnHook=false;
     if(click && !ll::event::EventBus::getInstance().removeListener(click)) return false;
     click.reset();
     if(placedHook && !UseBlock::unhook()) return false;
@@ -158,7 +159,6 @@ void update(Level& level,WeatherScene& scene,bool ripples,bool shading) {
     if(!sim) return;
     auto client=ll::service::getClientInstance();
     auto* player=client?client->getLocalPlayer():nullptr;
-    auto const pending=requested.exchange(0);
     if(!player || &player->getLevel()!=&level) {
         useInput.clear();
         return;
@@ -166,17 +166,20 @@ void update(Level& level,WeatherScene& scene,bool ripples,bool shading) {
     bool const open=!client->isInGameInputEnabled() || player->isSpectator();
     auto* input=client->getInput();
     auto const owner=reinterpret_cast<uintptr_t>(player);
-    auto const use=useInput.sample(owner,reinterpret_cast<uintptr_t>(&player->getDimension()),!open,
-                                   input && input->mInteractActive,pending==owner);
+    auto const frame=useInput.sample(owner,reinterpret_cast<uintptr_t>(&player->getDimension()),!open,
+                                     input && input->mInteractActive);
+    auto const& use=frame.use;
+    capturedTargets+=frame.count;
+    ambiguousTargets+=frame.ambiguous;
     clicks+=use.presses;
     heldTicks+=use.held && !use.blocked;
-    hookUses+=pending==owner;
+    hookUses+=frame.native;
     duplicates+=use.duplicates;
     cancelled+=use.cancelled;
     overflow+=use.overflow;
     Sink sink{scene,ripples};
     auto const start=Clock::now();
-    auto const result=sim->tick(*player,use.down,use.blocked,volume,sink,use.presses);
+    auto const result=sim->tick(*player,frame,volume,sink);
     if(result.crouching) crouched+=use.presses;
     if(result.hasStick) withStick+=use.presses;
     if(result.toggle!=Change::None) {
@@ -189,7 +192,7 @@ void update(Level& level,WeatherScene& scene,bool ripples,bool shading) {
     generated+=result.generated;
     if(result.live) {
         auto const solved=Clock::now();
-        auto stats=surface.draw(*player,*sim,shading && int(player->getDimensionId())==0,{1024,32.f,baseRadius});
+        auto stats=surface.draw(*player,*sim,shading && int(player->getDimensionId())==0,{1024,32.f,sim->baseRadius()});
         if(stats.ready) markers+=stats.sent;
         else draw(level,*player,*sim);
         auto const end=Clock::now();

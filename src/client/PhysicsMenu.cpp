@@ -31,6 +31,118 @@ void report(std::string_view file,char const* why) {
         owner->getLogger().warn("ModMenuBE skipped {} ({})",file,why);
 }
 
+namespace db=dynamic_blocks;
+template<class T,auto read,auto write>
+struct BlockField {
+    static T get(void*) {
+        std::lock_guard lock(guard);
+        return T(read(settings.editor.row));
+    }
+    static void set(void*,T value) noexcept {
+        try {
+            std::lock_guard lock(guard);
+            write(settings.editor.row,value);
+        } catch(...) {report("dynamic-blocks.json","cannot update field");}
+    }
+};
+template<std::string db::Rule::*field>
+struct BlockText {
+    static void get(void*,char* out,uint32_t capacity) {
+        if(!out || !capacity) return;
+        std::lock_guard lock(guard);
+        auto const& text=field!=nullptr?settings.editor.row.*field:settings.editor.status;
+        auto n=text.copy(out,capacity-1);
+        out[n]=0;
+    }
+    static void set(void*,char const* text) noexcept {
+        try {
+            std::lock_guard lock(guard);
+            if constexpr(field!=nullptr) {
+                if(field==&db::Rule::partner && settings.editor.row.type!=db::Type::Vine) return;
+                if(text && std::strlen(text)<=512) settings.editor.row.*field=text;
+            }
+        } catch(...) {report("dynamic-blocks.json","cannot update text");}
+    }
+};
+template<auto action>
+void blockAction(void*) noexcept {
+    try {
+        std::lock_guard lock(guard);
+        action(settings.editor);
+    } catch(std::exception const& e) {report("dynamic-blocks.json",e.what());}
+}
+void addBlockEditor(Api const& api) {
+    if(!api.addString || !settings.originals.contains(db::config::nativeFile)) return;
+    require(api.addCategory(modId,"Mappings","Block mappings"),"mapping tab");
+    require(api.addHeader(modId,"Apply each mapping, then restart Minecraft"),"mapping header");
+    using Id=BlockText<&db::Rule::id>;
+    using Link=BlockText<&db::Rule::partner>;
+    using State=BlockText<nullptr>;
+    auto button=[&](char const* key,char const* name,char const* help,Api::Action action) {
+        require(api.addButton(modId,key,name,help,action,&settings.editor),key);
+    };
+    button("map_prev","Previous block","Discard unapplied fields and load the previous mapping.",
+           blockAction<[](BlockEditor& e){e.advance(true);}>);
+    button("map_next","Next block","Discard unapplied fields and load the next mapping.",
+           blockAction<[](BlockEditor& e){e.advance(false);}>);
+    using Type=BlockField<int64_t,[](auto const& r){return r.type;},[](auto&,int64_t v){
+        if(v>=0 && v<=3) settings.editor.choose(db::Type(v));
+    }>;
+    require(api.addEnum(modId,"map_type","Physics type","Changing type starts a new mapping with its default block.",
+            "Vine or plant\0Door\0Trapdoor\0Hanging sign\0",Type::get,Type::set,&settings.editor),"mapping type");
+    require(api.addString(modId,"map_id","Block ID","Enter a namespaced ID, then load or apply a mapping.",
+            512,Id::get,Id::set,&settings.editor),"mapping ID");
+    button("map_load","Load by ID","Reload the selected ID and discard unapplied fields.",
+           blockAction<[](BlockEditor& e){e.load();}>);
+    auto number=[&]<auto read,auto write>(char const* key,char const* name,db::Range range) {
+        using F=BlockField<double,read,write>;
+        require(api.addFloat(modId,key,name,"",range.low,range.high,range.step,"%.2f",F::get,F::set,&settings.editor),key);
+    };
+    auto flag=[&]<auto read,auto write>(char const* key,char const* name,char const* help) {
+        using F=BlockField<int,read,write>;
+        require(api.addBool(modId,key,name,help,F::get,F::set,&settings.editor),key);
+    };
+    number.operator()<[](auto const& r){return r.scale.x;},[](auto& r,double v){
+        if(db::hitbox.accepts(v)) r.scale.x=v;
+    }>("map_scale_x","Hitbox width",db::hitbox);
+    number.operator()<[](auto const& r){return r.scale.y;},[](auto& r,double v){
+        if(db::hitbox.accepts(v)) r.scale.y=v;
+    }>("map_scale_y","Hitbox height",db::hitbox);
+    number.operator()<[](auto const& r){return r.scale.z;},[](auto& r,double v){
+        if(db::hitbox.accepts(v)) r.scale.z=v;
+    }>("map_scale_z","Hitbox depth",db::hitbox);
+    number.operator()<[](auto const& r){return r.stiffness;},[](auto& r,double v){
+        if(db::spring.accepts(v)) r.stiffness=v;
+    }>("map_stiffness","Stiffness",db::spring);
+    number.operator()<[](auto const& r){return r.damping;},[](auto& r,double v){
+        if(db::damper.accepts(v)) r.damping=v;
+    }>("map_damping","Damping",db::damper);
+    flag.operator()<[](auto const& r){return r.linked;},[](auto& r,int v){
+        r.linked=v!=0;
+    }>("map_linked","Linked physics","Keep linked pieces together.");
+    flag.operator()<[](auto const& r){return r.bottomFixed;},[](auto& r,int v){
+        if(r.type==db::Type::Vine) r.bottomFixed=v!=0;
+    }>("map_bottomFixed","Fixed at bottom","Vines and plants only.");
+    flag.operator()<[](auto const& r){return r.noGravity;},[](auto& r,int v){
+        if(r.type==db::Type::Vine) r.noGravity=v!=0;
+    }>("map_noGravity","Disable gravity","Vines and plants only.");
+    flag.operator()<[](auto const& r){return r.sideConnection;},[](auto& r,int v){
+        if(r.type==db::Type::Vine) r.sideConnection=v!=0;
+    }>("map_sideConnection","Side attachment","Vines and plants only.");
+    flag.operator()<[](auto const& r){return r.collision;},[](auto& r,int v){
+        if(r.type==db::Type::Door || r.type==db::Type::Trapdoor) r.collision=v!=0;
+    }>("map_collision","Collision","Doors and trapdoors only.");
+    require(api.addString(modId,"map_partner","Link partner","Optional second block ID for vines or plants.",
+            512,Link::get,Link::set,&settings.editor),"mapping partner");
+    button("map_apply","Apply mapping","Add or replace this ID. Close the menu to save.",
+           blockAction<[](BlockEditor& e){e.apply();}>);
+    require(api.addString(modId,"map_status","Last action","Read only.",96,State::get,State::set,&settings.editor),"status");
+    button("map_remove","Remove mapping","Remove the explicit mapping for the current ID.",
+           blockAction<[](BlockEditor& e){e.remove();}>);
+    button("map_reset","Restore all mappings","Replace the list, including custom blocks, with the original 69 mappings.",
+           blockAction<[](BlockEditor& e){e.reset();}>);
+}
+
 struct Handler {
     // Callback data points into a fixed-size array for the DLL's lifetime.
     template<class T> static T get(void* user) {
@@ -125,6 +237,8 @@ void start(std::filesystem::path const& directory) noexcept {
             require(addControl<Handler>(*api,control,&field),option.path);
             ++controls;
         }
+        addBlockEditor(*api);
+        if(api->addString && settings.originals.contains(db::config::nativeFile)) ++tabs;
         require(controls && api->setOnSave(modId,Handler::save,nullptr),"save registration failed");
         owner->getLogger().info("ModMenuBE registered {} physics settings in {} tabs",controls,tabs);
     } catch(std::exception const& e) {

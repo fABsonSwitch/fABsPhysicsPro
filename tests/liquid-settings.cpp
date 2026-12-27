@@ -1,0 +1,126 @@
+#include "LiquidRange.h"
+#include "client/LiquidClient.h"
+#include <cassert>
+#include <iostream>
+#include <limits>
+
+using namespace physics_pro::liquid;
+using physics_pro::Vector;
+
+static bool near(double a,double b,double tolerance=1.e-6) {
+    return std::abs(a-b)<tolerance;
+}
+static void bounds() {
+    Settings s;
+    assert(s.valid() && s.liquidPhysics && s.liquidComputeSoundVolume==1.f);
+    auto const defaults=clientConfig(s);
+    assert(defaults.amount==4 && defaults.capacity==3072 && defaults.radius==.075f);
+    assert(defaults.viscosity==.08f && defaults.friction==.3f && defaults.shrink==1.f);
+    assert(defaults.lifetime==6.f && defaults.variance==3.f);
+    s.liquidComputeAmount=256;
+    s.liquidComputeParticleSize=.02f;
+    s.liquidComputeShrinkTime=0;
+    s.particleLifetimeLiquids=0;
+    s.particleLifetimeVarianceLiquids=0;
+    s.cpuParticleBudget=1;
+    assert(s.valid());
+    Solver small(clientConfig(s));
+    assert(small.settings().radius==.025f && small.settings().shrink==.05f);
+    auto const burst=batch({},Outlet::Up,small.settings().amount,true).value();
+    assert(burst.count==8192 && batch({},Outlet::Up,256,false)->count==3328);
+    assert(small.enqueue(burst)==8192 && small.data().size()==1);
+    assert(near(small.data().front().life,.1));
+    SurfaceFilter filter;
+    auto const stats=filter.submit(small,{},{1024,32.f,small.settings().radius},[](Billboard b){
+        assert(b.radiusCode==83); // .025 * 1.62 * 2048, rounded
+    });
+    assert(stats.ready && stats.sent==1);
+    s.liquidComputeAmount=257;assert(!s.valid());
+    s.liquidComputeAmount=0;assert(s.valid()); // legacy mute
+    s.liquidComputeParticleSize=.019f;assert(!s.valid());
+    s.liquidComputeParticleSize=.25f;
+    s.liquidComputeShrinkTime=-.01f;assert(!s.valid());
+    s.liquidComputeShrinkTime=10.f;
+    s.particleLifetimeLiquids=100.f;
+    s.particleLifetimeVarianceLiquids=30.f;
+    s.liquidComputeAmount=1;
+    s.cpuParticleBudget=4096;
+    s.liquidComputeSoundVolume=2.f;
+    assert(s.valid());
+    Solver large(clientConfig(s));
+    assert(large.enqueue({{},Outlet::Down,4096})==4096);
+    float minimum=130,maximum=0;
+    for(auto const& p:large.data()) {
+        minimum=std::min(minimum,p.life);
+        maximum=std::max(maximum,p.life);
+        assert(p.life>=100.f && p.life<=130.f);
+    }
+    assert(minimum<100.1f && maximum>129.9f);
+    s.cpuParticleBudget=4097;assert(!s.valid());
+    s.cpuParticleBudget=0;assert(!s.valid());
+    s.cpuParticleBudget=1;
+    s.liquidComputeSoundVolume=std::numeric_limits<float>::infinity();assert(!s.valid());
+    s.liquidComputeSoundVolume=0;
+    s.liquidComputeViscosity=std::numeric_limits<float>::quiet_NaN();assert(!s.valid());
+}
+static void coefficients() {
+    Config cfg;
+    for(float size:{.025f,.075f,.145f,.25f}) {
+        Kernels k(size);
+        auto const d=double(size)*1.4137931;
+        assert(near(k.mass,1000.*d*d*d,1.e-5));
+        assert(near(k.h,size*2.689655));
+        auto const scale=double(size/.145f)*double(size/.145f);
+        assert(near(k.epsilon*scale,120.,2.e-5));
+        assert(near(k.limit,.1*scale) && near(k.pressure,.0025*scale));
+    }
+    for(float visc:{0.f,.08f,.35f,.7f,1.f}) {
+        cfg.viscosity=visc;cfg.gravity={};
+        Response r(cfg);
+        assert(near(r.historyBlend,std::min(.35f,visc)) && near(r.damping,.9985-.012*visc));
+        Solver one(cfg);
+        one.enqueue({{},Outlet::East,1});
+        auto before=one.data().front().velocity.x;
+        one.advance([](BlockKey){return Voxel::Empty;},[](Contact,Vector){assert(false);});
+        assert(near(one.data().front().velocity.x,before*r.damping,4.e-6));
+    }
+    for(float f:{0.f,.3f,.59f,.6f,.8f,1.f}) {
+        cfg.friction=f;
+        assert(near(Response(cfg).tangent,std::max(.6-double(f),0.)));
+    }
+}
+static void range() {
+    CollisionRange c;
+    FlowAudio f;
+    auto active=[&](BlockKey key){return c.contains(key,f.activeSources());};
+    assert(!active({}));
+    assert(f.accepted({},128)==128 && f.add({1,0,0}));
+    assert(active({-24,24,24}) && active({25,0,0}) && !active({26,0,0}));
+    c.advance(.1f,false);c.advance(.1f,true,false);
+    c.advance(std::numeric_limits<float>::infinity(),true);
+    c.advance(-.1f,true);
+    assert(c.horizontal()==24);
+    c.advance(.025f,true);assert(c.horizontal()==24);
+    c.advance(.025f,true);assert(c.horizontal()==32 && c.vertical()==32);
+    assert(active({33,32,0}) && !active({0,33,0}));
+    for(int step=3;step<=100;++step) {
+        c.advance(.025f,true);
+        auto const extra=(step*3)/5;
+        assert(c.horizontal()==std::min(64,24+8*((extra+7)/8)));
+    }
+    assert(c.vertical()==32 && active({65,-32,64}) && !active({65,-33,64}));
+    BlockKey const far{-2000,64,5000};
+    assert(f.add(far) && active(far));
+    assert(f.remove(far) && !active(far));
+    c.retire(far);assert(active(far));
+    c.drained();assert(!active(far) && c.horizontal()==64);
+    c.clear();assert(c.horizontal()==24 && c.vertical()==24);
+    for(int i=0;i<=256;++i) c.retire({100*i,0,0});
+    assert(!c.contains({},{}));
+    assert(c.contains({25600,0,0},{}));
+    c.clear();assert(!c.contains({25600,0,0},{}));
+}
+int main() {
+    bounds();coefficients();range();
+    std::cout<<"Liquid settings, density, damping, response, lifetime, particle limits and source range passed\n";
+}

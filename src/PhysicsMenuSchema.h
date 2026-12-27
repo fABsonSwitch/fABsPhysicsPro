@@ -88,11 +88,11 @@ inline constexpr Option options[]={
 
     {"Liquids","liquids.json","/liquidPhysics","Liquid physics",toggle(true),"Simulate droplets locally on the CPU."},
     {"Liquids","liquids.json","/cpuParticleBudget","Live droplet limit",integer(3072,1,4096)},
-    {"Liquids","liquids.json","/liquidComputeAmount","Particle amount",integer(4,0,128)},
-    {"Liquids","liquids.json","/liquidComputeParticleSize","Radius (blocks)",slider(.075,.025,.25,.001)},
+    {"Liquids","liquids.json","/liquidComputeAmount","Particle amount",integer(4,1,256)},
+    {"Liquids","liquids.json","/liquidComputeParticleSize","Radius (blocks)",slider(.075,.02,.25,.005)},
     {"Liquids","liquids.json","/liquidComputeViscosity","Viscosity",slider(.08)},
     {"Liquids","liquids.json","/liquidComputeFriction","Friction",slider(.3)},
-    {"Liquids","liquids.json","/liquidComputeShrinkTime","Shrink time (s)",slider(1,.05,30,.05)},
+    {"Liquids","liquids.json","/liquidComputeShrinkTime","Shrink time (s)",slider(1,0,10,.1)},
     {"Liquids","liquids.json","/particleLifetimeLiquids","Lifetime (s)",slider(6,0,100,.1)},
     {"Liquids","liquids.json","/particleLifetimeVarianceLiquids","Lifetime variance (s)",variance},
 
@@ -142,6 +142,12 @@ inline constexpr Option options[]={
     {"Weather","weather.json","/weatherClearStrength","Base wind",slider(.1,0,100)},
     {"Weather","weather.json","/weatherRainStrength","Rain wind",slider(1,0,100)},
     {"Weather","weather.json","/weatherThunderStrength","Storm wind",slider(1.4,0,100)},
+
+    {"Dynamic blocks","dynamic-blocks.json","/client/vinePhysics","Enable movement",toggle(true),"Simulate plants, chains, lanterns, hanging signs and hinges."},
+    {"Dynamic blocks","dynamic-blocks.json","/client/vineRange","Range in blocks",slider(32,20,400,1),"Horizontal distance to the chunk centre."},
+    {"Dynamic blocks","dynamic-blocks.json","/client/maxLoadedDynamicBlocks","Active assemblies",integer(20,1,400),"Keep the closest assemblies when the limit is reached."},
+    {"Dynamic blocks","dynamic-blocks.json","/client/particleLifetimeVines","Detached lifetime (s)",slider(4,0,100,.1)},
+    {"Dynamic blocks","dynamic-blocks.json","/client/particleLifetimeVarianceVines","Lifetime variation (s)",slider(3,0,30,.1)},
 
     {"Sounds","wind-audio.json","/windVolume","Wind volume",slider(0,0,2),"Requires the local wind sound pack."},
     {"Sounds","water-effects.json","/localSplashPack","Use local splash sounds",toggle(false),"Enable only with the splash audio pack."},

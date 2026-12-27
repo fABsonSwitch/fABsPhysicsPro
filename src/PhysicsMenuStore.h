@@ -1,5 +1,6 @@
 #pragma once
 #include "PhysicsMenuSchema.h"
+#include "BlockEditor.h"
 #include "BlockDebrisConfig.h"
 #include "MobRules.h"
 #include <map>
@@ -22,7 +23,7 @@ inline void require(bool valid,char const* why) {
 }
 
 inline std::string contents(fs::path const& path) {
-    if(!fs::exists(path) && path.filename()=="projectiles.json") return {};
+    if(!fs::exists(path) && (path.filename()=="projectiles.json" || path.filename()==dynamic_blocks::config::nativeFile)) return {};
     require(fs::is_regular_file(path) && !fs::is_symlink(path),"expected a regular file");
     auto length=fs::file_size(path);
     require(length>0 && length<=16*1024*1024,"invalid file length");
@@ -34,7 +35,9 @@ inline std::string contents(fs::path const& path) {
 
 inline void validate(std::string_view file,Json const& data) {
     require(data.is_object(),"expected a JSON object");
-    if(file=="block-debris.json") {
+    if(file==dynamic_blocks::config::nativeFile) {
+        (void)dynamic_blocks::config::parse(data);
+    } else if(file=="block-debris.json") {
         (void)debris::config::parse(data);
     } else if(file=="mob-rules.json") {
         require(data.at("format")=="fABsPhysicsPro/mob-rules-v1" &&
@@ -70,7 +73,7 @@ inline double fieldValue(Option const& option,Json const& data) {
     if(!data.contains(path)) {
         auto file=std::string_view(option.file);
         require(file=="mobs.json" || file=="projectiles.json" || file=="item-depths.json" ||
-                file=="physics_cloth_config.json" || option.path=="/client/soundVolume"sv,
+                file=="physics_cloth_config.json" || file==dynamic_blocks::config::nativeFile || option.path=="/client/soundVolume"sv,
                 "missing required field");
         return control.initial;
     }
@@ -115,14 +118,22 @@ inline void replaceFile(fs::path const& path,std::string const& original,std::st
     fs::remove(folder,ec);
 }
 
+inline Json menuDocument(std::string_view file,std::string const& bytes) {
+    if(!bytes.empty()) return Json::parse(bytes,nullptr,true,file!=dynamic_blocks::config::nativeFile);
+    if(file==dynamic_blocks::config::nativeFile)
+        return dynamic_blocks::config::document(dynamic_blocks::defaults());
+    return Json::object();
+}
+
 struct Store {
+    BlockEditor editor;
     fs::path directory;
     std::map<std::string_view,std::string> originals;
     std::array<Field,std::size(options)> fields{};
 
     void load(std::string_view file,bool importedMobs) {
         auto bytes=contents(directory/file);
-        auto data=bytes.empty()?Json::object():Json::parse(bytes,nullptr,true,true);
+        auto data=menuDocument(file,bytes);
         validate(file,data);
         auto pending=fields;
         for(size_t i=0;i<fields.size();++i) {
@@ -134,6 +145,7 @@ struct Store {
             // Preserve custom values outside the practical slider range.
             pending[i]={option.control.accepts(value),value,value};
         }
+        if(file==dynamic_blocks::config::nativeFile) editor.open(dynamic_blocks::config::parse(data));
         originals.emplace(file,std::move(bytes));
         fields=pending;
     }
@@ -143,6 +155,7 @@ struct Store {
         directory=dir;
         fields={};
         originals.clear();
+        editor={};
         bool const imported=fs::is_regular_file(dir/"mob-rules.json");
         std::map<std::string_view,bool> seen;
         for(auto const& option:options) {
@@ -151,7 +164,7 @@ struct Store {
             try {
                 if(file=="projectiles.json") {
                     if(!fs::is_regular_file(dir/"projectiles.bin")) continue;
-                } else if(!fs::exists(dir/file)) continue;
+                } else if(file!=dynamic_blocks::config::nativeFile && !fs::exists(dir/file)) continue;
                 if(file=="physics_cloth_config.json" && !fs::is_directory(dir/"cloth")) continue;
                 load(file,imported);
             } catch(std::exception const& e) {report(file,e.what());}
@@ -166,14 +179,19 @@ struct Store {
                 Json data;
                 for(size_t i=0;i<fields.size();++i) {
                     if(file!=options[i].file || !fields[i].dirty()) continue;
-                    if(data.is_null()) data=bytes.empty()?Json::object():Json::parse(bytes,nullptr,true,true);
+                    if(data.is_null()) data=menuDocument(file,bytes);
                     edit(data,options[i],fields[i].value);
+                }
+                if(file==dynamic_blocks::config::nativeFile && editor.dirty) {
+                    if(data.is_null()) data=menuDocument(file,bytes);
+                    editor.merge(data);
                 }
                 if(data.is_null()) continue;
                 validate(file,data);
                 auto updated=data.dump(4)+"\n";
                 replaceFile(directory/file,bytes,updated);
                 bytes=std::move(updated);
+                if(file==dynamic_blocks::config::nativeFile) editor.dirty=false;
                 for(size_t i=0;i<fields.size();++i)
                     if(file==options[i].file) fields[i].saved=fields[i].value;
                 ++written;

@@ -17,10 +17,10 @@ struct Settings {
     int quickUseMouseButton=2;
     bool valid() const {
         return quickUseMouseButton>=0 && quickUseMouseButton<=6 && cpuParticleBudget>0 && cpuParticleBudget<=4096 && liquidComputeAmount>=0 &&
-            liquidComputeAmount<=128 && liquidComputeParticleSize>=.025f && liquidComputeParticleSize<=.25f &&
+            liquidComputeAmount<=256 && liquidComputeParticleSize>=.02f && liquidComputeParticleSize<=.25f &&
             liquidComputeViscosity>=0 && liquidComputeViscosity<=1 &&
             liquidComputeFriction>=0 && liquidComputeFriction<=1 &&
-            liquidComputeShrinkTime>=.05f && std::isfinite(liquidComputeShrinkTime) &&
+            liquidComputeShrinkTime>=0 && std::isfinite(liquidComputeShrinkTime) &&
             particleLifetimeLiquids>=0 && particleLifetimeVarianceLiquids>=0 &&
             std::isfinite(particleLifetimeLiquids+particleLifetimeVarianceLiquids) &&
             liquidComputeSoundVolume>=0 && std::isfinite(liquidComputeSoundVolume);

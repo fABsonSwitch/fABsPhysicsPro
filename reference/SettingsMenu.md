@@ -2,12 +2,14 @@
 
 Open **fABs’ Physics Pro → Config** in ModMenuBE. Changes are saved when you save or close the settings screen. Controls marked **\*** need a Minecraft restart. Other settings apply at the next simulation tick, or when play resumes if the game is paused. Changing line length restarts the line simulation and leaves the hook in place. Block defaults apply to future effects and preserve per-block overrides. **Reset this tab** restores the native defaults for the visible settings on that tab. The menu is optional. Without ModMenuBE, edit the same files in the mod’s config directory while Minecraft is closed.
 
-A fresh installation has 61 controls across eight tabs. The client detects optional assets and imported settings at startup.
+The number of controls depends on the installed assets and profiles. The client detects optional assets and imported settings at startup.
 
 | Tab | Controls and files |
 | --- | --- |
 | General | Sprint particles in `debris.json`. Dropped items appear with a populated `item-depths.json`. Block object limits, simulation speed and break particles use `block-debris.json`. |
 | Blocks | With `block-debris.json`, choose the default effect, range, lifetime, variance and scale. Individual block rules still apply. |
+| Dynamic blocks | Enable the simulation and adjust scanning range, object limit, lifetime and variance in `dynamic-blocks.json`. Restart Minecraft to load changes. |
+| Block mappings | Select a type and enter a namespaced block ID. Use Apply mapping before closing. Restore all mappings replaces custom entries with the 69 original mappings. |
 | Mobs | Enable local death effects and triangle shading in `mobs.json`. When present, `mob-rules.json` controls the default mode, lifetime, variance, limit and joint settings. Otherwise the menu uses the mode and joint settings in `mobs.json`, including the old breakable fallback. |
 | Ocean | Waves, spray, buoyancy, targeting, tessellation and rain impacts use `config.json`, `water-effects.json`, `buoyancy.json`, `targeting.json`, `ocean-detail.json` and `surface.json`. Wave rendering depends on a compatible Arke pack. |
 | Liquids | The CPU solver uses `liquids.json`. Existing version 1 files stay at version 1. |
@@ -26,3 +28,5 @@ Only files with changed values are written. The menu checks the original file ag
 [Portable tests](../tests/physics-menu.cpp) check identifiers, categories, bounds and choice mappings. Include nlohmann/json to also exercise persistence, imported mob rule priority, old settings, nested block and projectile values, unknown fields and concurrent edits in a temporary directory. The live binding check covers 42 settings. Java wave height, speed and foam settings still depend on the exported shader profile.
 
 In a local 26.60.14 client with ModMenuBE 0.3.0, 83 controls appeared across ten tabs. A line length of 5.5 and smooth banner shading persisted through a restart. Resetting Cloth during a cast applied the default length of 12 and disabled smooth shading. The snow track distance changed from 48 to 95 and back without a world reload. All 19 backed-up files matched their initial JSON values afterward. Other controls still need individual gameplay checks.
+
+With the installed test profiles, dev.122 registered 88 settings across 12 tabs including the separate block mapping editor. The schema covers 97 possible settings. Liquid amount supports 1–256, particle radius 0.020–0.250 blocks in steps of 0.005 and shrink time 0–10 seconds in steps of 0.1.

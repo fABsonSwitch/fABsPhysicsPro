@@ -145,6 +145,11 @@ inline Json read(Path const& path) {
     return contents;
 }
 inline Draft load(Path const& path) {return parse(read(path));}
+// A missing file uses the Java preset. Existing empty lists and disabled
+// profiles are explicit user choices and must survive restarts.
+inline Draft profile(Path const& path) {
+    return std::filesystem::exists(path)?load(path):defaults();
+}
 inline void fresh(Path const& output) {
     require(!output.empty() && std::filesystem::create_directories(output),"new output directory required");
 }

@@ -7,7 +7,7 @@ Both supplied 26.4 v190b archives have matching SHA-256 across all 18 liquid com
 Own one [liquid::ClientSimulation](../src/client/LiquidSimulation.h) on the client level thread. Call once per unpaused 20 Hz level tick. Feed a real use-button state and UI gate. The helper reads the local player's held items and vanilla block hit. It never consumes the action, places a block or installs a hook.
 
 ```cpp
-auto stats = simulation.tick(player, useDown, screenOpen, volume,
+auto stats = simulation.tick(player, frame, volume,
     [&](liquid::Contact contact, Vector worldPosition) {
         // Collect water and magma contacts for this client.
     });
@@ -29,6 +29,27 @@ Call `simulation.clear()` when disabled or leaving the world. A dimension change
 - [LiquidCollision.h](../src/LiquidCollision.h) supports static unit voxels, swept sphere correction, neighbor-expanded collision bounds, independent pressure correction and water/magma sink detection. The client surface check uses six neighbors. Loaded-cell results are cached for one tick. Missing chunks retire intersecting particles without creating sink events. No world objects cross the simulation boundary.
 - Bedrock's adapter uses material-based full voxel occupancy. Partial block boxes, oriented dynamic colliders, rigid-body impulses, worker dispatch and compute-grid compaction order remain outside this implementation. CPU particle ordering can differ from GPU atomic scatter. The adapter outputs all live instances to the caller. See [optional Bliss rendering](LIQUID-RENDER.md).
 - The inspected profile requests 5,242,880 particles, with a Java backend maximum of 4,194,304. The portable solver's default is 4,096. The dev.37 native adapter selects 3,072, about 1.48 seconds at one steady source. It overwrites particles when full. Staging stays limited to 131,072 requests per step. The CPU path compacts dead entries immediately.
+
+## ID 56 settings audit
+
+For the supplied v190b Fabric and Forge builds, LiquidSettingsScreen, LiquidComputeConfig, AbstractLiquidComputeBackend, LiquidVoxelWorldBridge, WaterController and LiquidComputeSystem matched byte for byte. ConfigClient differed across loaders. Its resetLiquidSettings instructions and liquid defaults matched each other and the local Fabric 26.4 profile. The native liquid runtime now consumes [ClientUseFrame](LiquidClient.md) as `frame` above.
+
+| Setting | Java reset | Java slider | Effective behavior |
+|---|---:|---|---|
+| Amount | 4 | 1–256 step 1 | 32 × amount initially, then 13 × amount per step. Native 0 remains available for legacy configs. |
+| Size | 0.075 | 0.020–0.25 step 0.005 | Backend minimum 0.025. Collision radius uses 0.72 × size and drawing uses 1.62 × size before shrinking. The surface filter now receives the clamped size. |
+| Lifetime | 6 s | 0–100 step 0.1 | Base plus uniform variance, at least effective shrink time plus 0.05 s. |
+| Variance | 3 s | 0–30 step 0.1 | Added to lifetime, never subtracted. |
+| Shrink | 1 s | 0–10 step 0.1 | Backend minimum 0.05 s. Radius scales linearly with remaining life below this time. |
+| Viscosity | 0.08 | 0–1 step 0.01 | History blend capped at 0.35. Damping is 0.9985 − 0.012 × viscosity within the slider range. |
+| Friction | 0.3 | 0–1 step 0.01 | Tangential projection response is max(0, 0.6 − friction). Values above 0.6 reach the same zero response. |
+| Maximum particles | 5,242,880 | 262,144–4,194,304 step 262,144 | Java backend caps at 4,194,304. Bedrock uses a separate 1–4,096 CPU budget, default 3,072. |
+
+Density is fixed at 1,000. Particle spacing is 1.4137931 × size, mass is density times spacing cubed and smoothing radius is 2.689655 × size. Pressure coefficients scale with the square of size / 0.145. There is no separate density slider. Native validation accepts Java slider endpoints and retains older nonnegative shrink and lifetime values outside the slider ranges. A small CPU budget can retire droplets well before the configured lifetime.
+
+[LiquidRange.h](../src/LiquidRange.h) follows LiquidVoxelWorldBridge.updateDynamicRange, insideCache and rescanCell. Terrain queries are bounded around registered source cells, including the initial spawn anchor and retained source positions. Start at 24 blocks, add floor(active seconds × 24), round up to a multiple of 8 and cap at 64 horizontally and 32 vertically. Terrain outside that volume contributes no collision. This is independent of the 32-block Bliss marker cutoff. The CPU implementation samples loaded voxels on demand and has no asynchronous rebuild stalls. It retains up to 256 removed origins while droplets remain and clears them when drained. Java can retain an additional cached set while rebuilding. The renderer and live solver budgets are unchanged.
+
+[liquid-settings.cpp](../tests/liquid-settings.cpp) checks slider endpoints, invalid values, the 0.020 surface path, size-dependent coefficients, velocity damping, tangential response, minimum lifetime, variance, admission versus retention limits, every fixed step of range expansion through saturation, retained origins and reset. These checks passed alongside the client, use, solver, collision, surface and flow audio suites under MSVC C++20 /W4 /WX /fp:strict. Client syntax passed against LeviLamina 26.60.14. Full native linking and visual validation of extremes remain open.
 
 ## Tests
 
