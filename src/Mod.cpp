@@ -4,6 +4,7 @@
 #include "client/Effects.h"
 namespace physics_pro::dropped {bool start();bool stop();}
 #include "client/RagdollCapture.h"
+#include "client/ItemEffects.h"
 #include "client/BlockDebrisRender.h"
 #include "BlockDebrisConfig.h"
 #include "client/CameraWater.h"
@@ -30,7 +31,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.88");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.91");
         return true;
     }
     bool enable() {
@@ -193,7 +194,8 @@ public:
                 return false;
             }
         }
-        if ((mobs.ragdolls || config.oceanPhysics || blocks || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
+        bool const items=std::filesystem::exists(mod.getConfigDir()/"item-masks.json");
+        if ((items || mobs.ragdolls || config.oceanPhysics || blocks || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
              (snow.snowPhysics && (snow.snowTracks || display.renderSnow))) &&
             !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks,appearance})) {
             disableBoatRender();
@@ -204,6 +206,7 @@ public:
 #endif
         if (!debris::collapse::enable()) {disable();return false;}
 #ifdef LL_PLAT_C
+        if(items && (!debris::enableRender(debris::RenderMode::Atlas) || !item_effects::start())) {disable();return false;}
         if(!dropped::start()){disable();return false;}
         if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce,mobs.mobPhysicsType,mobs.mobTriangleShader && pack.tickClock && pack.triangles,mobs.jointBlood))) {disable();return false;}
 #endif
@@ -213,6 +216,7 @@ public:
     bool disable() {
         if (!debris::collapse::disable()) return false;
 #ifdef LL_PLAT_C
+        if (!item_effects::stop()) return false;
         if (!dropped::stop()) return false;
         if (!ragdoll::native::stop()) return false;
         if (!disableBoatRender()) return false;
