@@ -1,5 +1,6 @@
 #pragma once
 #include "LiquidSources.h"
+#include <span>
 
 namespace physics_pro::liquid {
 struct V {
@@ -17,8 +18,19 @@ struct V {
 inline BlockKey cell(V p) {return {int(std::floor(p.x)),int(std::floor(p.y)),int(std::floor(p.z))};}
 inline BlockKey plus(BlockKey a,BlockKey b) {return {a.x+b.x,a.y+b.y,a.z+b.z};}
 inline constexpr BlockKey offsets[]{{-1,0,0},{1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1}};
-enum class Voxel { Empty,Solid,Missing,Magma,Water };
+// Partial cells carry their real collision boxes, see Read::boxes.
+enum class Voxel { Empty,Solid,Missing,Magma,Water,Partial };
 struct Box {V lo,hi;};
+// Boxes in cell coordinates. Fences reach half a block above their cell.
+inline Voxel shapeVoxel(std::span<Box const> shape) {
+    if(shape.empty()) return Voxel::Empty;
+    for(auto const& b:shape) {
+        bool full=true;
+        for(int i=0;i<3;++i) full=full && std::abs(b.lo[i])<1.e-5f && std::abs(b.hi[i]-1.f)<1.e-5f;
+        if(full) return Voxel::Solid;
+    }
+    return Voxel::Partial;
+}
 struct Contact {BlockKey key;Voxel type;};
 namespace collision {
 inline V nearest(V p,Box b) {
@@ -73,18 +85,47 @@ inline V correct(V p,V guide,Box b,float r) {
     }
     return p;
 }
+inline bool touch(V p,Box b,float band,V& n) {
+    n=p-nearest(p,b);
+    float const sq=n.square();
+    if(sq>band*band) return false;
+    n=sq>1.e-12f ? n*(1.f/std::sqrt(sq)) : face(p,b);
+    return true;
+}
 struct Normals {
     V data[8]{};
     int count{};
     void add(V p,Box b,float band) {
-        V n=p-nearest(p,b);
-        float const sq=n.square();
-        if(sq>band*band || count>=8) return;
-        n=sq>1.e-12f ? n*(1.f/std::sqrt(sq)) : face(p,b);
+        V n;
+        if(count>=8 || !touch(p,b,band,n)) return;
         for(int i=0;i<count;++i) if(data[i].dot(n)>.999f) return;
         data[count++]=n;
     }
 };
+// Slabs, stairs, fences and similar shapes. The reference keeps them out of
+// the voxel grid: single boxes, not merged with solid neighbors, and resolved
+// before the voxels. Sources without boxes compile to nothing.
+template<class Read,class Visit>
+void partials(V p,V guide,float reach,BlockKey origin,Read& read,Visit&& visit) {
+    if constexpr(requires {read.boxes(origin);}) {
+        int low[3],high[3];
+        for(int i=0;i<3;++i) {
+            low[i]=int(std::floor(std::min(guide[i],p[i])-reach));
+            high[i]=int(std::floor(std::max(guide[i],p[i])+reach));
+        }
+        --low[1];
+        for(int z=low[2];z<=high[2];++z) for(int y=low[1];y<=high[1];++y) for(int x=low[0];x<=high[0];++x) {
+            BlockKey const key=plus({x,y,z},origin);
+            if(read(key)!=Voxel::Partial) continue;
+            V const at{float(x),float(y),float(z)};
+            for(Box const& b:read.boxes(key)) visit(Box{b.lo+at,b.hi+at});
+        }
+    }
+}
+template<class Read>
+void resolvePartials(V& p,V guide,float r,BlockKey origin,Read& read) {
+    partials(p,guide,r,origin,read,[&](Box b){p=correct(p,guide,b,r);});
+}
 enum class Stage { Integrate,Apply,Final };
 template<Stage stage,class Read>
 bool process(V& p,V guide,float r,BlockKey origin,Read& read,Contact* sink=nullptr,
@@ -99,7 +140,7 @@ bool process(V& p,V guide,float r,BlockKey origin,Read& read,Contact* sink=nullp
     for(int z=low[2];z<=high[2];++z) for(int y=low[1];y<=high[1];++y) for(int x=low[0];x<=high[0];++x) {
         BlockKey const key=plus({x,y,z},origin);
         auto const type=read(key);
-        if(type==Voxel::Empty) continue;
+        if(type==Voxel::Empty || type==Voxel::Partial) continue;
         Box box{{float(x),float(y),float(z)},{float(x+1),float(y+1),float(z+1)}};
         if(type!=Voxel::Solid) {
             if constexpr(stage!=Stage::Apply) {

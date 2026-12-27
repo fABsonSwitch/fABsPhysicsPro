@@ -123,6 +123,8 @@ public:
             if(row.epoch!=frame.epoch || row.key!=key) row={key,frame.epoch,source(key),0xff};
             return row.type;
         }
+        // The span stays valid until the source is asked about another cell.
+        auto boxes(BlockKey key) requires requires(Read& r) {r.boxes(key);} {return source.boxes(key);}
         uint32_t solidMask(BlockKey key) {
             auto& row=frame.slot(key);
             if(row.epoch==frame.epoch && row.key==key && row.mask!=0xff) return row.mask;
@@ -527,6 +529,7 @@ public:
             p.position=p.position+p.velocity*timeStep;
             if(!safe(p.position)) {p.life=0.f;++result.missing;continue;}
             Contact contact;
+            collision::resolvePartials(p.position,p.previous,radius(p),anchor,read);
             if(!collision::process<Stage::Integrate>(p.position,p.previous,radius(p),anchor,read,&contact))
                 consume(p,contact);
         }
@@ -541,6 +544,8 @@ public:
                 auto& p=particles[i];
                 auto old=p.position;
                 p.position=p.position+grid[i].delta;
+                // The reference enables these colliders in the last pass only.
+                if(iteration==1) collision::resolvePartials(p.position,old,radius(p),anchor,read);
                 collision::process<Stage::Apply>(p.position,old,radius(p),anchor,read);
             }
         }
@@ -554,16 +559,23 @@ public:
                 consume(p,contact);continue;
             }
             auto projection=((p.position-p.previous)*(1.f/timeStep)-p.velocity).limited(2.4f);
-            for(int k=0;k<normals.count;++k) {
-                auto const n=normals.data[k],normal=n*projection.dot(n);
+            auto touching=[&](auto&& apply) {
+                float const band=r+1.2413794f*config.radius;
+                collision::partials(p.position,p.position,band,anchor,read,[&](Box b) {
+                    V n;
+                    if(collision::touch(p.position,b,band,n)) apply(n);
+                });
+                for(int k=0;k<normals.count;++k) apply(normals.data[k]);
+            };
+            touching([&](V n) {
+                auto const normal=n*projection.dot(n);
                 projection=normal+(projection-normal)*response.tangent;
-            }
+            });
             auto velocity=(p.velocity+projection*(1.f-response.historyBlend))*response.damping;
-            for(int k=0;k<normals.count;++k) {
-                auto const n=normals.data[k];
+            touching([&](V n) {
                 float const speed=velocity.dot(n);
                 velocity=velocity+n*(std::clamp(speed,0.f,2.f)-speed);
-            }
+            });
             p.velocity=velocity.limited(24.f);
         }
         compact();

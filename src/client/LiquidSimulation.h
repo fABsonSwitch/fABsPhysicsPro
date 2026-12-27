@@ -11,6 +11,7 @@
 #include "mc/world/level/material/Material.h"
 #include "mc/world/level/dimension/Dimension.h"
 #include "mc/world/phys/HitResult.h"
+#include <unordered_map>
 
 namespace physics_pro::liquid {
 struct ClientStep {
@@ -27,10 +28,35 @@ inline Config clientDefaults() {return clientConfig(Settings{});}
 class ClientVoxels {
     struct Entry { BlockKey key{}; Voxel value{};uint32_t epoch=0; };
     std::vector<Entry> cache=std::vector<Entry>(8192);
+    // Shapes of partial blocks for this tick. The limit is the reference's.
+    static constexpr size_t shapeLimit=16384;
+    // Kept apart from the cache, whose entries can be evicted within a tick.
+    struct Hash {size_t operator()(BlockKey k) const {return mixBits(spatialHash(k));}};
+    struct Range {uint32_t first,count;};
+    std::unordered_map<BlockKey,Range,Hash> partial;
+    std::vector<Box> shapes;
+    std::vector<AABB> found;
     uint32_t stamp=0;
     int bottom{},top{};
     unsigned lookups=0;
     using Mat=SharedTypes::v1_26_20::MaterialType;
+    // Collision shapes decide, as in the reference, not the material.
+    Voxel shape(BlockSource& blocks,Block const& block,BlockPos const& pos,BlockKey key) {
+        if(partial.contains(key)) return Voxel::Partial;
+        found.clear();
+        block.getBlockType().addAABBs(block,blocks,pos,nullptr,found);
+        auto const first=shapes.size();
+        if(first+found.size()>shapeLimit) return found.empty() ? Voxel::Empty : Voxel::Solid;
+        for(auto const& b:found) {
+            Box const local{{b.min.x-float(pos.x),b.min.y-float(pos.y),b.min.z-float(pos.z)},
+                            {b.max.x-float(pos.x),b.max.y-float(pos.y),b.max.z-float(pos.z)}};
+            if(local.hi.x>local.lo.x && local.hi.y>local.lo.y && local.hi.z>local.lo.z) shapes.push_back(local);
+        }
+        auto const value=shapeVoxel(std::span(shapes).subspan(first));
+        if(value==Voxel::Partial) partial.emplace(key,Range{uint32_t(first),uint32_t(shapes.size()-first)});
+        else shapes.resize(first);
+        return value;
+    }
     Voxel query(BlockSource& blocks,BlockKey key) {
         if(key.y>=top) return Voxel::Empty;
         if(key.y<bottom || !key.valid()) return Voxel::Missing;
@@ -49,7 +75,7 @@ class ClientVoxels {
             else {
                 auto const& name=block.getTypeName();
                 if(name=="minecraft:magma" || name=="magma" || name=="minecraft:magma_block") value=Voxel::Magma;
-                else value=material.mBlocksMotion ? Voxel::Solid : Voxel::Empty;
+                else value=shape(blocks,block,pos,key);
             }
         }
         entry={key,value,stamp};
@@ -61,6 +87,13 @@ public:
         bottom=source.getMinHeight();
         top=source.getMaxHeight();
         lookups=0;
+        shapes.clear();
+        partial.clear();
+    }
+    std::span<Box const> boxes(BlockKey key) const {
+        auto const it=partial.find(key);
+        if(it==partial.end()) return {};
+        return std::span<Box const>(shapes).subspan(it->second.first,it->second.count);
     }
     unsigned reads() const {return lookups;}
     Voxel get(BlockSource& blocks,BlockKey key) {
@@ -147,9 +180,16 @@ public:
         }
         auto& blocks=dim.getBlockSourceFromMainChunkSource();
         voxels.begin(blocks);
-        auto read=[&](BlockKey pos){
+        auto query=[&](BlockKey pos){
             return range.contains(pos,audio.flow.activeSources()) ? voxels.get(blocks,pos) : Voxel::Empty;
         };
+        auto shape=[&](BlockKey pos){return voxels.boxes(pos);};
+        struct {
+            decltype(query)& voxel;
+            decltype(shape)& shapes;
+            Voxel operator()(BlockKey pos) {return voxel(pos);}
+            std::span<Box const> boxes(BlockKey pos) {return shapes(pos);}
+        } read{query,shape};
         for(int i=0;i<2;++i) {
             sources.produce(solver.settings().amount,audio.flow,[&](Batch const& b){return solver.enqueue(b);});
             range.advance(timeStep,!solver.data().empty());
