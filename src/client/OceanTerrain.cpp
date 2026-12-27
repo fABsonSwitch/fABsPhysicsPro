@@ -1,4 +1,5 @@
 #include "OceanTile.h"
+#include "client/OceanCell.h"
 #include "OceanTessellator.h"
 #include "OceanTag.h"
 #include "ll/api/memory/Hook.h"
@@ -39,13 +40,12 @@ bool selected(std::filesystem::path const& directory,ExportedOcean& ocean) {
 using Mat=SharedTypes::v1_26_20::MaterialType;
 int measure(BlockSource& source,int x,int y,int z,int bottom,int top) {
     if (!source.hasChunksAt(BlockPos{x,y,z},0,false)) return 0;
-    auto cell=[&](int p) -> Block const& {return source.getBlock(BlockPos{x,p,z});};
-    auto const& water=cell(y);
+    auto cell=[&](int p) {return ocean::sample(source,BlockPos{x,p,z});};
     // A falling column or a sloping flow must not lift the next still face.
-    if (water.getMaterial().mType!=Mat::Water || water.getData()!=0) return 0;
+    if (cell(y)!=8) return 0;
     return classic::columnClearance(y,bottom,top,
-        [&](int p){return cell(p).getMaterial().mType==Mat::Water;},
-        [&](int p){return cell(p).getMaterial().mType==Mat::Air;});
+        [&](int p){return cell(p)>0;},
+        [&](int p){return cell(p)==0;});
 }
 
 bool installed{};

@@ -1,4 +1,5 @@
 #include "BoatWater.h"
+#include "OceanCell.h"
 #include "BoatRegistry.h"
 #include <cassert>
 #include <chrono>
@@ -85,6 +86,13 @@ void checkCache() {
     for (int i=0; i<WaterCache::refreshTicks; ++i) cache->beginTick();
     assert(cache->depth(0,62,0,read) == 32 && reads == WaterCache::maxColumns+1);
     assert(cache->depth(0,63,0,read) == 32 && reads == WaterCache::maxColumns+2);
+    for(int i=2;i<WaterCache::maxColumns;++i) cache->depth(i,62,1,read);
+    assert(cache->depth(1,62,0,read)==32);
+    assert(cache->depth(129,62,0,read)==0);
+    assert(cache->depth(1,63,0,read)==0);
+    assert(reads==WaterCache::maxColumns*2);
+    cache->beginTick();
+    assert(cache->depth(1,62,0,[](int,int,int){return 4;})==4);
 }
 
 void checkBoat() {
@@ -179,7 +187,41 @@ void checkPoses() {
     disableBoats();
 }
 
+void checkPlantDepth() {
+    enum class Kind { Air, Water, Other };
+    struct Block {
+        struct Material { Kind mType; bool mSolid, mLiquid; } material;
+        std::string_view name;
+        int data=0;
+        Material const& getMaterial() const {return material;}
+        std::string_view getTypeName() const {return name;}
+        int getData() const {return data;}
+    };
+    Block const air{{Kind::Air,false,false},"air"}, water{{Kind::Water,false,true},"water"},
+        kelp{{Kind::Other,false,false},"minecraft:kelp"}, rock{{Kind::Other,true,false},"stone"},
+        lily{{Kind::Other,false,false},"minecraft:waterlily"}, flow{{Kind::Water,false,true},"water",3};
+    int calls=0;
+    auto read=[&](Block const& b,Block const& layer) {
+        return ocean::level<Kind>(b,[&]() -> Block const& {++calls;return layer;});
+    };
+    assert(read(air,air)==0 && read(water,air)==8 && read(rock,water)<0);
+    assert(read(lily,air)<0 && read(flow,air)==5 && calls==0);
+    assert(read(kelp,water)==8 && read(kelp,air)==0 && read(kelp,flow)==5 && calls==3);
+    auto depth=[&](Block const& plant) {
+        return clearDepth(0,62,0,[&](int,int y,int) {
+            if(y>62) return Cell::Air;
+            int v=read(y==61?plant:y>38?water:rock,water);
+            return v==8?Cell::StillWater:Cell::Other;
+        });
+    };
+    assert(depth(kelp)==24 && depth(rock)==1);
+    assert(clearDepth(0,62,0,[](int,int y,int) {
+        return y>62?Cell::Air:y==62?Cell::StillWater:y>59?Cell::Flowing:Cell::Other;
+    })==3);
+}
+
 int main() {
+    checkPlantDepth();
     {
         enableBoats();
         auto const* waves = fABsPhysicsPro_GetWaveApi(1);

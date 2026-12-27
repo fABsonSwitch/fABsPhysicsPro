@@ -12,7 +12,7 @@
 #include <unordered_map>
 
 namespace physics_pro {
-enum class Cell { Air, StillWater, Other };
+enum class Cell { Air, StillWater, Other, Flowing };
 constexpr int oceanRange = 32;
 
 // OceanProcessor's first obstruction on either side limits this column.
@@ -21,7 +21,8 @@ template<class Probe>
 int clearDepth(int x, int y, int z, Probe&& block) {
     if (block(x,y,z) != Cell::StillWater || block(x,y+1,z) != Cell::Air) return 0;
     for (int i=1; i<oceanRange; ++i) {
-        if (block(x,y-i,z) != Cell::StillWater || (i > 1 && block(x,y+i,z) != Cell::Air)) return i;
+        auto const below=block(x,y-i,z);
+        if ((below!=Cell::StillWater && below!=Cell::Flowing) || (i>1 && block(x,y+i,z)!=Cell::Air)) return i;
     }
     return oceanRange;
 }
@@ -79,7 +80,9 @@ public:
         auto& c = columns[(unsigned(x) & 127u) + (unsigned(z) & 127u) * 128u];
         bool const hit = c.stamp && c.x == x && c.y == y && c.z == z;
         if (hit && tick - c.stamp < refreshTicks) return c.depth;
-        if (!budget) return 0;
+        // A deferred refresh is not a new shoreline. Keep only this exact
+        // column while waiting for the next tick's sampling budget.
+        if (!budget) return hit ? c.depth : 0;
         --budget;
         c = {tick, x, y, z, read(x,y,z)};
         return c.depth;

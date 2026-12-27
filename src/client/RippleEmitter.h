@@ -1,5 +1,6 @@
 #pragma once
 #include "RippleRelay.h"
+#include "client/OceanCell.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/game/IMinecraftGame.h"
@@ -129,10 +130,7 @@ public:
             ++reads;
             BlockPos const cell{x,y,z};
             if(!blocks.hasChunksAt(cell,0,false)) return -1;
-            auto const& b=blocks.getBlock(cell);
-            if(b.getMaterial().mType==Mat::Air) return 0;
-            if(b.getMaterial().mType==Mat::Water) return 8-int(b.getData()&7);
-            return -1;
+            return ocean::sample(blocks,cell);
         };
         auto push=[&](FppRippleV1 const& e) {
             if(!inField(e,center)) return;

@@ -1,4 +1,5 @@
 #include "client/CameraWater.h"
+#include "client/OceanCell.h"
 #include "Waterline.h"
 #include "EntityWater.h"
 #include "mc/legacy/ActorRuntimeID.h"
@@ -17,7 +18,6 @@
 
 namespace physics_pro {
 namespace {
-using Mat=SharedTypes::v1_26_20::MaterialType;
 using namespace waterline;
 struct Surface {
     classic::OceanMask mask;
@@ -130,14 +130,14 @@ void updateWaterCamera(Dimension& dim,double x,double y,double z,
     int const low=blocks.getMinHeight(),high=blocks.getMaxHeight();
     if (!blocks.hasChunksAt(BlockPos{ix,iy,iz},0,false)) return clearWaterCamera();
     auto type=[&](int a,int b,int c) {
-        if(b<low) return Mat::Dirt;
-        if(b>=high) return Mat::Air;
-        return Mat(blocks.getBlock(BlockPos{a,b,c}).getMaterial().mType);
+        if(b<low) return -1;
+        if(b>=high) return 0;
+        return ocean::sample(blocks,BlockPos{a,b,c});
     };
     int layer=low-1;
     for(int d=0;d<=11 && layer<low;++d) {
         for(int p:{iy-d,iy+d}) {
-            if(p>=low && p<high && type(ix,p,iz)==Mat::Water && type(ix,p+1,iz)==Mat::Air) {
+            if(p>=low && p<high && type(ix,p,iz)==8 && type(ix,p+1,iz)==0) {
                 layer=p;
                 break;
             }
@@ -146,11 +146,10 @@ void updateWaterCamera(Dimension& dim,double x,double y,double z,
     if(layer<low) return clearWaterCamera();
     auto read=[&](int a,int b,int c)->classic::OceanColumn {
         if(!blocks.hasChunksAt(BlockPos{a,b,c},0,false)) return {};
-        auto const& cell=blocks.getBlock(BlockPos{a,b,c});
-        if(cell.getMaterial().mType!=Mat::Water || cell.getData()!=0 || type(a,b+1,c)!=Mat::Air) return {};
+        if(type(a,b,c)!=8 || type(a,b+1,c)!=0) return {};
         int depth=1,height=2;
-        while(depth<32 && type(a,b-depth,c)==Mat::Water) ++depth;
-        while(height<32 && type(a,b+height,c)==Mat::Air) ++height;
+        while(depth<32 && type(a,b-depth,c)>0) ++depth;
+        while(height<32 && type(a,b+height,c)==0) ++height;
         return {std::min(depth,height),false,false,depth,height};
     };
     auto const world=reinterpret_cast<std::uintptr_t>(&dim);

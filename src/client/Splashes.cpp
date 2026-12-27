@@ -1,4 +1,5 @@
 #include "BoatRegistry.h"
+#include "client/OceanCell.h"
 #include <chrono>
 #include <filesystem>
 #include "RagdollCapture.h"
@@ -282,14 +283,10 @@ struct BedrockWater {
 
     Cell block(int x, int y, int z) const {
         if (y < bottom || y >= top) return Cell::Other;
-        auto const& b = blocks.getBlock(BlockPos{x,y,z});
-        using MaterialType = SharedTypes::v1_26_20::MaterialType;
-        if (b.getMaterial().mType == MaterialType::Air) return Cell::Air;
-        if (b.getMaterial().mType == MaterialType::Water) {
-            auto const& name = b.getTypeName();
-            if (name == "minecraft:water" || name == "water") return Cell::StillWater;
-        }
-        return Cell::Other;
+        int const value=physics_pro::ocean::sample(blocks,BlockPos{x,y,z});
+        if(value==8) return Cell::StillWater;
+        if(value>0) return Cell::Flowing;
+        return value==0 ? Cell::Air : Cell::Other;
     }
 
     int operator()(int x, int y, int z) const {
