@@ -41,6 +41,8 @@ struct Frame {
     std::weak_ptr<ActorResourceDefinition> model;
     std::vector<Row> rows;
     std::vector<Source> managed;
+    Vec eye{};
+    bool nether{};
     uint64_t sequence{};
     std::vector<volume::Sample> samples;
     Settings settings;
@@ -50,7 +52,7 @@ struct Frame {
 std::atomic<std::shared_ptr<Frame const>> latest{};
 std::atomic_uint64_t draws{},submits{},errors{},notices{},suppressed{};
 std::atomic_uintptr_t accepting{},currentDim{};
-std::atomic_uint64_t lastShown{},nextFrame{},eligible{},matched{},retained{};
+std::atomic_uint64_t lastReady{},campHandled{},lastShown{},nextFrame{},eligible{},matched{},retained{};
 bool enabled{},hooked{};
 ll::event::ListenerPtr edits;
 struct Hint {Vec p;bool other;};
@@ -84,6 +86,16 @@ LL_TYPE_INSTANCE_HOOK(SmokeNotice,ll::memory::HookPriority::Low,Level,&Level::$a
                 if(offset.x>=0 && offset.x<=1 && offset.z>=0 && offset.z<=1 &&
                    offset.y>=0 && offset.y<=1.5) {
                     ++matched;
+                    if(isCamp) {
+                        auto const readyAt=lastReady.load();
+                        if(readyAt && readyAt<=frame->sequence && frame->sequence-readyAt<=2 &&
+                           ownsCampfire(src.kind,point,frame->eye,frame->settings,frame->nether)) {
+                            ++campHandled;
+                            ++suppressed;
+                            return nullptr;
+                        }
+                        break;
+                    }
                     if(!visible) break;
                     // Evaluate at the stock event, not for every source every tick.
                     // Both samples need to be from this plume's footprint.
@@ -227,7 +239,7 @@ bool active() {return enabled;}
 uintptr_t levelKey() {auto f=latest.load();return f?f->level:0;}
 void reset() {
     flames::reset();
-    accepting=0;currentDim=0;latest.store({});lastShown=0;
+    accepting=0;currentDim=0;latest.store({});lastReady=0;lastShown=0;
     {std::lock_guard lock(pendingLock);pending.clear();}
     if(!world) return;
     auto& w=*world;
@@ -235,6 +247,8 @@ void reset() {
         ll::mod::NativeMod::current()->getLogger().info(
             "Smoke fireTicks {} campTicks {} blazeTicks {} other {} burningTicks {} peak {} draws {} quads {} missing {} errors {}",
             w.fires,w.camps,w.blazes,w.other,w.burning,w.maxLive,draws.load(),submits.load(),w.missing,errors.load());
+    if(auto count=campHandled.exchange(0)) ll::mod::NativeMod::current()->getLogger().info(
+        "Campfire replacements {}",count);
     if(auto count=notices.exchange(0)) ll::mod::NativeMod::current()->getLogger().info(
         "Stock smoke candidates {} ready {} matched {} replaced {} sparse {}",count,eligible.exchange(0),matched.exchange(0),suppressed.exchange(0),retained.exchange(0));
     if(w.volumeTicks) ll::mod::NativeMod::current()->getLogger().info(
@@ -322,13 +336,20 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
                 if(debris::sound::NativeHits{}.play("fire.fire",{cue.point,0,cue.gain,cue.pitch})) ++session.stats.played;
             }
         }
-        if(flames::active()) flames::tick(local,dim,weather,wind,w.sources,&w.domain.settings);
-        if(!w.domain.settings.runs(int(local.getDimensionId())==1)) {latest.store({});return;}
-        if(w.sources.empty() && w.domain.particles().empty()) {latest.store({});return;}
-        Scene scene{w.terrain.begin(blocks),debris::wind::Reader(local,dim,weather,wind),{}};
-        auto const count=w.domain.tick(.05,from,int(local.getDimensionId())==1,w.sources,scene);
+        auto const nether=int(local.getDimensionId())==1;
+        auto const simulate=w.domain.settings.runs(nether) && (!w.sources.empty() || !w.domain.particles().empty());
+        unsigned count=0;
+        if(simulate) {
+            Scene scene{w.terrain.begin(blocks),debris::wind::Reader(local,dim,weather,wind),{}};
+            count=w.domain.tick(.05,from,nether,w.sources,scene,flames::emberAmount());
+        } else w.domain.clear();
+        if(flames::active()) flames::tick(local,dim,weather,wind,w.sources,w.domain);
+        if(!simulate) {latest.store({});return;}
         w.maxLive=std::max<uint64_t>(w.maxLive,count);
-        if(!count) {latest.store({});return;}
+        if(!count && (w.domain.settings.smokeCampfire<=0 ||
+            std::none_of(w.sources.begin(),w.sources.end(),[](auto const& s){return camp(s.kind);}))) {
+            latest.store({});return;
+        }
         auto group=client->getTextureGroup();
         auto resource=particles::definition(local);
         if(!group || !resource) {latest.store({});++w.missing;return;}
@@ -337,11 +358,13 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         if(!ready(tex)) {latest.store({});++w.missing;return;}
         auto f=std::make_shared<Frame>(tex);
         f->sequence=++nextFrame;
+        f->eye=from;
+        f->nether=int(local.getDimensionId())==1;
         f->level=level;f->client=unsigned(client->getClientSubId());f->model=resource;
         f->settings=w.domain.settings;
         auto const range=f->settings.smokePhysicsRange;
         for(auto const& src:w.sources) {
-            if((src.p-from).sq()>=range*range) continue;
+            if(!camp(src.kind) && (src.p-from).sq()>=range*range) continue;
             if((camp(src.kind) && f->settings.smokeCampfire>0) ||
                (fire(src.kind) && (f->settings.volumetric()?f->settings.smokeVolumeFire:f->settings.smokeFire)>0))
                 f->managed.push_back(src);
@@ -375,6 +398,8 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
     auto const& camera=ctx.mImpl->mCameraPosition.get();
     Vec eye{camera.x,camera.y,camera.z};
     if(!valid(eye)) return;
+    lastReady=f->sequence;
+    if(f->samples.empty() && f->rows.empty()) return;
     static thread_local particles::Build batch;
     batch.faces.clear();
     batch.faces.reserve(f->rows.size());

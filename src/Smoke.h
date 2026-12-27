@@ -87,6 +87,13 @@ inline Sprite appearance(Particle const& p,Settings const& s,double partial) {
             unit(opacity*s.smokeDensity),dispersion,(p.id&3u)+4u*unsigned(unit(dispersion)*3.f+.5f)};
 }
 // Keep Bedrock's plume when the replacement is thin or has drifted away.
+// SmokeHelper claims the call before the fractional spawn roll. A gust or
+// a quiet interval between bursts must not re-enable stock campfire puffs.
+inline bool ownsCampfire(Kind kind,Vec point,Vec eye,Settings const& settings,bool nether) {
+    double const range=settings.smokePhysicsRange;
+    return camp(kind) && settings.runs(nether) && settings.smokeCampfire>0 &&
+           range>0 && (point-eye).sq()<range*range;
+}
 inline bool coversSource(Vec block,Vec center,double alpha,double radius) {
     Vec const delta=center-(block+Vec{.5,0,.5});
     return alpha>=.18 && radius>=.09 && delta.y>=.2 && delta.y<=2.6 &&
@@ -145,6 +152,13 @@ class Domain {
     std::vector<int> heads;
     std::vector<Node> nodes;
     std::vector<Particle> items;
+    std::vector<Vec> emberEvents;
+    uint32_t emberSeed=0x98463a;
+    float emberAmount{};
+    void ember(Vec position,float chance) {
+        if(emberAmount>0 && emberEvents.size()<512 && hash(++emberSeed)<chance*emberAmount)
+            emberEvents.push_back(position);
+    }
     double accumulator{},simTime{},lastDiff{};
     uint32_t serial=13579;
     size_t retirement=0;
@@ -224,6 +238,8 @@ class Domain {
                 if(volumetric) {p.life=std::min(p.life,std::max(2.f,p.despawn));p.open=true;}
                 else p.expose();
             }
+            // Only FIRE-style particles are currently produced by this domain.
+            if(volumetric && !p.open) ember(p.p,.05f);
             float const ramp=smooth(p.age/.85f);
             p.radial=.75f*(.12f+.88f*ramp);p.swirl=.22f*(.35f+.65f*ramp);
             p.change=turbulence(p,simTime,ramp);
@@ -245,9 +261,12 @@ class Domain {
 public:
     Settings settings;
     std::span<Particle const> particles() const {return items;}
-    void clear() {items.clear();retirement=0;lastDiff=accumulator=simTime=0;}
+    std::span<Vec const> embers() const {return emberEvents;}
+    void clear() {emberEvents.clear();items.clear();retirement=0;lastDiff=accumulator=simTime=0;}
     double interpolation(double partial) const {return settings.volumetric() ? std::clamp(partial,0.,1.) : std::clamp((accumulator+partial*lastDiff*.55)/.025,0.,1.);}
-    template<class Scene> unsigned tick(double seconds,Vec eye,bool nether,std::span<Source const> sources,Scene& scene) {
+    template<class Scene> unsigned tick(double seconds,Vec eye,bool nether,std::span<Source const> sources,Scene& scene,float emberRate=0) {
+        emberAmount=emberRate;
+        emberEvents.clear();
         if(!settings.runs(nether) || !valid(eye)) {clear();return 0;}
         if(!(seconds>0 && std::isfinite(seconds))) return 0;
         bool const volumetric=settings.volumetric();
@@ -261,10 +280,8 @@ public:
         };
         for(auto const& s:sources) {
             if(camp(s.kind)) {
-                if(random()>=.11f) continue;
-                int const count=random()<.5f?2:3;
-                for(int i=0;i<count;++i)
-                    candidate(s.p+Vec{.25+.5*random(),.75+.6*random(),.25+.5*random()},settings.smokeCampfire);
+                // The Java injection runs at the head of particleTick, before the vanilla roll.
+                candidate(s.p+Vec{.25+.5*random(),.75+.6*random(),.25+.5*random()},settings.smokeCampfire);
             } else if(s.kind==Kind::Blaze) candidate(s.p,settings.smokeBlaze);
             else if(s.kind==Kind::Other) candidate(s.p,settings.smokeOther);
             else if(s.kind==Kind::BurningBody && s.burnSmoke && (s.p-eye).sq()<range) {
@@ -277,7 +294,9 @@ public:
             accumulator-=.025;simTime+=.005;
             for(auto const& s:sources) {
                 if(!fire(s.kind) || !valid(s.p) || (s.p-eye).sq()>=range || random()>=chance) continue;
-                emit(s.p+Vec{.3+.4*random(),.3+.4*random(),.3+.4*random()},scene);
+                auto point=s.p+Vec{.3+.4*random(),.3+.4*random(),.3+.4*random()};
+                ember(point,.35f);
+                emit(point,scene);
             }
             step(eye,scene,n==0);
         }

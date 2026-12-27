@@ -85,7 +85,8 @@ int main() {
     world.settings.smokeEmberParticlesAmount=3;
     world.tick({},fire,air,true,clear);
     assert(world.particles().empty());
-    world.tick({},fire,air,false,clear);
+    Vec const events[]{{.5,.4,.5},{.6,.7,.6}};
+    world.tick({},fire,air,false,clear,events);
     assert(world.spawned[4]==2);
     auto ember=world.particles().front();
     world.tick({}, {},air,false,clear);

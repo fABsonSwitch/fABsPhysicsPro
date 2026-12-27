@@ -89,8 +89,9 @@ bool stop() {
     return true;
 }
 
+float emberAmount() {return world?world->domain.settings.smokeEmberParticlesAmount:0.f;}
 void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
-          std::span<Source const> sources,smoke::Settings const* smokeConfig) {
+          std::span<Source const> sources,smoke::Domain const& smokeDomain) {
     if(!world) return;
     try {
         auto client=ll::service::getClientInstance();
@@ -119,8 +120,7 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
             else if(s.kind==Kind::BurningActor) ++w.actorTicks;
             else if(s.kind==Kind::BurningBody) ++w.bodyTicks;
         }
-        static smoke::Settings const defaults{};
-        w.domain.tick(eye,sources,smokeConfig?*smokeConfig:defaults,int(player.getDimensionId())==1,solid);
+        w.domain.tick(eye,sources,smokeDomain.settings,int(player.getDimensionId())==1,solid,smokeDomain.embers());
         auto rows=w.domain.particles();
         w.peak=std::max<uint64_t>(w.peak,rows.size());
         if(rows.empty()) {latest.store({});return;}

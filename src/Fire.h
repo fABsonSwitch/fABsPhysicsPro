@@ -200,7 +200,8 @@ class Domain {
             p.height=(slow?.145f:.118f)*(1+.6f*r(9))*size;
             p.phase=r(10)*6.2831855f;p.noise=r(11);
         } else {
-            p.p=src.p+Vec{.35+.3*r(1),.35+.4*r(2),.35+.3*r(3)};
+            p.p=type==Type::Ember ? src.p+Vec{.3*(r(1)-.5),.4*r(2),.3*(r(3)-.5)} :
+                src.p+Vec{.35+.3*r(1),.35+.4*r(2),.35+.3*r(3)};
             p.life=float(20+p.seed%40)*.05f;p.noise=r(4);
             p.v=Vec{(r(5)-.5)*.3,.181,(r(6)-.5)*.3};
             p.width=p.height=.14f;
@@ -218,7 +219,7 @@ public:
     std::span<Particle const> particles() const {return particles_;}
     void clear() {active.clear();particles_.clear();spawned={};serial=1;ticks=0;time=0;}
     template<class Solid>
-    void tick(Vec eye,std::span<Source const> sources,smoke::Settings const& smokeCfg,bool nether,Solid solid) {
+    void tick(Vec eye,std::span<Source const> sources,smoke::Settings const& smokeCfg,bool nether,Solid solid,std::span<Vec const> embers={}) {
         if(!smoke::valid(eye) || !settings.valid() || !settings.enabled()) {clear();return;}
         double const range=std::max(8.,double(smokeCfg.smokePhysicsRange))+4.;
         ++ticks;
@@ -274,9 +275,6 @@ public:
                 }
                 e.last=ticks;
                 auto spawn=[&](Type type){emit(type,s,e.fuel,phase,e);};
-                if(!actor && simulating && smokeCfg.volumetric() && settings.smokeEmberParticlesAmount>0 &&
-                   random(serial++,17)<smokeCfg.smokeVolumeFire*.35f*settings.smokeEmberParticlesAmount)
-                    spawn(Type::Ember);
                 if(!actor && !settings.fireVfx) continue;
                 if(!actor && !simulating && settings.fireSmokeParticles && !j && random(serial++,18)<.18f)
                     spawn(Type::Puff);
@@ -293,6 +291,18 @@ public:
                     constexpr unsigned caps[]={43,43,12,6};
                     for(unsigned n=0;n<count && (actor || e.count[k]<caps[k]);++n) spawn(Type(k));
                 }
+            }
+        }
+        // Keep the flame budget available even below a dense smoke ceiling.
+        if(simulating && settings.smokeEmberParticlesAmount>0 && !embers.empty()) {
+            size_t live=std::count_if(particles_.begin(),particles_.end(),[](auto const& p){return p.type==Type::Ember;});
+            size_t const cap=std::min<size_t>(512,(settings.limit()+3)/4);
+            Emitter owner{};
+            for(auto const& point:embers) {
+                if(live>=cap || particles_.size()>=settings.limit()) break;
+                if(!smoke::valid(point) || (point-eye).sq()>=range*range) continue;
+                emit(Type::Ember,{Kind::Fire,point},1,0,owner);
+                ++live;
             }
         }
         std::erase_if(active,[&](auto const& pair){return pair.second.last!=ticks && pair.second.count==std::array<unsigned,4>{};});

@@ -23,6 +23,17 @@ int main() {
     assert(identify("minecraft:soul_campfire")==Kind::SoulCampfire && identify("campfire",true)==Kind::None);
     assert(identify("custom:fire")==Kind::None && identify("minecraft:smoker")==Kind::None);
     assert(std::abs(fireChance(.3f)-2./11.)<1.e-6 && fireChance(3)==1 && fireChance(0)==0);
+    Settings campSettings;
+    campSettings.smokePhysicsRange=2;
+    assert(ownsCampfire(Kind::Campfire,{0,1,0},{},campSettings,false));
+    assert(ownsCampfire(Kind::SoulCampfire,{0,1,0},{},campSettings,false));
+    assert(!ownsCampfire(Kind::Campfire,{0,2,0},{},campSettings,false));
+    assert(!ownsCampfire(Kind::Fire,{0,1,0},{},campSettings,false));
+    assert(!ownsCampfire(Kind::Campfire,{0,1,0},{},campSettings,true));
+    campSettings.smokeMode="VOLUMETRIC";
+    assert(ownsCampfire(Kind::Campfire,{0,1,0},{},campSettings,false));
+    campSettings.smokeCampfire=0;
+    assert(!ownsCampfire(Kind::Campfire,{0,1,0},{},campSettings,false));
     Vec p{0,0,0},v{0,8,0};
     assert(displace(p,.1,v,.025,[](Bounds,auto emit){
         emit(Bounds{{-1,.25,-1},{1,.30,1}});return true;
@@ -43,6 +54,38 @@ int main() {
     sprite=appearance(q,Settings{},1);
     assert(sprite.alpha==0 && sprite.tile==12 && std::abs(sprite.color.x-.364)<1.e-6);
     Scene scene;
+    {
+        Domain test;
+        test.settings.smokeCampfire=1;
+        Source lit[]{{Kind::Campfire,{0,0,0}}};
+        for(unsigned i=1;i<=10;++i) {
+            assert(test.tick(.05,{},false,lit,scene,3)==i);
+            assert(test.embers().empty());
+        }
+        test.clear();
+        test.settings.smokeMode="VOLUMETRIC";
+        size_t count=0;
+        for(int i=0;i<35;++i) {
+            test.tick(.05,{},false,lit,scene,3);
+            count+=test.embers().size();
+        }
+        assert(count>0);
+        test.clear();
+        scene.outside=true;
+        test.tick(.05,{},false,lit,scene,3);
+        assert(test.embers().empty());
+        scene.outside=false;
+        test.clear();
+        test.settings.smokeMode="PIXELATED";
+        test.settings.smokeFire=3;
+        Source fire[]{{Kind::Fire,{0,0,0}}};
+        for(int i=0;i<20;++i) {
+            test.tick(.05,{},false,fire,scene,3);
+            assert(!test.embers().empty());
+        }
+        test.tick(.05,{},false,fire,scene,0);
+        assert(test.embers().empty());
+    }
     Domain d;
     Source one[]{{Kind::Other,{0,1,0}}};
     assert(d.tick(.05,{},true,one,scene)==0);
