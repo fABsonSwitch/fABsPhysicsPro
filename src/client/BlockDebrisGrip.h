@@ -48,9 +48,16 @@ public:
         dimension=id;
         auto& camera=client->getCamera();
         auto vector=[](auto const& v) {return Vec{v.x,v.y,v.z};};
-        View const view{vector(camera.mPosition.get()),vector(camera.mForward.get()),vector(camera.mUp.get())};
+        View view{vector(camera.mPosition.get()),vector(camera.mForward.get()),vector(camera.mUp.get())};
         auto const distance=(view.eye-vector(player.getEyePos())).sq();
-        if(!(distance<=64.) || !basis(view)) {++rejectedView;return fail();}
+        if(!(distance<=64.) || !basis(view)) {
+            // A renderer may supply a camera-relative origin on the client tick.
+            auto const forward=vector(player.getViewVector(1.f));
+            auto const yaw=double(player.getRotation().y)*.017453292519943295;
+            Vec const right{-std::cos(yaw),0,-std::sin(yaw)};
+            view={vector(player.getEyePos()),forward,right.cross(forward)};
+            if(!basis(view)) {++rejectedView;return fail();}
+        }
         double wall=0;
         if(start) {
             if(bodies.empty()) ++noBodies;
