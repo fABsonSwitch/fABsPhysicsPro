@@ -16,6 +16,15 @@ COMPOSITE = "shaders/world0/composite.fsh"
 CLEAR = "if (iswater){"
 TINTED = "if (iswater && !fppLiquidPixel){"
 FILTER = ("shaders/world0/composite.csh","shaders/world0/composite_a.csh")
+TERRAIN = "shaders/dimensions/all_translucent.fsh"
+REFRACTION = "shaders/dimensions/composite3.fsh"
+TRANSMISSION = """uniform sampler2D colortex11;
+vec4 fppLiquidTransmission(vec3 worldNormal, vec3 tint, float coverage) {
+    vec2 slope=vec2(0.5)+worldNormal.xz/6.0;
+    vec4 color=clamp(vec4(tint,coverage),0.0,1.0);
+    return vec4(encodeVec2(slope),encodeVec2(color.rg),encodeVec2(color.ba),1.0);
+}
+"""
 
 
 def replace(text, old, new, count=1):
@@ -35,7 +44,24 @@ def compatible(comment):
                for sig,length in ((b"fABsPhysicsPro/Bliss-depth-v2",8),(b"fABsPhysicsPro/Bliss-fft-v1",16)))
 
 
-def shade(text):
+def check_transmission(src):
+    # Check the actual adapter and downstream consumer. A similarly named
+    # buffer in another pack may have a different encoding or pass order.
+    signatures = (
+        (TERRAIN,b"RENDERTARGETS:2,7,11,14",1),
+        (TERRAIN,b"encodeVec2(TangentNormal)",2),
+        (TERRAIN,b"TangentNormal = n.xz / 6.0 + 0.5;",2),
+        ("shaders/world0/composite5.fsh",b"/dimensions/composite3.fsh",1),
+        (REFRACTION,b"ApplyDistortion(refractedCoord, tangentNormals",2),
+        (REFRACTION,b"texelFetch2D(colortex11,ivec2(gl_FragCoord.xy),0)",2),
+        ("shaders/dimensions/composite5.fsh",b"colortex11Format = RGBA16;",1),
+    )
+    for name,token,count in signatures:
+        if name not in src.namelist() or src.read(name).count(token)!=count:
+            raise ValueError("Unsupported Bliss liquid transmission layout in "+name)
+
+
+def legacy_shade(text):
     # Keep all existing lighting, material switches and output bindings in the
     # private pack. Only the extra Overworld copy sees a different depth source.
     text=replace(text,"void hbShadeWater() {","bool fppLiquidPixel;\nvoid hbShadeWater() {")
@@ -66,6 +92,23 @@ def shade(text):
     }""")
 
 
+def shade(text):
+    if "colortex11" in text or "gl_FragData[2]" in text:
+        raise ValueError("Conflicting horizon transmission target")
+    text=legacy_shade(text)
+    text=replace(text,"/* RENDERTARGETS:2,7 */","/* RENDERTARGETS:2,7,11 */")
+    text=replace(text,"void main() {",TRANSMISSION+"void main() {")
+    # The original horizon pass can return early. Preserve *every* texel
+    # outside a depth-tested liquid silhouette, including nearer glass.
+    text=replace(text,"    hbVisibleLayers(p,bed,front);","""    hbVisibleLayers(p,bed,front);
+    gl_FragData[2]=texelFetch(colortex11,p,0);""")
+    return replace(text,"    vec4 shaded=hbShaded;","""    vec4 shaded=hbShaded;
+#ifdef Refraction
+    if(fppLiquidPixel && shaded.a>0.0)
+        gl_FragData[2]=fppLiquidTransmission(normals_and_materials.xyz,hbMask.rgb,gcolor.a);
+#endif""")
+
+
 def adapt(src,filtered=False,radius=.075):
     names=src.namelist()
     if (not compatible(src.comment) or len({name.casefold() for name in names})!=len(names)
@@ -80,6 +123,7 @@ def adapt(src,filtered=False,radius=.075):
     props=read(PROPERTIES)
     if "CUSTOM_IMAGES" not in props or "fppLiquid" in props:
         raise ValueError("Missing or conflicting custom image support")
+    check_transmission(src)
     composite=replace(read(COMPOSITE),"#version 400 compatibility","#version 430 compatibility")
     changed={
         PROPERTIES: props+"\nimage.fppLiquidDepth = none RED_INTEGER R32I INT true true 1.0 1.0\n",
@@ -131,10 +175,12 @@ def refresh(src):
             or any(PurePosixPath(k).is_absolute() or ".." in PurePosixPath(k).parts or "\\" in k
                    or ":" in k for k in names)):
         raise ValueError("Expected a generated 3LR ZIP with the liquid stage")
-    new=shade(src.read(BLISS).decode("utf-8"))
-    if src.read(WATER).decode("utf-8")!=new.replace(TINTED,CLEAR):
+    check_transmission(src)
+    original=src.read(BLISS).decode("utf-8")
+    previous=legacy_shade(original)
+    if src.read(WATER).decode("utf-8") not in (previous,previous.replace(TINTED,CLEAR)):
         raise ValueError("Liquid shading is current or was edited")
-    return {WATER:new}
+    return {WATER:shade(original)}
 
 
 def export(source,destination,filtered=False,radius=.075,update=False):

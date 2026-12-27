@@ -4,7 +4,7 @@
 
 Run `python -B tools/export_liquid.py existing-ocean.zip liquid.zip` on a generated Classic depth-v2 or FFT-v1 Bliss 3LR ocean pack. Apply any ripple and relay exports first. A new ZIP is mandatory. The exporter prefixes the original comment with `FPP-liquid` and retains the binary origin, spectrum and ripple metadata. The ZIP includes the supplied third-party shader pack and is for local testing only.
 
-If an older generated pack shows highlights without a visible stream, use `python -B tools/export_liquid.py old.zip updated.zip --update`. This preserves the existing ocean, fog and smoothing settings and updates only the matching liquid shader. Select the new ZIP in Arke. The exporter rejects unfamiliar or already updated liquid stages.
+Use `python -B tools/export_liquid.py old.zip updated.zip --update` for either the original highlight-only stage or the tinted stage without refraction. This preserves the ocean, fog, smoothing and ZIP marker settings and updates only the matching liquid shader. Select the new ZIP in Arke. The exporter rejects edited or already updated liquid stages and unfamiliar transmission layouts.
 
 The initial diagnostic uses the nearest particle surface. Add `--filter` to another fresh export for the two Java smoothing passes. The optional `--radius` should match the configured solver particle radius, default 0.075 blocks. It is independent of the 1.62 render multiplier. A single R32I image requires about 7.9 MiB at 1920 × 1080. Filtering adds a second one.
 
@@ -30,6 +30,14 @@ Both supplied v190b archives have matching liquid mesh, classifier, core liquid 
 - With filtering enabled the two composite compute stages use the v190b projected radius rounded and clamped to 2–64 pixels, depth sigma `max(3.2 * particleSize, 0.025)`, spatial sigma `max(radius / 3, 1)`, and eight-pixel hole search with the two-sided span and depth gates. Reciprocal depth is affine in perspective depth. Both images are requested cleared each frame. Terrain rejection happens in the final resolve, so a sample behind a solid can influence the smoothing near a silhouette. The passes require Arke to honor screen-relative images, compute scheduling and barriers before composite. If either compute dispatch is absent the original field is still available.
 
 ## Verification
+
+### Refraction on Bliss 3LR
+
+The v190b Iris helper reconstructs a world normal from the filtered liquid depth and supplies projected water UVs. ShaderInjectionLiquids passes the result to the selected pack's shading. The stream's distortion is therefore pack-specific. The 3LR terrain pass already stores water slopes, linear tint and original alpha in colortex11. Both horizon branches of the Overworld composite5 pass read that packed RGBA16 texture and use the alpha at the displaced coordinate to limit refraction. The horizon water composite previously wrote only color and material, leaving the underlying terrain's transmission in place.
+
+The private Overworld liquid pass now copies the existing colortex11 texel before any early return. With Refraction enabled, only a depth-tested liquid sample with positive shaded coverage replaces it. The packed slope uses 0.5 + world normal XZ / 6, followed by the shaded linear tint and the input coverage before reflection. The downstream pack still controls how far light bends. No other water or fog source is replaced. This preserves foreground pixels at the current coordinate. Downstream sampling across adjacent translucencies, sky depth and glass still follows Bliss, since the stream does not replace scene depth.
+
+The private ZIP checks accepted all 17 earlier local exports and compared the original and tinted migration cases, including actual copies of 53sky and dev.146. The only changed entry was the liquid water stage. Offscreen Classic, FFT and layered FFT tests used both particle carriers with horizon on and off. Each run covered 561 synthetic liquid pixels and reported a minimum added coverage of 0.51. The instrumented shader also checked packed transmission bytes and exact passthrough on foreground and empty pixels. The test harness exposes two color outputs, so the second run captures the third value inside the shader and signals a discrepancy through the first output. Actual Arke target rotation, a glass foreground and visible distortion over patterned terrain and the horizon still require a client check.
 
 In dev.37 a reduced draw budget samples the full eligible stream within each priority class using deterministic midpoint spacing. With 3,072 exposed instances and a 1,024 draw budget it takes indices 1, 4, 7 through 3,070. A 437-draw test covers the same population with seven- and eight-entry intervals.
 

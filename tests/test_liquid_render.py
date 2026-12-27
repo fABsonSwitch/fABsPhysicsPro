@@ -99,6 +99,41 @@ void main(){
     for path,text in files.items():
         (folder/path).write_text(text,encoding="utf-8")
     subprocess.run([str(exe.resolve()),str(folder)],check=True)
+    if full:
+        # The stock test harness reads target zero only. For a second local
+        # run, capture the third output and use the harness's nonzero base
+        # texture as the old transmission layer. Signal failures by removing
+        # color coverage, which the harness checks on every pixel.
+        stage=files["composite.fsh"]
+        stage=liquid.replace(stage,liquid.TRANSMISSION+"void main() {",
+                             liquid.TRANSMISSION+"vec4 probe11;\nvoid probeMain() {")
+        stage=liquid.replace(stage,"gl_FragData[2]=","probe11=",2)
+        stage=liquid.replace(stage,"texelFetch(colortex11,p,0)","texelFetch(colortex2,p,0)")
+        stage+="""
+void main() {
+    probe11=vec4(-1);
+    probeMain();
+    bool valid=all(equal(probe11,texelFetch(colortex2,ivec2(gl_FragCoord.xy),0)));
+#ifdef Refraction
+    if(fppLiquidPixel) {
+        uvec3 stored=uvec3(round(probe11.rgb*65535.0));
+        uvec2 slope=uvec2(stored.r&255u,stored.r>>8);
+        uvec2 expected=uvec2(floor(127.5+42.5*normals_and_materials.xz));
+        uvec4 tint=uvec4(stored.g&255u,stored.g>>8,stored.b&255u,stored.b>>8);
+        valid=probe11.a==1.0 && all(lessThanEqual(abs(vec2(slope)-vec2(expected)),vec2(1.0)))
+            && all(equal(tint,uvec4(floor(clamp(vec4(hbMask.rgb,0.5),0.0,1.0)*255.0))));
+    }
+#endif
+    if(!valid) gl_FragData[0]=vec4(0);
+}
+"""
+        (folder/"composite.fsh").write_text(stage,encoding="utf-8")
+        test=subprocess.run([str(exe.resolve()),str(folder)],check=True,stdout=subprocess.PIPE,text=True)
+        print(test.stdout,end="")
+        if "weakest liquid coverage" in test.stdout:
+            print("Instrumented transmission bytes and non-liquid passthrough passed")
+        else:
+            print("Legacy helper linked the probe only. Rebuild liquid-gpu.cpp for transmission readback.")
     data=struct.unpack("<4096f",(folder/"filtered.bin").read_bytes())
     expected=reference(reference(field,True),False)
     peak=max(abs(a-b) for a,b in zip(data,expected))
@@ -116,23 +151,34 @@ def rejects(*args,**kw):
 
 def update_test(current,folder):
     """Older adapted packs change in one file. Current and edited ones are refused."""
-    def variant(name,change):
+    def variant(name,change,key_to_change=liquid.WATER):
         path=folder/name
         with ZipFile(current) as src, ZipFile(path,"w") as out:
             out.comment=b"FPP-tris-v2"+src.comment
             for key in src.namelist():
                 data=src.read(key)
-                out.writestr(key,change(data) if key==liquid.WATER else data)
+                out.writestr(key,change(data) if key==key_to_change else data)
         return path
     clear,tinted=liquid.CLEAR.encode(),liquid.TINTED.encode()
-    old=variant("old.zip",lambda data:data.replace(tinted,clear))
-    edited=variant("edited.zip",lambda data:data.replace(tinted,clear)+b"\n// custom\n")
-    fixed=folder/"fixed.zip"
-    liquid.export(old,fixed,update=True)
-    with ZipFile(old) as before, ZipFile(fixed) as after, ZipFile(current) as target:
-        assert before.comment==after.comment and before.namelist()==after.namelist()
-        assert [k for k in after.namelist() if before.read(k)!=after.read(k)]==[liquid.WATER]
-        assert after.read(liquid.WATER)==target.read(liquid.WATER)
+    with ZipFile(current) as z:
+        legacy=liquid.legacy_shade(z.read(liquid.BLISS).decode()).encode()
+    for kind,data in (("clear",legacy.replace(tinted,clear)),("tint",legacy)):
+        old=variant(kind+".zip",lambda _:data)
+        fixed=folder/("fixed-"+kind+".zip")
+        liquid.export(old,fixed,update=True)
+        with ZipFile(old) as before, ZipFile(fixed) as after, ZipFile(current) as target:
+            assert before.comment==after.comment and before.namelist()==after.namelist()
+            assert [k for k in after.namelist() if before.read(k)!=after.read(k)]==[liquid.WATER]
+            assert after.read(liquid.WATER)==target.read(liquid.WATER)
+    edited=variant("edited.zip",lambda _:legacy+b"\n// custom\n")
+    bad=variant("bad-layout.zip",lambda data:data.replace(b"colortex11",b"colortex15"),liquid.REFRACTION)
+    with ZipFile(bad) as z:
+        try:
+            liquid.check_transmission(z)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("changed transmission consumer accepted")
     assert rejects(fixed,folder/"twice.zip",update=True) and rejects(edited,folder/"twice.zip",update=True)
     assert rejects(old,folder/"twice.zip",filtered=True,update=True) and rejects(old,old,update=True)
     assert not (folder/"twice.zip").exists()
@@ -163,6 +209,12 @@ def check(source,gpu,full):
                 for variant in ("textured","textured_lit"):
                     assert b"FPP_LIQUID_" in z.read("shaders/world0/gbuffers_"+variant+"."+suffix)
             assert lighting.count(liquid.TINTED.encode())==2 and liquid.CLEAR.encode() not in lighting
+            assert lighting.count(b"RENDERTARGETS:2,7,11")==1
+            assert lighting.count(b"gl_FragData[2]=")==2
+            assert lighting.index(b"gl_FragData[2]=texelFetch(colortex11,p,0)")<lighting.index(b"if(front.w<=0.0)")
+            assert b"if(fppLiquidPixel && shaded.a>0.0)" in lighting
+            assert z.read(liquid.TERRAIN)==old.read(liquid.TERRAIN)
+            assert z.read(liquid.REFRACTION)==old.read(liquid.REFRACTION)
             assert z.read(liquid.BLISS).count(liquid.CLEAR.encode())==2
         update_test(out,folder)
         smooth=folder/"smooth.zip"
