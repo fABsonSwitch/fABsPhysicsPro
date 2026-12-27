@@ -3,14 +3,14 @@
 [tools/export_fft.py](../tools/export_fft.py) builds a private test ZIP against the original local Bliss 2.1.2 3LR pack. The Fabric 26.4 profile checked during implementation uses Classic, detail 1, height 1, horizontal scale 1, speed 1, foam amount 0.8, opacity 0.5, rain 0.75 and thunder 0.25. The new pack selects FFT explicitly. No installed pack or game settings are changed.
 
 ```text
-python -B tools/export_fft.py ORIGINAL.zip OUTPUT.zip --origin X Z --heading 122 --resolution 128 --ripple-size 512 --layer 62 --foam-jar USER.jar
+python -B tools/export_fft.py ORIGINAL.zip OUTPUT.zip --origin X Z --heading 122 --wind --resolution 128 --ripple-size 512 --layer 62 --foam-jar USER.jar
 ```
 
 The default side is 256. Use 64 or 128 for reduced load. The heading in degrees is the initial horizontal wind direction from +X toward +Z. The Java fallback is 122°. Omitting `--ripple-size` removes the marker bridge and ripple simulation. Omitting `--foam-jar` removes the final textured foam material. The optional local material uses only the matching 2048² foam PNG identified by SHA-256 in both supplied v190b JARs. Do not distribute exported ZIPs.
 
 ## Native handoff
 
-ZIP comment bytes are an optional ASCII `FPP-ripples` prefix only when using ripples, followed by little-endian signed X and Z origins, float32 heading in [0,360), uint32 grid side and ASCII `fABsPhysicsPro/Bliss-fft-v1`. This distinguishes FFT from the Classic depth contract. Preserve the same origin and side on CPU and GPU.
+ZIP comment bytes are an optional ASCII `FPP-ripples` prefix only when using ripples, then optional ASCII `FPP-wind`, followed by little-endian signed X and Z origins, float32 heading in [0,360), uint32 grid side and ASCII `fABsPhysicsPro/Bliss-fft-v1`. This distinguishes FFT from the Classic depth contract. Preserve the same origin and side on CPU and GPU.
 
 Initialize [fft::Clock](../src/FftOcean.h) at normalized `worldTime * 0.0385` seconds with speed 1 and scale 2.5. Each clock step calls `advance(0.05, 0.75f*rain + 0.25f*thunder)` for the elapsed world ticks, wrapping at 24000 and treating a jump over 20 as one. The GPU clock uses compensated float addition and restores unmultiplied thunder. It extrapolates by speed × 0.77 × the frame fraction in seconds, capped at 0.05. GPU dispatches run per rendered frame. The CPU can sample at each tick using `Ocean::update(seconds,false)`. Use `contact` with inverse horizontal iteration for bodies. Displacement, speed and area remain 1. Initializing from world time is a synchronization choice for Arke.
 
@@ -29,3 +29,9 @@ The local OpenGL 4.6 RTX 2080 Ti executed all three compute stages at 64², 128�
 ## Reduced levels in dev.46
 
 Two more compute passes reduce the four fields into padded levels. The first reduces blocks independently and the second finishes the coarsest levels. The water lookup blends adjacent levels using screen derivatives. Across 12 offscreen comparisons the largest reduced-level error was 0.000815. In a 3440 × 1440 Arke run on Bliss 3LR at 128², a temporary diagnostic showed nonzero data in all 28 reduced layers. Fog limited the distance check. This run used a fixed wind heading.
+
+## Local heading in dev.47
+
+Use `--wind` with the ripple resource pack and a ripple grid. The client samples the first camera cell per dimension and encodes the same heading for contacts and a single-pixel shader signal. The signal uses 20 bits, sent every tick during startup and twice a second thereafter. Without the resource pack at startup both paths keep the exported heading. The shader falls back after 600 frames without a valid message. If all markers are culled for that long the client and renderer can disagree until the next update. Restart the game after changing exports.
+
+In the live Arke test the client sampled 292.30054° and the diagnostic covered 292 pixels at one pixel per degree. The offscreen 128² check injected the same heading instead of the baked 122° and compared four times with the CPU reference. Peak position error was below 0.0022 blocks. The live Fabric profile remained on Classic. This is a renderer and numerical check, without a paired live Java FFT capture.

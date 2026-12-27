@@ -9,7 +9,8 @@ struct RenderStats {
     uint32_t inFlight{};
 };
 bool enableRender(RenderMode mode=RenderMode::Observe);
-void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook const* rules=nullptr);
+void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook const* rules=nullptr,
+                   bool taggedPack=false);
 void clearRender();
 bool disableRender();
 RenderStats renderStats();

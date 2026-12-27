@@ -100,7 +100,7 @@ def water(text, vertex, waves, foam):
     return text
 
 
-def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5)):
+def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5), wind=False):
     names = src.namelist()
     if len(set(names)) != len(names) or not src.comment.endswith(b"fABsPhysicsPro/Bliss-depth-v2"):
         raise ValueError("Expected an unambiguous depth-enabled base")
@@ -110,7 +110,10 @@ def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5)):
     if "CUSTOM_IMAGES" not in props or "fppFft" in props or ("fppRippleA" in props) != waves:
         raise ValueError("Unexpected custom image declarations")
     def render(name, row=0):
-        return expand(name, n, heading, row, controls)
+        text = expand(name, n, heading, row, controls)
+        if wind and row and name == "transform.csh":
+            return text.replace("#define FPP_ROW 1", "#define FPP_ROW 1\n#define FPP_WIND")
+        return text
     changed = {"shaders/world0/deferred4.fsh": render("clock.fsh")}
     if waves:
         # FFT stores the eased amplitude numerator (2.5 + .35*weather) in Z.
@@ -154,6 +157,9 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
         add("shaders/texture/fpp-fft-foam.png", image)
         add(MATERIAL, render("foam.glsl"))
         props += "texture.gbuffers.fppFftFoam = texture/fpp-fft-foam.png\n"
+    if wind:
+        props += "\nimage.fppWindSignal = fppWindHeading RGBA RGBA32F FLOAT false false 1 1\n"
+        changed[ripples.RECEIVE] = ripples.wind_receiver(src.read(ripples.RECEIVE).decode())
     changed[PROPS] = props
     for stage in ("vsh", "fsh"):
         vertex = stage == "vsh"
@@ -167,7 +173,9 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
 
 
 def export(source, destination, origin=(0, 0), heading=122., resolution=256,
-           foam_jar=None, ripple_size=None, layer=62, foam_amount=.8, foam_opacity=.5):
+           foam_jar=None, ripple_size=None, layer=62, foam_amount=.8, foam_opacity=.5, wind=False):
+    if wind and ripple_size is None:
+        raise ValueError("Camera wind needs a ripple receiver and its resource pack")
     controls = base.foam_controls(foam_amount, foam_opacity, foam_jar)
     destination = Path(destination)
     heading = normalized(heading)
@@ -186,9 +194,11 @@ def export(source, destination, origin=(0, 0), heading=122., resolution=256,
             base.export(Path(source), tmp, origin, depth=True, hull=True)
         result = BytesIO()
         with ZipFile(tmp) as src:
-            changed = adapt(src, resolution, heading, ripple_size is not None, foam_jar, controls)
+            changed = adapt(src, resolution, heading, ripple_size is not None, foam_jar, controls, wind)
             with ZipFile(result, "w", compression=ZIP_DEFLATED) as out:
                 marker = b"FPP-ripples" if ripple_size is not None else b""
+                if wind:
+                    marker += b"FPP-wind"
                 out.comment = marker + struct.pack("<iifI", *origin, heading, resolution) + SIGNATURE
                 for path in src.namelist():
                     out.writestr(path, changed.pop(path) if path in changed else src.read(path))
@@ -205,6 +215,7 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--origin", type=int, nargs=2, default=(0,0))
+    parser.add_argument("--wind", action="store_true", help="Sample local client wind via the ripple signal resource pack")
     parser.add_argument("--heading", type=float, default=122.)
     parser.add_argument("--resolution", type=int, choices=(64,128,256), default=256)
     parser.add_argument("--foam-jar", type=Path, help="User's local v190b JAR, private export only")

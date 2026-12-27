@@ -1,5 +1,6 @@
 #include "FftContacts.h"
 #include "OceanTag.h"
+#include "RippleBridge.h"
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -22,7 +23,18 @@ int main() {
     assert(!check(tag(64,-1),pack) && !check(tag(512),pack));
     assert(check(tag(128),pack) && pack.originX==608 && pack.originZ==-3552 &&
         pack.fftSide==128 && pack.ripples && pack.heading==122.f);
-    assert(!pack.relay && !pack.liquid);
+    assert(!pack.relay && !pack.liquid && !pack.windHeading && !pack.triangles);
+    assert(check("FPP-tris-v1FPP-liquidFPP-layeredFPP-ripplesFPP-wind"+tag(128).substr(11),pack)
+        && pack.relay && pack.windHeading && pack.triangles && pack.liquid);
+    assert(!check("FPP-wind"+tag(128).substr(11),pack));
+    for(int i=0;i<36000;++i) {
+        float const input=float(i)/100.f;
+        ripple::WindMarker const wind(input);
+        auto const m=wind.packet();
+        assert(m.u>=0 && m.v>=0 && m.u<=2046 && m.v<=2046);
+        assert((m.u*.5f+m.v*512.f)*(360.f/1048576.f)==wind.degrees());
+        assert(std::abs(input-wind.degrees())<.00021f);
+    }
     assert(check("FPP-liquidFPP-layered"+tag(128),pack) && pack.relay && pack.ripples && pack.liquid);
     assert(check("FPP-liquid"+tag(64),pack) && !pack.relay && pack.ripples && pack.liquid);
     assert(check("FPP-liquid"+tag(64).substr(11),pack) && !pack.relay && !pack.ripples && pack.liquid);

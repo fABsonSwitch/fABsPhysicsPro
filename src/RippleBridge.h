@@ -8,6 +8,16 @@ struct Marker {
     float u,v,r,g,b,a; // atlas units for UV and normalized RGBA
 };
 
+struct WindMarker {
+    uint32_t code;
+    explicit WindMarker(float heading)
+        : code(uint32_t(std::round(double(heading)*(1048576./360.)))&1048575u) {}
+    float degrees() const {return float(code)*(360.f/1048576.f);}
+    Marker packet() const {
+        return {2.f*(code&1023u),2.f*(code>>10),251.f/255.f,139.f/255.f,243.f/255.f,253.f/255.f};
+    }
+};
+
 // One texel per Surface v1 slot and a separate bank for adjacent sequences.
 // The first protocol accepts only the three existing Java profile pairs.
 inline std::optional<Marker> marker(FppRippleV1 const& p,uint64_t sequence,uint32_t slot) {

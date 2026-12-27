@@ -69,6 +69,7 @@ int main(int argc,char** argv) try {
     API(void,glGetProgramiv,GLuint,GLenum,GLint*);
     API(void,glGetProgramInfoLog,GLuint,GLsizei,GLsizei*,char*);
     API(void,glUseProgram,GLuint);
+    API(void,glActiveTexture,GLenum);
     API(int,glGetUniformLocation,GLuint,char const*);
     API(void,glUniform1i,GLint,GLint);
     API(void,glUniform1f,GLint,GLfloat);
@@ -180,6 +181,14 @@ int main(int argc,char** argv) try {
     glTexImage2D(GL_TEXTURE_2D,0,0x881a,pitch,4*span,0,GL_RGBA,GL_FLOAT,nullptr);
     glBindImageTexture(4,pyramid,0,GL_FALSE,0,0x88ba,0x881a);
     glBindTexture(GL_TEXTURE_2D,texture[4]);
+    GLuint direction{};
+    glGenTextures(1,&direction);
+    glActiveTexture(0x84c1);
+    glBindTexture(GL_TEXTURE_2D,direction);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    float const signal[]={std::stof(argv[3]),0.f,0.f,731.f};
+    glTexImage2D(GL_TEXTURE_2D,0,0x8814,1,1,0,GL_RGBA,GL_FLOAT,signal);
+    glActiveTexture(0x84c0);
     int frame=0;
     for(float seconds:{0.f,1.75f,43.25f,900.f}) {
         ensure(ref.update(seconds),"reference");
@@ -192,6 +201,7 @@ int main(int argc,char** argv) try {
             for(int i=0;i<4;++i) glUniform1i(glGetUniformLocation(p,images[i]),i);
             glUniform1i(glGetUniformLocation(p,"frameCounter"),frame);
             glUniform1i(glGetUniformLocation(p,"colortex22"),0);
+            glUniform1i(glGetUniformLocation(p,"fppWindHeading"),1);
             glUniform1i(glGetUniformLocation(p,"fppFftPyramid"),4);
             if(k==4) glDispatchCompute(1,4,1);
             else if(k<2) glDispatchCompute(n*4,1,1);

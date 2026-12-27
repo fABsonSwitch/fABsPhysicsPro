@@ -1,5 +1,5 @@
 #pragma once
-#include "BlockDebrisSprites.h"
+#include "BlockDebrisTriangles.h"
 #include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/model/models/DataDrivenModel.h"
 #include "mc/client/particlesystem/particle/ParticleRenderData.h"
@@ -43,11 +43,12 @@ struct Stats {
     Result result=Result::Unavailable;
     size_t count{};
     unsigned bodies{},skipped{},approximated{};
+    size_t tagged{};
 };
 inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraPos,
                     mce::TexturePtr const& atlas,Resource const& resource,
                     std::span<draw::Instance const> instances,std::span<draw::Skin const> skins,
-                    double partial,bool strips=false,bool nether=false) {
+                    double partial,bool strips=false,bool nether=false,bool taggedPack=false) {
     if(drawing || screen.isDrawingUI || screen.isDrawingFirstPersonObjects || screen.isCapturingPanorama)
         return {Result::Busy};
     if(!resource) return {Result::NoDefinition};
@@ -55,7 +56,8 @@ inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraP
        atlas.mResourceLocationPtr->mPath->value!="atlas.terrain") return {Result::NoAtlas};
     auto& stack=screen.camera.worldMatrixStack.get();
     if(stack.stack->empty() || *stack.top()._m!=glm::mat4(1.f)) return {Result::Unavailable};
-    auto const built=prepare(instances,skins,partial,strips,faceCap,nether);
+    auto const built=taggedPack && !nether ? triangles::prepareTagged(instances,skins,partial) :
+                                             prepare(instances,skins,partial,strips,faceCap,nether);
     if(built.faces.empty()) return {Result::NoFaces,0,0,built.skipped};
     ParticleRenderData batch{};
     auto& textures=batch.mTexturesList.get();
@@ -77,7 +79,9 @@ inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraP
     batch.mMERSUniforms->resize(built.faces.size());
     auto const& identity=stack.top();
     auto axis=[](Vec v){return glm::vec4(float(v.x),float(v.y),float(v.z),0.f);};
+    size_t tagged=0;
     for(auto const& s:built.faces) {
+        if(s.lo.u>=64.) ++tagged;
         ParticleRenderData::ParticleData p{.mCustomOrientation=identity};
         p.mWorldPos.get()=Vec3{float(s.center.x),float(s.center.y),float(s.center.z)};
         p.mParticleDirection.get()=Vec3{float(s.normal.x),float(s.normal.y),float(s.normal.z)};
@@ -102,6 +106,6 @@ inline Stats render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraP
     struct Scope {Scope(){drawing=true;} ~Scope(){drawing=false;}} guard;
     ParticleRenderer renderer{};
     renderer.renderParticles(screen,target,cameraPos,batch);
-    return {Result::Submitted,rows.size(),built.bodies,built.skipped,built.approximated};
+    return {Result::Submitted,rows.size(),built.bodies,built.skipped,built.approximated,tagged};
 }
 }

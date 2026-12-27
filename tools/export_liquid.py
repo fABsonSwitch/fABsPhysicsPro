@@ -27,6 +27,8 @@ def compatible(comment):
         comment=comment[len(b"FPP-layered"):]
     if comment.startswith(b"FPP-ripples"):
         comment=comment[len(b"FPP-ripples"):]
+        if comment.startswith(b"FPP-wind") and comment.endswith(b"fABsPhysicsPro/Bliss-fft-v1"):
+            comment=comment[len(b"FPP-wind"):]
     return any(comment.endswith(sig) and len(comment)==len(sig)+length
                for sig,length in ((b"fABsPhysicsPro/Bliss-depth-v2",8),(b"fABsPhysicsPro/Bliss-fft-v1",16)))
 

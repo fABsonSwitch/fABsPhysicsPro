@@ -17,6 +17,26 @@ RECEIVE = "shaders/lib/fpp_ripple_receive.glsl"
 MARKERS = "FPP_RIPPLE_MARKERS"
 
 
+def wind_receiver(text):
+    entry = "bool fppReceiveRipple() {"
+    if text.count(entry) != 1:
+        raise ValueError("Unknown particle receiver")
+    return text.replace(entry, """layout(rgba32f) uniform writeonly image2D fppWindSignal;
+bool fppReceiveRipple() {
+    if (all(equal(floor(gl_Color*255.0+0.5),vec4(251,139,243,253)))) {
+        vec2 uv=gl_MultiTexCoord0.xy*2048.0;
+        vec2 q=floor(uv+0.5);
+        vec2 tile=floor(q*0.5);
+        if(any(lessThan(tile,vec2(0))) || any(greaterThan(tile,vec2(1023))) ||
+           any(greaterThan(abs(uv-q),vec2(0.16)))) return false;
+        if(all(equal(q,tile*2.0))) {
+            float angle=(tile.x+1024.0*tile.y)*(360.0/1048576.0);
+            imageStore(fppWindSignal,ivec2(0),vec4(angle,float(frameCounter),0.0,731.0));
+        }
+        return true;
+    }""")
+
+
 def helper(name):
     return (SHADERS / ("ripple_" + name)).read_text(encoding="utf-8")
 

@@ -29,12 +29,12 @@ struct Build {
     unsigned bodies{},skipped{},approximated{};
 };
 constexpr size_t faceCap=4096;
-inline Build prepare(std::span<draw::Instance const> items,std::span<draw::Skin const> skins,
-                     double t,bool strips=false,size_t budget=faceCap,bool nether=false) {
-    Build result;
-    if(!(t>=0 && t<=1)) return result;
+inline void appendRegular(Build& result,std::span<draw::Instance const> items,std::span<draw::Skin const> skins,
+                          double t,bool strips,size_t budget,bool nether) {
+    if(!(t>=0 && t<=1)) return;
     auto& faces=result.faces;
     budget=std::min(faceCap,budget);
+    if(faces.size()>budget) return;
     faces.reserve(std::min(items.size(),budget/6)*6);
     for(size_t index=0;index<items.size();++index) {
         auto const& b=items[index];
@@ -101,6 +101,11 @@ inline Build prepare(std::span<draw::Instance const> items,std::span<draw::Skin 
         if(b.shape!=mesh::cube()) ++result.approximated;
         ++result.bodies;
     }
+}
+inline Build prepare(std::span<draw::Instance const> items,std::span<draw::Skin const> skins,
+                     double t,bool strips=false,size_t budget=faceCap,bool nether=false) {
+    Build result;
+    appendRegular(result,items,skins,t,strips,budget,nether);
     return result;
 }
 }

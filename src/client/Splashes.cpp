@@ -76,6 +76,46 @@ uint64_t blastCount{},blastBodies{};
 bool blocksActive{};
 uint64_t blockEvents{},fragments{},droppedEvents{},blockContacts{},peakObjects{},terrainReads{};
 uint64_t localEntries{},localDrops{},hullEntries{},recoveredFalls{},hullDrops{},waveHits{},waveDrops{};
+struct OceanWind {
+    uintptr_t dimension{};
+    std::optional<ripple::WindMarker> marker;
+    unsigned ticks{},submitted{};
+    void update(Level& level,Actor& camera,Vector eye,ExportedOcean& pack) {
+        if(!pack.windHeading || !pack.fftSide) return;
+        static HashedString const signal(ripple::markerEffect);
+        auto const id=reinterpret_cast<uintptr_t>(&camera.getDimension());
+        if(id!=dimension) {
+            *this={};
+            dimension=id;
+            auto client=ll::service::getClientInstance();
+            if(client && client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(signal)) {
+                auto const tick=level.getCurrentTick().tickID;
+                auto const& wind=overworldWind();
+                marker.emplace(wind.heading(wind.direction(int(std::floor(eye.x)),int(std::floor(eye.y)),tick),tick));
+            }
+            ll::mod::NativeMod::current()->getLogger().info("FFT initial heading {} local {}",
+                marker ? marker->degrees() : pack.heading,bool(marker));
+        }
+        if(!marker) return;
+        pack.heading=marker->degrees();
+        if(++ticks>30 && ticks%10!=0) return;
+        auto const forward=camera.getViewVector(1.f);
+        auto const proxy=ripple::carrier({eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z});
+        if(!proxy) return;
+        auto const packet=marker->packet();
+        auto& vars=*camera.mMolangVariables;
+        auto set=[&](char const* name,float value){
+            vars.setMolangVariable(HashedString(name),::MolangScriptArg(value));
+        };
+        set("variable.fpp_ru",packet.u); set("variable.fpp_rv",packet.v);
+        set("variable.fpp_rr",packet.r); set("variable.fpp_rg",packet.g);
+        set("variable.fpp_rb",packet.b); set("variable.fpp_ra",packet.a);
+        level.addParticleEffect(signal,Vec3{float(proxy->x),float(proxy->y),float(proxy->z)},vars);
+        ++submitted;
+    }
+};
+OceanWind oceanWind;
+
 void emitRippleSignals(Level& level,Actor& camera) {
     ++markerSequence;
     auto const& events=weatherScene.ripples();
@@ -264,7 +304,8 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             miningTotals.valid+=m.valid;
             miningTotals.admitted+=m.admitted;
             for(size_t i=0;i<m.faces.size();++i) miningTotals.faces[i]+=m.faces[i];
-            debris::publishRender(*local,blocksClient.world.bodies(),settings.blocks.get());
+            debris::publishRender(*local,blocksClient.world.bodies(),settings.blocks.get(),
+                                  settings.pack.tickClock && settings.pack.triangles);
         } else debris::clearRender();
     }
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
@@ -355,10 +396,12 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         auto const* weather = active->mWeather.get();
         float const rain = weather ? float(weather->mRainLevel) : 0.f;
         float const thunder = weather ? float(weather->mLightningLevel) : 0.f;
+        auto pack=settings.pack;
+        oceanWind.update(level,*camera,eye,pack);
         ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1),
-                    rain, thunder, settings.pack, level.getTime());
+                    rain, thunder, pack, level.getTime());
         if (!settings.pack.tickClock) ocean.anchorAt(eye.x, eye.z);
-        else updateWaterCamera(*active,eye.x,eye.y,eye.z,settings.pack,ocean.waveState(),ocean.spectrum());
+        else updateWaterCamera(*active,eye.x,eye.y,eye.z,pack,ocean.waveState(),ocean.spectrum());
     }
     bool const heave=active && settings.pack.tickClock;
     beginWaterActors(heave?active:nullptr,settings.oceanStickyEntities);
@@ -464,7 +507,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     contacts.finish();
     finishWaterActors();
     if (active) ocean.finish();
-    else { ocean = {}; clearPoses(); clearWaterCamera(); }
+    else { ocean = {}; oceanWind={}; clearPoses(); clearWaterCamera(); }
 }
 
 void resetScene() {
@@ -503,6 +546,9 @@ void resetScene() {
     hullEntries=recoveredFalls=hullDrops=waveHits=waveDrops=0;
     if(settings.pack.fftSide) ll::mod::NativeMod::current()->getLogger().info(
         "FFT contacts side {} active {} serial {}",settings.pack.fftSide,ocean.spectrum().active,ocean.spectrum().serial);
+    if(oceanWind.submitted) ll::mod::NativeMod::current()->getLogger().info(
+        "FFT heading signals {}",oceanWind.submitted);
+    oceanWind={};
     if(sentMarkers) ll::mod::NativeMod::current()->getLogger().info("Ripple signals issued {}",sentMarkers);
     if(blastGenerated) ll::mod::NativeMod::current()->getLogger().info(
         "Explosion droplets {} generated {} sent",blastGenerated,blastDrops);

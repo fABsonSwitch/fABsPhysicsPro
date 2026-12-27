@@ -46,7 +46,7 @@ enum Layer : size_t {Opaque,Cutout,Blend,LayerCount};
 constexpr char const* materials[LayerCount]={"particles_opaque","particles_alpha","particles_blend"};
 struct Key {std::string name;uint32_t data;bool white{};uint32_t color{};unsigned tint{};};
 struct Frame {
-    bool nether{};
+    bool nether{},taggedPack{};
     uintptr_t level{};
     std::weak_ptr<::ActorResourceDefinition> resources;
     std::vector<draw::Instance> instances;
@@ -90,6 +90,7 @@ struct Busy { Busy(){++inFlight;} ~Busy(){--inFlight;} };
 bool particleInstalled=false;
 std::array<uint64_t,7> spriteResults{};
 uint64_t spriteFaces{},spriteBodies{},spriteSkipped{},spriteApprox{},spriteErrors{},spritePlayer{},spriteOther{};
+uint64_t spriteTaggedPasses{},spriteTaggedFaces{};
 std::atomic_uint64_t spriteInner{};
 
 draw::Skin resolveSkin(Key& key) {
@@ -256,13 +257,15 @@ LL_TYPE_INSTANCE_HOOK(
         try {
             ++passes;
             auto result=particles::render(screen,target,cameraPos,view->texture,frame->resources.lock(),
-                                          frame->instances,frame->skins,view->partial,false,frame->nether);
+                                          frame->instances,frame->skins,view->partial,false,frame->nether,frame->taggedPack);
             if(result.result==particles::Result::Submitted) {++submitted;vertices+=result.count*4;}
             else ++unavailable;
             std::lock_guard lock(diagnosticLock);
             ++spriteResults[size_t(result.result)];
             spriteFaces+=result.count;spriteBodies+=result.bodies;
             spriteSkipped+=result.skipped;spriteApprox+=result.approximated;
+            if(frame->taggedPack) ++spriteTaggedPasses;
+            spriteTaggedFaces+=result.tagged;
 
         } catch(std::exception const&) {
             ++rejected;
@@ -308,7 +311,8 @@ std::string renderDiagnostics() {
     for(auto n:spriteResults) out<<' '<<n;
     out<<" inner="<<spriteInner.load()<<" player="<<spritePlayer<<" other="<<spriteOther
        <<" bodies="<<spriteBodies<<" faces="<<spriteFaces<<" skipped="<<spriteSkipped
-       <<" approx="<<spriteApprox<<" errors="<<spriteErrors<<']';
+       <<" approx="<<spriteApprox<<" errors="<<spriteErrors
+       <<" triPasses="<<spriteTaggedPasses<<" triFaces="<<spriteTaggedFaces<<']';
     out<<" [atlasCaptures="<<captured.load()<<" modern="<<modern.load()<<" empty="<<emptyPasses.load()
        <<" noAtlas="<<noView.load()<<" differentView="<<wrongView.load()<<']';
     for(size_t i=0;i<records.size();++i) {
@@ -324,13 +328,15 @@ std::string renderDiagnostics() {
     }
     return out.str();
 }
-void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook const* rules) {
+void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook const* rules,bool taggedPack) {
     if(mode.load()==RenderMode::Off || bodies.empty()) {clearRender();return;}
     auto& blocks=player.getDimension().getBlockSourceFromMainChunkSource();
     auto old=latest.load();
     auto frame=std::make_shared<Frame>();
     frame->level=reinterpret_cast<uintptr_t>(&player.getLevel());
-    frame->nether=int(player.getDimensionId())==1;
+    auto const dimension=int(player.getDimensionId());
+    frame->nether=dimension==1;
+    frame->taggedPack=taggedPack && dimension==0;
     auto definition=particles::definition(player);
     bool const fromPlayer=bool(definition);
     if(!definition && old && old->level==frame->level) definition=old->resources.lock();

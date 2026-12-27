@@ -12,6 +12,10 @@ shared vec2 sy[N];
 
 #if FPP_ROW
 uniform sampler2D colortex22;
+#ifdef FPP_WIND
+uniform sampler2D fppWindHeading;
+uniform int frameCounter;
+#endif
 layout(rgba32f) uniform writeonly image2D fppFftXZ;
 layout(rg32f) uniform writeonly image2D fppFftY;
 float uniform01(inout uint seed) {
@@ -40,6 +44,14 @@ void mode(ivec2 cell,int layer,out vec4 xz,out vec2 y) {
     float energy=(0.0081*9.81*9.81)*exp(-1.291*pow(peak/omega,4.0))/pow(omega,5.0);
     float variance=energy*interval*interval*9.81/(omega*magnitude);
     vec2 wind=vec2(@COS@,@SIN@);
+#ifdef FPP_WIND
+    vec4 message=texelFetch(fppWindHeading,ivec2(0),0);
+    float age=float(frameCounter)-message.y;
+    if(message.w==731.0 && message.x>=0.0 && message.x<360.0 && age>=0.0 && age<600.0) {
+        float theta=radians(message.x);
+        wind=vec2(cos(theta),sin(theta));
+    }
+#endif
     float cosine=dot(k,wind)/magnitude;
     float spread=vec4(0.5,0.25,0.096,0.096)[layer];
     float forward=0.63661977236*(1.0-spread)*cosine*cosine;

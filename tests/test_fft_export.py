@@ -100,6 +100,16 @@ def check(source, jars, gpu):
         reject(lambda: fft.export(source, folder/"bad.zip", heading=float("nan")))
         reject(lambda: fft.export(source, folder/"bad.zip", origin=(1, 30000001)))
         reject(lambda: fft.export(dest, folder/"bad.zip"))
+        reject(lambda: fft.export(source, folder/"bad.zip", wind=True))
+        wind = folder/"wind.zip"
+        fft.export(source, wind, resolution=128, ripple_size=512, wind=True)
+        with ZipFile(wind) as z:
+            assert z.comment.startswith(b"FPP-ripplesFPP-wind")
+            assert b"imageStore(fppWindSignal" in z.read(fft.ripples.RECEIVE)
+            assert b"image.fppWindSignal" in z.read(fft.PROPS)
+            assert sum(b"#define FPP_WIND" in z.read(n) for n in z.namelist() if n.endswith(".csh")) == 1
+            if gpu:
+                run_gpu(gpu, folder, z, 12, 128, 292.30054)
         assert not (folder/"bad.zip").exists()
     print("FFT archive, bindings, limits, signatures and preservation passed")
 
