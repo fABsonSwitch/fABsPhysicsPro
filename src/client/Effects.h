@@ -1,6 +1,8 @@
 #pragma once
 #include "client/LiquidRuntime.h"
 #include "Sprint.h"
+#include "BlockDebrisRules.h"
+#include <memory>
 #include "WeatherModel.h"
 #include "SnowSettings.h"
 #include "SurfaceSettings.h"
@@ -30,6 +32,7 @@ struct ClientEffects {
     bool oceanTessellation=false;
     int oceanTessellationDistance=64;
     liquid::Settings liquidSettings{};
+    std::shared_ptr<debris::RuleBook const> blocks;
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();

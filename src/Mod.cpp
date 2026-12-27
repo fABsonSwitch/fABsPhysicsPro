@@ -2,6 +2,7 @@
 #include "ll/api/mod/RegisterHelper.h"
 #ifdef LL_PLAT_C
 #include "client/Effects.h"
+#include "BlockDebrisConfig.h"
 #include "client/CameraWater.h"
 #include "client/BoatRender.h"
 #include "ll/api/Config.h"
@@ -25,7 +26,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.40");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.45");
         return true;
     }
     bool enable() {
@@ -58,6 +59,7 @@ public:
         } display;
         WaterEffects water;
         liquid::Settings liquids;
+        std::shared_ptr<debris::RuleBook const> blocks;
         struct WindSound {
             int version = 1;
             float windVolume = 0.f;
@@ -119,6 +121,13 @@ public:
                 mod.getLogger().error("Invalid version 1 snow settings. File left unchanged.");
                 return false;
             }
+            auto const blockFile=mod.getConfigDir() / debris::config::nativeName;
+            if(std::filesystem::exists(blockFile)) {
+                auto loaded=std::make_shared<debris::RuleBook>(debris::config::load(blockFile));
+                mod.getLogger().info("Block rules {} animations {} aliases {}",loaded->blocks.size(),
+                                     loaded->animations.size(),loaded->aliases.size());
+                blocks=std::move(loaded);
+            }
             // Version 1 predates short mouse clicks. Upgrade in memory, preserving
             // the existing file and validating every original field as before.
             bool upgradedLiquid=false;
@@ -151,9 +160,9 @@ public:
                 return false;
             }
         }
-        if ((config.oceanPhysics || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
+        if ((config.oceanPhysics || blocks || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
              (snow.snowPhysics && (snow.snowTracks || display.renderSnow))) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids})) {
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();

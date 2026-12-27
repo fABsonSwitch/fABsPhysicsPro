@@ -1,0 +1,347 @@
+#include "BlockDebrisRender.h"
+#include "BlockDebrisDraw.h"
+#include "BlockDebrisMining.h"
+#include "mc/client/particlesystem/particle/ParticleRenderData.h"
+#include "mc/client/particlesystem/particle/ParticleRenderer.h"
+#include "ll/api/memory/Hook.h"
+#include "mc/client/gui/screens/ScreenContext.h"
+#include "mc/client/player/LocalPlayer.h"
+#include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/renderer/RenderMaterialGroup.h"
+#include "mc/client/renderer/Tessellator.h"
+#include "mc/client/renderer/TessellatorQuadInfo.h"
+#include "mc/client/renderer/actor/ItemRenderer.h"
+#include "mc/client/renderer/block/BlockGraphics.h"
+#include "mc/client/renderer/block/TextureItem.h"
+#include "mc/client/renderer/game/LevelRendererPlayer.h"
+#include "mc/client/renderer/texture/TextureUVCoordinateSet.h"
+#include "mc/common/client/renderer/helpers/MeshHelpers.h"
+#include "mc/deps/core/file/PathBuffer.h"
+#include "mc/deps/core/renderer/RenderMaterialInfo.h"
+#include "mc/deps/core/resource/ResourceLocation.h"
+#include "mc/deps/core/string/HashedString.h"
+#include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
+#include "mc/deps/minecraft_renderer/renderer/IsMissingTexture.h"
+#include "mc/deps/minecraft_renderer/renderer/MaterialPtr.h"
+#include "mc/deps/minecraft_renderer/renderer/RenderMaterial.h"
+#include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
+#include "mc/deps/minecraft_renderer/resources/OffscreenCaptureDescription.h"
+#include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
+#include "mc/deps/renderer/Camera.h"
+#include "mc/world/Flip.h"
+#include "mc/world/level/BlockSource.h"
+#include "mc/world/level/Level.h"
+#include "mc/world/level/block/Block.h"
+#include "mc/world/level/block/BlockType.h"
+#include "mc/world/level/dimension/Dimension.h"
+#include <atomic>
+#include <mutex>
+#include <sstream>
+#include <variant>
+
+namespace physics_pro::debris {
+namespace {
+enum Layer : size_t {Opaque,Cutout,Blend,LayerCount};
+constexpr char const* materials[LayerCount]={"particles_opaque","particles_alpha","particles_blend"};
+struct Key {std::string name;uint32_t data;bool white{};uint32_t color{};unsigned tint{};};
+struct Frame {
+    uintptr_t level{};
+    std::vector<draw::Instance> instances;
+    std::vector<draw::Skin> skins;
+    std::vector<Key> keys;
+    std::vector<float> cellLight;
+};
+struct Record {
+    uint64_t batches{},count{};
+    std::string name,material,atlas;
+    uint32_t data{},color{};
+    unsigned tint{},state{};
+    bool missing{};
+    size_t capture{};
+    double minCell=1.,maxCell{},minLight=1.,maxLight{},minAlpha=1.,maxScale{},front{};
+    Vec position{},rgb{};
+    draw::UV uv{};
+};
+std::mutex diagnosticLock;
+std::array<Record,LayerCount> records;
+constexpr size_t maxInstances=512,maxVertices=49152;
+std::atomic<std::shared_ptr<Frame const>> latest;
+// The block pass owns the authoritative atlas and interpolation fraction.
+// Keep only a texture handle and scalar view metadata, never render contexts.
+struct AtlasView {
+    uintptr_t level;
+    unsigned client;
+    double partial;
+    mce::TexturePtr texture;
+    AtlasView(uintptr_t id,BaseActorRenderContext& ctx)
+        :level(id),client(ctx.mScreenContext.subClientId),partial(ctx.mFrameAlpha),
+         texture(ctx.mItemRenderer.mAtlasTexture.get()) {}
+};
+std::atomic<std::shared_ptr<AtlasView const>> currentAtlas;
+std::atomic_uint64_t captured{},modern{},emptyPasses{},noView{},wrongView{};
+std::atomic<RenderMode> mode{RenderMode::Off};
+std::atomic_uint64_t calls{},passes{},published{},missing{},overflow{},skipped{},unavailable{},rejected{},submitted{},vertices{};
+std::atomic_uint inFlight{};
+bool installed=false;
+struct Busy { Busy(){++inFlight;} ~Busy(){--inFlight;} };
+bool particleInstalled=false;
+
+draw::Skin resolveSkin(Key& key) {
+    draw::Skin skin{};
+    if(key.name.empty() || key.data>65535) return {};
+    auto ref=Block::tryGetFromRegistry(HashedString(key.name),ushort(key.data));
+    if(!ref || ref->isAir()) return {};
+    auto graphics=BlockGraphics::getForBlock(*ref);
+    if(!graphics || graphics->mTextureItems->empty()) return {};
+    switch(graphics->mRenderLayer) {
+    case BlockRenderLayer::RenderlayerOpaque:break;
+    case BlockRenderLayer::RenderlayerAlphatest:
+    case BlockRenderLayer::RenderlayerAlphatestSingleSide:
+    case BlockRenderLayer::RenderlayerAlphatestSingleSideToOpaque:
+    case BlockRenderLayer::RenderlayerAlphatestToOpaque:skin.alpha=true;break;
+    default:return {};
+    }
+    auto const& type=ref->getBlockType();
+    int const variant=type.getVariant(*ref);
+    if(variant<0) return {};
+    AABB scratch;
+    auto const& box=type.getVisualShape(*ref,scratch);
+    skin.region={{box.min.x,box.min.y,box.min.z},{box.max.x,box.max.y,box.max.z}};
+    for(unsigned char i=0;i<6;++i) {
+        auto const mapped=type.getMappedFace(i,*ref);
+        auto const slot=graphics->mTextureItems->size()==1 ? 0u : unsigned(mapped);
+        if(slot>=graphics->mTextureItems->size()) return {};
+        auto const& tile=graphics->getTexture(slot,variant);
+        skin.tiles[i]={{tile._u0,tile._v0},{tile._u1,tile._v1},unsigned(type.getFaceFlip(i,*ref))};
+    }
+    auto const tint=uint32_t(graphics->getColor(int(key.data)));
+    key.color=tint;
+    key.tint=unsigned(type.mTintMethod);
+    // Untinted faces (TintMethod::None) retain the source atlas RGB.
+    if(key.tint!=0 && !key.white) skin.tint={double((tint>>16)&255)/255.,double((tint>>8)&255)/255.,double(tint&255)/255.};
+    return skin;
+}
+
+void submit(ScreenContext& screen,mce::TexturePtr const& atlas,std::vector<draw::Vertex> const& batch,Layer layer,RenderMode state,
+            Frame const& frame,size_t first) {
+    if(batch.empty()) return;
+    // Vanilla particles_base uses Color and UV0 directly, with no dependence
+    // on the most recently rendered actor's tile-light or overlay constants.
+    auto const* name=materials[layer];
+    mce::MaterialPtr material(mce::RenderMaterialGroup::common(),HashedString(name));
+    auto service=screen.tessellator.mBufferResourceService.lock();
+    auto const& info=material.mRenderMaterialInfoPtr.get();
+    auto const& textureData=atlas.mClientTexture.get();
+    if(!info || !info->mPtr || info->mHashedName->getString()!=name ||
+       !textureData || !atlas.mResourceLocationPtr || !service) {++unavailable;return;}
+    if(state==RenderMode::Observe) return;
+    // This tessellator owns all temporary channels. Never interrupt a batch
+    // in the shared scene tessellator, or touch the current matrix stack.
+    Tessellator local(service);
+    local.begin({},mce::PrimitiveMode::TriangleList,int(batch.size()),false);
+    for(auto const& v:batch) {
+        local.mNextUV[0]->emplace(float(v.uv.u),float(v.uv.v));
+        local.color(float(v.color.x),float(v.color.y),float(v.color.z),float(v.alpha));
+        local.vertex(float(v.position.x),float(v.position.y),float(v.position.z));
+    }
+    auto const& data=local.mMeshData.get();
+    if(local.mCount!=batch.size() || data.mPositions->size()!=batch.size() ||
+       data.mTextureUVs[0]->size()!=batch.size() || data.mColors->size()!=batch.size() ||
+       !data.mNormals->empty() || !data.mTextureUVs[1]->empty() || !data.mTextureUVs[2]->empty()) {++rejected;return;}
+    using Binding=std::variant<std::monostate,mce::TexturePtr,mce::ClientTexture,mce::ServerTexture>;
+    Binding const texture(std::in_place_type<mce::TexturePtr>,atlas);
+    MeshHelpers::renderMeshImmediately(screen,local,material,texture,OffscreenCaptureDescription{});
+    ++submitted;
+    vertices+=batch.size();
+    auto const& item=frame.instances[first];
+    auto const& key=frame.keys[item.skin];
+    auto const& v=batch.front();
+    auto const& forward=screen.camera.mForward.get();
+    std::lock_guard guard(diagnosticLock);
+    auto& r=records[layer];
+    ++r.batches;r.count+=batch.size();
+    r.name=key.name;r.data=key.data;r.tint=key.tint;r.color=key.color;
+    r.material=info->mHashedName->getString();
+    r.atlas=atlas.mResourceLocationPtr.get()->mPath->value;
+    r.missing=textureData->mIsMissingTexture==IsMissingTexture::Yes;
+    r.state=unsigned(textureData->mTextureLoadState);
+    r.capture=0;
+    r.minCell=std::min<double>(r.minCell,frame.cellLight[first]);
+    r.maxCell=std::max<double>(r.maxCell,frame.cellLight[first]);
+    r.minLight=std::min(r.minLight,item.brightness);
+    r.maxLight=std::max(r.maxLight,item.brightness);
+    r.minAlpha=std::min(r.minAlpha,v.alpha);r.maxScale=std::max(r.maxScale,item.scale);
+    r.position=v.position;r.rgb=v.color;r.uv=v.uv;
+    r.front=v.position.dot({forward.x,forward.y,forward.z});
+}
+
+void drawFrame(ScreenContext& screen,AtlasView const& view,Vec3 const& eye,Frame const& frame,RenderMode state) {
+    auto& stack=screen.camera.worldMatrixStack.get();
+    if(stack.stack->empty() || *stack.top()._m!=glm::mat4(1.f)) {++skipped;return;}
+    Vec const camera{eye.x,eye.y,eye.z};
+    if(!camera.valid() || !(view.partial>=0 && view.partial<=1)) {++skipped;return;}
+    ++passes;
+    std::array<std::vector<draw::Vertex>,LayerCount> batch;
+    std::array<size_t,LayerCount> first{};
+    size_t used=0;
+    for(size_t i=0;i<frame.instances.size();++i) {
+        auto const& item=frame.instances[i];
+        auto const& skin=frame.skins[item.skin];
+        if(item.shape->faces.size()>(maxVertices-used)/3) {++overflow;continue;}
+        Layer layer=(state==RenderMode::BlockPass && !skin.alpha)?Opaque:Cutout;
+        if(item.opacity(view.partial)<1.) layer=Blend;
+        auto& out=batch[layer];
+        size_t const before=out.size();
+        if(!before) first[layer]=i;
+        if(!draw::append(out,item,skin,camera,view.partial,maxVertices)) ++rejected;
+        used+=out.size()-before;
+    }
+    for(size_t i=0;i<LayerCount;++i)
+        if(i!=Blend) submit(screen,view.texture,batch[i],Layer(i),state,frame,first[i]);
+    submit(screen,view.texture,batch[Blend],Blend,state,frame,first[Blend]);
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    DebrisPass,ll::memory::HookPriority::Normal,LevelRendererPlayer,
+    &LevelRendererPlayer::$renderBlockEntities,void,BaseActorRenderContext& ctx,bool alpha
+) {
+    Busy guard;
+    origin(ctx,alpha);
+    if(alpha) return;
+    ++calls;
+    auto state=mode.load();
+    if(state==RenderMode::Off) return;
+    auto frame=latest.load();
+    if(!frame || frame->instances.empty()) return;
+    if(!ctx.mImpl || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap ||
+       frame->level!=reinterpret_cast<uintptr_t>(&mLevel)) {++skipped;return;}
+    if(ctx.mImpl->mOffscreenCaptureDescription->index()!=0) {++skipped;return;}
+    try {
+        if(state==RenderMode::BlockPass) {
+            AtlasView view(frame->level,ctx);
+            drawFrame(ctx.mScreenContext,view,ctx.mImpl->mCameraPosition,*frame,state);
+        } else {
+            currentAtlas.store(std::make_shared<AtlasView>(frame->level,ctx));
+            ++captured;
+        }
+    } catch(std::exception const&) {++rejected;}
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    DebrisParticles,ll::memory::HookPriority::Normal,::ParticleRenderer,
+    &::ParticleRenderer::renderParticles,void,::ScreenContext& screen,::Vec3 const& target,
+    ::Vec3 const& cameraPos,::ParticleRenderData const& data
+) {
+    Busy guard;
+    origin(screen,target,cameraPos,data);
+    auto const state=mode.load();
+    if(state!=RenderMode::Atlas && state!=RenderMode::Observe) return;
+    auto frame=latest.load();
+    if(!frame || frame->instances.empty()) return;
+    ++modern;
+    if(data.mParticles->empty()) ++emptyPasses;
+    if(screen.isDrawingUI || screen.isDrawingFirstPersonObjects || screen.isCapturingPanorama ||
+       screen.tessellator.mTessellating) {++skipped;return;}
+    auto view=currentAtlas.exchange({});
+    if(!view) {++noView;return;}
+    if(view->client!=unsigned(screen.subClientId) || view->level!=frame->level) {++wrongView;return;}
+    try {drawFrame(screen,*view,cameraPos,*frame,state);} catch(std::exception const&) {++rejected;}
+}
+}
+bool enableRender(RenderMode requested) {
+    if(requested!=RenderMode::Atlas && requested!=RenderMode::Observe && requested!=RenderMode::BlockPass) return false;
+    if(!installed) installed=DebrisPass::hook()>=0;
+    if(installed && requested!=RenderMode::BlockPass && !particleInstalled) {
+        particleInstalled=DebrisParticles::hook()>=0;
+        if(!particleInstalled) {
+            if(DebrisPass::unhook()) installed=false;
+            return false;
+        }
+    }
+    if(installed) mode=requested;
+    return installed;
+}
+void clearRender() {latest.store({});currentAtlas.store({});}
+bool disableRender() {
+    mode=RenderMode::Off;
+    clearRender();
+    if(particleInstalled && !DebrisParticles::unhook()) return false;
+    particleInstalled=false;
+    if(installed && !DebrisPass::unhook()) return false;
+    installed=false;
+    return inFlight.load()==0;
+}
+RenderStats renderStats() {
+    return {calls,passes,published,missing,overflow,skipped,unavailable,rejected,submitted,vertices,inFlight};
+}
+std::string renderDiagnostics() {
+    std::ostringstream out;
+    out.precision(4);
+    std::lock_guard lock(diagnosticLock);
+    out<<" [atlasCaptures="<<captured.load()<<" modern="<<modern.load()<<" empty="<<emptyPasses.load()
+       <<" noAtlas="<<noView.load()<<" differentView="<<wrongView.load()<<']';
+    for(size_t i=0;i<records.size();++i) {
+        auto const& r=records[i];
+        if(!r.batches) continue;
+        out<<" ["<<i<<' '<<r.name<<'/'<<r.data<<" mat="<<r.material<<" atlas="<<r.atlas
+           <<" load="<<r.state<<" missing="<<r.missing<<" capture="<<r.capture<<" batches="<<r.batches
+           <<" verts="<<r.count<<" tint="<<r.tint<<'/'<<std::hex<<r.color<<std::dec
+           <<" cell="<<r.minCell<<".."<<r.maxCell<<" light="<<r.minLight<<".."<<r.maxLight
+           <<" rgb="<<r.rgb.x<<','<<r.rgb.y<<','<<r.rgb.z<<" minAlpha="<<r.minAlpha<<" maxScale="<<r.maxScale
+           <<" uv="<<r.uv.u<<','<<r.uv.v<<" pos="<<r.position.x<<','<<r.position.y<<','<<r.position.z
+           <<" forward="<<r.front<<']';
+    }
+    return out.str();
+}
+void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook const* rules) {
+    if(mode.load()==RenderMode::Off || bodies.empty()) {clearRender();return;}
+    auto& blocks=player.getDimension().getBlockSourceFromMainChunkSource();
+    auto old=latest.load();
+    auto frame=std::make_shared<Frame>();
+    frame->level=reinterpret_cast<uintptr_t>(&player.getLevel());
+    auto& keys=frame->keys;
+    std::vector<Animation> animations;
+    auto const eye=player.getEyePos();
+    Vec const view{eye.x,eye.y,eye.z};
+    size_t previous=0;
+    frame->instances.reserve(std::min(bodies.size(),maxInstances));
+    frame->cellLight.reserve(std::min(bodies.size(),maxInstances));
+    for(auto const& b:bodies) {
+        if(frame->instances.size()>=maxInstances) {++overflow;continue;}
+        if(!b.shape || !b.position.valid() || (b.position-view).sq()>96.*96. ||
+           std::abs(b.position.x)>30000000 || std::abs(b.position.z)>30000000 ||
+           b.position.y<blocks.getMinHeight() || b.position.y>=blocks.getMaxHeight()) continue;
+        size_t index=0;
+        bool const white=b.transientParticle && mining::untinted(b.name);
+        while(index<keys.size() && (keys[index].name!=b.name || keys[index].data!=b.data || keys[index].white!=white)) ++index;
+        if(index==keys.size()) {
+            if(index>=64) {++overflow;continue;}
+            keys.push_back({b.name,b.data,white});
+            frame->skins.push_back(resolveSkin(keys.back()));
+            if(rules) animations.push_back(rules->animation(b.name));
+        }
+        if(!frame->skins[index].valid()) {++missing;continue;}
+        auto const& p=b.position;
+        BlockPos const pos{int(std::floor(p.x)),int(std::floor(p.y)),int(std::floor(p.z))};
+        if(!blocks.hasChunksAt(pos,0,false)) continue;
+        float const cell=blocks.getBrightness(pos);
+        if(!std::isfinite(cell)) continue;
+        // A newly broken opaque cell can still carry its interior light for
+        // a tick. Sample the exposed side in the same loaded column.
+        float light=cell;
+        if(pos.y+1<blocks.getMaxHeight())
+            light=std::max(light,blocks.getBrightness({pos.x,pos.y+1,pos.z}));
+        draw::Instance const* last=nullptr;
+        if(old && old->level==frame->level) {
+            while(previous<old->instances.size() && old->instances[previous].id<b.id) ++previous;
+            if(previous<old->instances.size()) last=&old->instances[previous];
+        }
+        bool const animated=rules && !b.transientParticle;
+        Visual const visual=animated?sample(animations[index],float(b.life)):Visual{};
+        frame->instances.push_back(draw::snapshot(b,index,light,last,animated?&visual:nullptr));
+        frame->cellLight.push_back(cell);
+    }
+    published+=frame->instances.size();
+    latest.store(std::move(frame));
+}
+}

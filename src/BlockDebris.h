@@ -1,5 +1,6 @@
 #pragma once
 #include "BlockDebrisMesh.h"
+#include "BlockDebrisExplosion.h"
 #include <optional>
 #include <span>
 #include <string>
@@ -69,7 +70,7 @@ struct Body {
     Shape shape,collision;
     double life{},duration{},despawn{},u{},v{},uvSize=1;
     unsigned still{};
-    bool wet=false,sleeping=false;
+    bool wet=false,sleeping=false,transientParticle=false;
     double volume() const {return collision->volume*size.x*size.y*size.z;}
     double mass() const {return .1*volume();}
     double scale() const {return despawn>0 ? std::clamp(life/despawn,0.,1.) : 1.;}
@@ -98,6 +99,7 @@ struct Impact {Vec position;double radius,speed;uint64_t id;};
 struct Stats {
     uint32_t accepted{},skipped{},spawned{},limited{},retired{},sleeping{},wet{},entered{},contacts{},steps{};
     uint32_t pairs{},pairLimit{};
+    uint32_t explosions{},blastBodies{};
 };
 struct Air {
     Fluid fluid(Vec) const {return {};}
@@ -286,9 +288,28 @@ class World {
     }
 public:
     Settings config{};
+    BlastQueue blasts;
     explicit World(uint32_t seed=0x29ab76U):rng{seed} {}
     std::span<Body const> bodies() const {return active;}
-    void clear() {active.clear();accumulator=0;}
+    // Fresh single-particle spawns (cracks or remote particles) must share
+    // this world's ID sequence, active-object cap and fixed-step collision.
+    bool admitParticle(Body b) {
+        if(!config.enabled || active.size()>=std::min(config.maxObjects,hardLimit) ||
+           b.mode!=Mode::Particles || b.name.empty() || !b.position.valid() ||
+           !b.velocity.valid() || !b.angular.valid() || !b.size.valid() ||
+           !(b.size.x>0 && b.size.x<=1 && b.size.x==b.size.y && b.size.y==b.size.z) ||
+           !(b.life>0 && std::isfinite(b.life) && b.life>=b.despawn && b.despawn>=0) ||
+           !(b.uvSize==.25 && b.u>=0 && b.u<=.75 && b.v>=0 && b.v<=.75)) return false;
+        b.id=++sequence;
+        b.shape=b.collision=mesh::cube();
+        b.previous=b.position;
+        b.prior=b.rotation={};
+        b.duration=b.life;
+        b.still=0;b.wet=b.sleeping=false;b.transientParticle=true;
+        active.push_back(std::move(b));
+        return true;
+    }
+    void clear() {active.clear();blasts.clear();accumulator=0;}
     double partial() const {return accumulator/dt;}
     Stats spawn(std::span<Break const> updates,Vec eye) {
         Stats result;
@@ -344,6 +365,9 @@ public:
                     b.angular=b.angular*(1.-2.355*dt);
                 }
             }
+            auto const forces=blasts.step(active);
+            result.explosions+=forces.fired;
+            result.blastBodies+=forces.affected;
             contacts(result);
             for(auto& b:active) {
                 if(b.life<=1.e-10) continue;

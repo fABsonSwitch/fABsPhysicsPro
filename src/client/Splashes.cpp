@@ -1,4 +1,8 @@
 #include "BoatRegistry.h"
+#include "client/BlockDebrisClient.h"
+#include "BlockDebrisWater.h"
+#include "client/BlockDebrisMiningClient.h"
+#include "client/BlockDebrisRender.h"
 #include "BoatWater.h"
 #include "OceanTessellator.h"
 #include "SnowTracks.h"
@@ -65,6 +69,12 @@ ripple::Emitter relay;
 uint64_t markerSequence{},sentMarkers{};
 uint64_t blastDrops{},blastGenerated{};
 uint64_t droplets{},collisions{},unavailablePaths{};
+debris::Client blocksClient;
+debris::mining::Observer miningObserver;
+debris::mining::Observer::Stats miningTotals{};
+uint64_t blastCount{},blastBodies{};
+bool blocksActive{};
+uint64_t blockEvents{},fragments{},droppedEvents{},blockContacts{},peakObjects{},terrainReads{};
 uint64_t localEntries{},localDrops{},hullEntries{},recoveredFalls{},hullDrops{},waveHits{},waveDrops{};
 void emitRippleSignals(Level& level,Actor& camera) {
     ++markerSequence;
@@ -224,6 +234,39 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     if (settings.replaceStockPrecipitation)
         updatePrecipitationGate(dimensionHere, settings.surface.nativePrecipitation &&
             settings.weather.weatherParticles && weatherScene.liveCount() > 0);
+    std::vector<debris::WaterEntry> blockSpray;
+    if(blocksActive) {
+        auto client=ll::service::getClientInstance();
+        auto* local=client ? client->getLocalPlayer() : nullptr;
+        if(local && &local->getLevel()==&level) {
+            auto stats=blocksClient.tick(*local,*settings.blocks,[&](debris::Impact hit) {
+                if(!settings.oceanPhysics || !dimensionHere || &local->getDimension()!=dimensionHere) return;
+                auto e=debris::waterEntry(hit,blocksClient.world.bodies(),settings.surface.oceanRipples,particlesEnabled);
+                if(e.ripple) weatherScene.addImpulse(*e.ripple);
+                if(e.splash.count) scheduleSplash(ImpactKind::Entry,e.splash,e.position,0.,eye);
+                if(e.spray) blockSpray.push_back(e);
+            });
+            blockEvents+=stats.observed;
+            droppedEvents+=stats.dropped;
+            fragments+=stats.spawn.spawned;
+            peakObjects=std::max(peakObjects,uint64_t(stats.live));
+            blockContacts+=stats.motion.contacts;
+            terrainReads+=stats.reads;
+            auto m=miningObserver.tick(*local,*settings.blocks,&blocksClient.world);
+            miningTotals.blasts+=m.blasts;
+            miningTotals.queued+=m.queued;
+            blastCount+=stats.motion.explosions;
+            blastBodies+=stats.motion.blastBodies;
+            miningTotals.oriented+=m.oriented;
+            miningTotals.generic+=m.generic;
+            miningTotals.destroy+=m.destroy;
+            miningTotals.dropped+=m.dropped;
+            miningTotals.valid+=m.valid;
+            miningTotals.admitted+=m.admitted;
+            for(size_t i=0;i<m.faces.size();++i) miningTotals.faces[i]+=m.faces[i];
+            debris::publishRender(*local,blocksClient.world.bodies(),settings.blocks.get());
+        } else debris::clearRender();
+    }
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
                    settings.pack.tickClock && settings.pack.liquid);
     if (!settings.oceanPhysics && !settings.debris.sprintingPhysicsParticles && !sampleSnow) {
@@ -304,6 +347,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         ++droplets;
         level.addParticleEffect(*effect,native(splash.position),vars);
     };
+    for(auto const& e:blockSpray) emitImpact(e.position,e.splash,.25,{},unit,emit);
     contacts.begin(reinterpret_cast<std::uintptr_t>(&level));
     // Advance the visible dimension once per level tick, even between boats.
     auto* active = settings.oceanPhysics ? dimensionHere : nullptr;
@@ -469,6 +513,27 @@ void resetScene() {
             "Ripple relay notifications {} wet {} packets {} unmatched {} over budget {} missing {}",
             r.notifications,r.wet,r.packets,r.badLayer,r.overBudget,r.missing);
     }
+    if(blocksActive || blockEvents) {
+        auto stats=debris::renderStats();
+        auto& log=ll::mod::NativeMod::current()->getLogger();
+        log.info("Debris blasts {} queued {} processed {} bodies {}",miningTotals.blasts,miningTotals.queued,blastCount,blastBodies);
+        log.info("Mining oriented {} generic {} destroy {} dropped {} valid {} admitted {} faces {} {} {} {} {} {}",
+            miningTotals.oriented,miningTotals.generic,miningTotals.destroy,miningTotals.dropped,
+            miningTotals.valid,miningTotals.admitted,miningTotals.faces[0],miningTotals.faces[1],miningTotals.faces[2],
+            miningTotals.faces[3],miningTotals.faces[4],miningTotals.faces[5]);
+        log.info("Block changes {} dropped {} fragments {} peak {} contacts {} reads {}",
+            blockEvents,droppedEvents,fragments,peakObjects,blockContacts,terrainReads);
+        log.info("Block render details {}",debris::renderDiagnostics());
+        log.info("Block render calls {} passes {} published {} missing {} overflow {} skipped {} unavailable {} rejected {} batches {} vertices {}",
+            stats.calls,stats.passes,stats.published,stats.missing,stats.overflow,stats.skipped,stats.unavailable,
+            stats.rejected,stats.submitted,stats.vertices);
+    }
+    blockEvents=droppedEvents=fragments=peakObjects=blockContacts=terrainReads=0;
+    debris::clearRender();
+    miningObserver.reset();
+    miningTotals={};
+    blastCount=blastBodies=0;
+    blocksClient.reset();
     liquid::reset();
     relay.reset();
     sentMarkers=markerSequence=0;
@@ -505,12 +570,22 @@ bool startEffects(ClientEffects config) {
     if (subscription && config.renderSnow && config.snow.snowPhysics &&
         !enableSnowRenderer({config.snow.snowQuality}))
         ll::mod::NativeMod::current()->getLogger().warn("Snow mesh unavailable on this client");
+    if(subscription && config.blocks) {
+        config.blocks->apply(blocksClient.world.config);
+        blocksActive=blocksClient.enable() && debris::enableRender(debris::RenderMode::Atlas);
+        if(!blocksActive) {
+            blocksClient.disable();
+            ll::mod::NativeMod::current()->getLogger().warn("Block rendering unavailable");
+        }
+    }
     if(subscription && !liquid::start(config.liquidSettings))
         ll::mod::NativeMod::current()->getLogger().warn("Liquid source input is only partially available");
     return subscription != nullptr;
 }
 
 bool stopEffects() {
+    if(!debris::disableRender() || !blocksClient.disable()) return false;
+    blocksActive=false;
     if(!liquid::stop() || !disableWaterPick() || !disablePrecipitationGate() || !disableSnowRenderer()) return false;
     auto& bus = ll::event::EventBus::getInstance();
     if (subscription && !bus.removeListener(subscription)) return false;
