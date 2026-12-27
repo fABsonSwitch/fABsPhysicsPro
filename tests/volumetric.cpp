@@ -47,6 +47,16 @@ static void dynamics() {
 }
 int main() {
     dynamics();
+    auto const neutral=vol::fireTint({1,1,1},0);
+    assert(neutral.x==1 && neutral.y==1 && neutral.z==1);
+    auto const warm=vol::fireTint({1,1,1},15);
+    assert(warm.x==1 && close(warm.y,1.-.33*.6*225./256.) && close(warm.z,1.-.6*.6*225./256.));
+    auto const clear=vol::blendAlpha(.2,false);
+    assert(clear==.2 && vol::blendAlpha(1,true)==1 && vol::blendAlpha(0,true)==0);
+    assert(close((1.-vol::blendAlpha(.2,true))*(1.-vol::blendAlpha(.5,true)),1.-vol::blendAlpha(.6,true)));
+    vol::Sample lit{};
+    lit.tint={.2*.9*(.78+1.1),0,0};
+    assert(close(vol::tint(lit,vol::lightDirection()*-1.).x,lit.tint.x*vol::phase(1)));
     assert(vol::fade(-1)==0 && vol::fade(2)==1 && close(vol::fade(1),.185));
     assert(vol::deposit(100,0)==100 && vol::deposit(100,1)==14 && !vol::deposit(100,1.001));
     assert(close(vol::extinction(510,.9f),9) && vol::phase(1)>vol::phase(-1));
@@ -79,6 +89,9 @@ int main() {
         assert(close(a[i].point.x-a[i].previous.x,.1) && a[i].sky==15 && a[i].block==9);
         assert(vol::tint(a[i],{0,0,1}).valid());
     }
+    rows[0].light=.25f;
+    field.prepare(a,rows,cfg,.9f);
+    assert(a.size()==b.size() && close(a[0].tint.x,b[0].tint.x));
     cfg.smokeVolumeBaseScale=0;field.prepare(b,rows,cfg,.9f);assert(b.empty());
     cfg={};field.prepare(b,rows,cfg,0);assert(b.empty());
     rows.assign(24,r);

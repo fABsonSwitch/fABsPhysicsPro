@@ -387,6 +387,7 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
             f->rows.push_back({w.domain.forRender(p),l->sky,l->block,l->daylight});
         if(f->settings.volumetric()) {
             auto const stats=w.field.prepare(f->samples,f->rows,f->settings,f->settings.smokeDensity);
+            if(f->linear)for(auto& cell:f->samples)cell.alpha=volume::blendAlpha(cell.alpha,true);
             ++w.volumeTicks;w.volumeRetries+=stats.retries;w.volumeCompacts+=stats.compact>0;
             w.peakCells=std::max<uint64_t>(w.peakCells,f->samples.size());
             w.maxCellSize=std::max(w.maxCellSize,stats.spacing);
@@ -423,7 +424,7 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
         auto right=(std::abs(n.y)>.999?Vec{0,0,1}:Vec{0,1,0}).cross(n).unit();
         auto up=n.cross(right);
         double const x=(sprite.tile%4u)*32.,y=(sprite.tile/4u)*32.;
-        particles::Sprite s{sprite.center,right,up,n,sprite.color*std::clamp(row.light,0.f,1.f),
+        particles::Sprite s{sprite.center,right,up,n,sprite.color,
             sprite.width*.5,sprite.width*.5,std::min(.999f,f->linear?linearOpacity(sprite.alpha,sprite.tile):sprite.alpha),
             {(x+.5)/128.,(y+.5)/128.},{(x+31.5)/128.,(y+31.5)/128.},{},row.sky,row.block};
         if(particles::valid(s)) batch.faces.push_back(s);

@@ -125,15 +125,22 @@ inline unsigned tile(double alpha) {
     double const depth=-std::log(std::clamp(1.-alpha,1.e-10,1.));
     return unsigned(std::clamp(std::round(std::log2(std::max(depth,.0625)*16.)*2),0.,15.));
 }
+// The native particle pass applies sky and block light. Modulate its
+// white point to approximate v190b's warm mix before the lightmap lookup.
+inline Vec fireTint(Vec color,uint8_t block) {
+    double const f=std::min<unsigned>(block,15u)/16.;
+    double const w=.6*f*f;
+    return {color.x,color.y*(1.-.33*w),color.z*(1.-.60*w)};
+}
+// Linear blending in a shader pack needs the same total transmittance
+// after display conversion, even when several cells overlap.
+inline double blendAlpha(double alpha,bool linear) {
+    return linear?1.-std::pow(std::clamp(1.-alpha,0.,1.),2.2):alpha;
+}
 inline Vec tint(Sample const& sample,Vec towardEye) {
     static auto const sun=lightDirection();
     auto const gain=phase(-towardEye.dot(sun));
-    // Conversion to 8-bit diffuse particle color. The native pipeline does
-    // not expose a linear half-float premultiplied radiance target.
-    auto channel=[gain](double c) {
-        auto const n=std::clamp(c*gain,0.,1.);
-        return n<=.0031308 ? 12.92*n : 1.055*std::pow(n,1./2.4)-.055;
-    };
+    auto channel=[gain](double c) {return std::clamp(c*gain,0.,1.);};
     return {channel(sample.tint.x),channel(sample.tint.y),channel(sample.tint.z)};
 }
 struct Stats {
@@ -213,7 +220,7 @@ class Field {
             auto const k=find(cell(pos));
             ++stats.shadows;
             if(k>=0) tau+=extinction(voxels[k].amount,density)*delta*spacing;
-            if(tau*options.smokeVolumeShadowStrength>=10.) break;
+            if(tau>6.) break;
         }
         return std::exp(-tau*options.smokeVolumeShadowStrength);
     }
@@ -261,8 +268,8 @@ public:
             double const alpha=1.-std::exp(-opticalDepth);
             if(alpha<.005) continue;
             auto const centerPoint=center(v.at,spacing);
-            double const light=.9*(.78+1.1*shadow(v,options,density,stats))*v.light;
-            out.push_back({centerPoint,centerPoint+v.motion*(1./v.amount),color*light,
+            double const light=.9*(.78+1.1*shadow(v,options,density,stats));
+            out.push_back({centerPoint,centerPoint+v.motion*(1./v.amount),fireTint(color,v.block)*light,
                            spacing,alpha,v.sky,v.block});
         }
         return stats;
