@@ -37,6 +37,26 @@ struct Bounds {
 struct Rotation {
     Vec v{};
     double w=1;
+    // Blending rotated corners shears a solid during a turn. Take the
+    // shorter quaternion arc once per body, then transform every face.
+    Rotation between(Rotation const& end,double t) const {
+        if(t<=0.) return *this;
+        if(t>=1.) return end;
+        double dot=v.dot(end.v)+w*end.w;
+        double const sign=dot<0.?-1.:1.;
+        dot*=sign;
+        double a=1.-t,b=t;
+        if(dot<.9995) {
+            auto const angle=std::acos(dot),inv=1./std::sin(angle);
+            a=std::sin(a*angle)*inv;
+            b=std::sin(b*angle)*inv;
+        }
+        b*=sign;
+        Vec const axis=v*a+end.v*b;
+        double const scalar=w*a+end.w*b;
+        auto const inv=1./std::sqrt(axis.sq()+scalar*scalar);
+        return {axis*inv,scalar*inv};
+    }
     Vec apply(Vec p) const {return p+v.cross(v.cross(p)+p*w)*2;}
     void advance(Vec angular,double dt) {
         auto d=angular*(.5*dt);

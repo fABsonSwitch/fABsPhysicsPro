@@ -79,12 +79,10 @@ inline bool append(std::vector<Vertex>& vertices,Instance const& b,Skin const& s
     if(opacity==0 || b.oldScale+(b.scale-b.oldScale)*t==0) return true;
     size_t const first=vertices.size();
     auto const center=b.shape->box.center();
-    auto transform=[&](Vec p) {
-        Vec local=(p-center).times(b.size);
-        Vec before=(b.old-camera)+b.prior.apply(local)*b.oldScale;
-        Vec after=(b.p-camera)+b.q.apply(local)*b.scale;
-        return before+(after-before)*t;
-    };
+    auto const orientation=b.prior.between(b.q,t);
+    auto const extent=b.size*(b.oldScale+(b.scale-b.oldScale)*t);
+    auto const position=(b.old-camera)+(b.p-b.old)*t;
+    auto transform=[&](Vec p) {return position+orientation.apply((p-center).times(extent));};
     auto const color=skin.tint*std::clamp(b.brightness,0.,1.);
     for(auto const& tri:b.shape->faces) {
         auto const a=transform(tri.a),c=transform(tri.c),d=transform(tri.b);

@@ -67,9 +67,11 @@ inline bool append(std::vector<Sprite>& out,draw::Instance const& b,draw::Skin c
     auto const at=out.size();
     auto const origin=(b.p-b.old)*t+b.old;
     auto const mid=b.shape->box.center();
+    auto const orientation=b.prior.between(b.q,t);
+    auto const scale=b.oldScale+(b.scale-b.oldScale)*t;
     auto world=[&](Vec p) {
         auto q=(p-mid).times(b.size);
-        return b.prior.apply(q)*((1.-t)*b.oldScale)+b.q.apply(q)*(t*b.scale);
+        return orientation.apply(q)*scale;
     };
     auto const albedo=skin.tint*std::clamp(b.brightness,0.,1.);
     for(auto const& tri:b.shape->faces) {

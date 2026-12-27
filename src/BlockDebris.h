@@ -78,7 +78,7 @@ struct Body {
     Vec point(Vec vertex,double partial=1.) const {
         auto local=(vertex-shape->box.center()).times(size)*scale();
         double t=std::clamp(partial,0.,1.);
-        return (previous+prior.apply(local))*(1.-t)+(position+rotation.apply(local))*t;
+        return previous+(position-previous)*t+prior.between(rotation,t).apply(local);
     }
     Vec extent(Rotation const& rot) const {
         Vec half=collision->box.size().times(size)*.5;

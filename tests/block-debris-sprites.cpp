@@ -35,6 +35,19 @@ int main() {
     assert(std::abs(particles::directional({1,0,0})-(.4+.12/std::sqrt(1.53)))<1.e-12);
     assert(std::abs(particles::directional({0,-1,0},true)-(.4+.6/std::sqrt(1.53)))<1.e-12);
     assert(frame.faces[0].color.x<frame.faces[1].color.x && frame.faces[0].alpha==1.);
+    auto rotating=b;
+    rotating.q={{0,1,0},0};
+    for(unsigned i=0;i<=100;++i) {
+        double const t=i/100.;
+        auto spin=particles::prepare({&rotating,1},{&skin,1},t);
+        assert(spin.faces.size()==6 && !spin.skipped);
+        for(size_t j=0;j<6;++j) {
+            assert(std::abs(frame.faces[j].halfWidth-spin.faces[j].halfWidth)<1.e-10);
+            assert(std::abs(frame.faces[j].halfHeight-spin.faces[j].halfHeight)<1.e-10);
+        }
+    }
+    rotating.q={{0,0,0},-1};
+    assert((rotating.prior.between(rotating.q,.5).apply({1,0,0})-Vec{1,0,0}).sq()<1.e-16);
     b.q.advance({0,2,4},.25);
     b.scale=.5;b.alpha=.2;
     frame=particles::prepare({&b,1},{&skin,1},1.);

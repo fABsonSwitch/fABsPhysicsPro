@@ -51,9 +51,11 @@ inline void appendRegular(Build& result,std::span<draw::Instance const> items,st
         auto const box=b.shape->box;
         auto const center=box.center();
         auto const origin=b.old+(b.p-b.old)*t;
+        auto const orientation=b.prior.between(b.q,t);
+        auto const scale=b.oldScale+(b.scale-b.oldScale)*t;
         auto local=[&](Vec v){
             auto const q=v.times(b.size);
-            return b.prior.apply(q)*((1.-t)*b.oldScale)+b.q.apply(q)*(t*b.scale);
+            return orientation.apply(q)*scale;
         };
         auto initial=faces.size();
         auto const color=skin.tint*std::clamp(b.brightness,0.,1.);
