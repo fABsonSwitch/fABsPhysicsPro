@@ -234,7 +234,37 @@ void main()""")
 """, count)
 
 
-def add_foam(src, changed, count, jar):
+def wrap_volume(data):
+    """One opposite-edge border per face for hosts that clamp 3D textures."""
+    if len(data) != 256 * 256 * 16 * 2:
+        raise ValueError("Expected a 256 x 256 x 16 RG8 foam volume")
+    padded = bytearray()
+    for z in range(-1, 17):
+        for y in range(-1, 257):
+            offset = ((z % 16) * 256 + y % 256) * 512
+            row = data[offset:offset + 512]
+            padded.extend(row[-2:] + row + row[:2])
+    return bytes(padded)
+
+
+def foam_controls(amount, opacity, jar):
+    # Both v190b sliders cover [0, 2]. Imported settings can have float32 noise.
+    values = []
+    for name, value in (("amount", amount), ("opacity", opacity)):
+        if type(value) not in (float, int) or not 0 <= value <= 2:
+            raise ValueError("Expected foam " + name + " in [0, 2]")
+        values.append(float(value))
+    if not jar and values != [.8, .5]:
+        raise ValueError("Custom foam settings need --foam-jar")
+    return tuple(values)
+
+
+def foam_options(parser):
+    parser.add_argument("--foam-amount", type=float, default=.8, help="Foam amount from 0 to 2")
+    parser.add_argument("--foam-opacity", type=float, default=.5, help="Foam opacity from 0 to 2")
+
+
+def add_foam(src, changed, count, jar, amount=.8, opacity=.5):
     volume = "assets/physicsmod/textures/ocean/foam.dat"
     target = "shaders/texture/fpp-foam.dat"
     properties = "shaders/shaders.properties"
@@ -246,11 +276,11 @@ def add_foam(src, changed, count, jar):
         data = archive.read(volume)
         if sha256(data).hexdigest() != "97bc56a286b6d84e3b8bd20b1c5326915d8da397fac412b03fff36d3455cef59":
             raise ValueError("Unexpected foam data")
-    changed[target] = data
+    changed[target] = wrap_volume(data)
     changed[properties] += ("\ntexture.gbuffers.fppNoise = texture/fpp-foam.dat "
-                            "TEXTURE_3D RG8 256 256 16 RG UNSIGNED_BYTE\n")
+                            "TEXTURE_3D RG8 258 258 18 RG UNSIGNED_BYTE\n")
     helper = (ROOT / "shaders/foam.glsl").read_text(encoding="utf-8")
-    helper = helper.replace("textureLod(", "texture3DLod(")
+    helper = "#define FPP_PADDED_FOAM\n" + helper.replace("textureLod(", "texture3DLod(")
     for stage in ("vsh", "fsh"):
         entry = ENTRY + stage
         changed[entry] = insert_after(changed[entry], "#define FPP_CLASSIC_SURFACE", "\n#define FPP_FOAM", 1)
@@ -264,6 +294,10 @@ def add_foam(src, changed, count, jar):
 #endif
 """, count)
         else:
+            anchor = "frameTimeCounter, vec2(0.8, 0.5), 1.0)"
+            if text.count(anchor) != count:
+                raise ValueError("Unexpected Classic foam controls")
+            text = text.replace(anchor, f"frameTimeCounter, vec2({amount}, {opacity}), 1.0)")
             code += "uniform sampler3D fppNoise;\n" + helper
             text = insert_after(text, r"void main\(\)\s*\{", "\n#ifdef FPP_FOAM\n    float fppCoverage = 0.0;\n#endif\n", 1)
             text = insert_after(text, r"gl_FragData\[3\]\.a = clamp\(lightmap.y,0.0,1.0\);", """
@@ -275,7 +309,9 @@ def add_foam(src, changed, count, jar):
         changed[PROGRAM + stage] = text.replace("void main()", "#ifdef FPP_FOAM\n" + code + "\n#endif\nvoid main()")
 
 
-def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False, depth=False, hull=False, foam_jar=None):
+def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False, depth=False, hull=False, foam_jar=None,
+           foam_amount=.8, foam_opacity=.5):
+    controls = foam_controls(foam_amount, foam_opacity, foam_jar)
     if output_path.exists() or output_path.resolve() == input_path.resolve():
         raise FileExistsError("Choose an unused destination. Existing packs are preserved.")
     if not 0 <= detail <= 1:
@@ -326,7 +362,7 @@ void main() {
         if hull:
             add_hull_mask(src, changed, count)
         if foam_jar:
-            add_foam(src, changed, count, foam_jar)
+            add_foam(src, changed, count, foam_jar, *controls)
         with ZipFile(output_path, "x", compression=ZIP_DEFLATED) as dst:
             if depth:
                 dst.comment = struct.pack("<ii", *origin) + b"fABsPhysicsPro/Bliss-depth-v2"
@@ -347,6 +383,7 @@ if __name__ == "__main__":
     parser.add_argument("--depth", action="store_true", help="Read the native QA surface depth channel")
     parser.add_argument("--hull", action="store_true", help="Use an entity mask for nearby boat interiors")
     parser.add_argument("--foam-jar", type=Path, help="Private testing with a supplied v190b Classic foam volume")
+    foam_options(parser)
     args = parser.parse_args()
     print(*export(args.source, args.destination, args.origin, args.detail, args.probe, args.depth,
-                  args.hull, args.foam_jar), sep="\n")
+                  args.hull, args.foam_jar, args.foam_amount, args.foam_opacity), sep="\n")

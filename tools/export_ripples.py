@@ -112,14 +112,16 @@ void main() {
     return changed
 
 
-def export(source, destination, origin=(0, 0), detail=1., foam_jar=None, simulation=False, size=2048, layer=62):
+def export(source, destination, origin=(0, 0), detail=1., foam_jar=None, simulation=False, size=2048, layer=62,
+           foam_amount=.8, foam_opacity=.5):
     destination = Path(destination)
     if destination.suffix.lower() != ".zip" or destination.exists():
         raise ValueError("Choose a new, unused ZIP destination")
     destination.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=destination.parent) as folder:
         classic = Path(folder) / "classic.zip"
-        base.export(Path(source), classic, origin, detail, depth=True, hull=True, foam_jar=foam_jar)
+        base.export(Path(source), classic, origin, detail, depth=True, hull=True, foam_jar=foam_jar,
+                    foam_amount=foam_amount, foam_opacity=foam_opacity)
         result = BytesIO()
         with ZipFile(classic) as src:
             changed = adapt(src, simulation, size, layer)
@@ -145,6 +147,7 @@ if __name__ == "__main__":
     parser.add_argument("--simulation", action="store_true")
     parser.add_argument("--size", type=int, choices=(256,512,1024,2048), default=2048)
     parser.add_argument("--layer", type=int, default=62, help="Water block Y, below the 8/9 surface offset")
+    base.foam_options(parser)
     args = parser.parse_args()
     print(export(args.source, args.destination, args.origin, args.detail, args.foam_jar,
-                 args.simulation, args.size, args.layer))
+                 args.simulation, args.size, args.layer, args.foam_amount, args.foam_opacity))

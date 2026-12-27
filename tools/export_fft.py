@@ -27,14 +27,14 @@ def normalized(degrees):
     return struct.unpack("<f", struct.pack("<f", degrees % 360.0))[0] % 360.0
 
 
-def expand(name, n, heading, row=0):
+def expand(name, n, heading, row=0, controls=(.8, .5)):
     if n not in (64, 128, 256):
         raise ValueError("Expected 64, 128 or 256 FFT cells")
     angle = math.radians(normalized(heading))
     constants = dict(N=n, ROW=row, SHIFT=33-n.bit_length(), LINES=n*4,
                      GROUPS=n//16, ROWS=n//4, SPEED=1., HEIGHT=1., AREA=1.,
                      COS=math.cos(angle), SIN=math.sin(angle),
-                     FOAM_STRENGTH=.35, FOAM_AMOUNT=.8, FOAM_OPACITY=.5)
+                     FOAM_STRENGTH=round(controls[0]*.4375, 10), FOAM_AMOUNT=controls[0], FOAM_OPACITY=controls[1])
     source = (SHADERS / ("fft_" + name)).read_text(encoding="utf-8")
     return re.sub(r"@([A-Z_]+)@", lambda m: str(constants[m[1]]), source)
 
@@ -99,7 +99,7 @@ def water(text, vertex, waves, foam):
     return text
 
 
-def adapt(src, n, heading, waves=False, foam_jar=None):
+def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5)):
     names = src.namelist()
     if len(set(names)) != len(names) or not src.comment.endswith(b"fABsPhysicsPro/Bliss-depth-v2"):
         raise ValueError("Expected an unambiguous depth-enabled base")
@@ -109,7 +109,7 @@ def adapt(src, n, heading, waves=False, foam_jar=None):
     if "CUSTOM_IMAGES" not in props or "fppFft" in props or ("fppRippleA" in props) != waves:
         raise ValueError("Unexpected custom image declarations")
     def render(name, row=0):
-        return expand(name, n, heading, row)
+        return expand(name, n, heading, row, controls)
     changed = {"shaders/world0/deferred4.fsh": render("clock.fsh")}
     if waves:
         # FFT stores the eased amplitude numerator (2.5 + .35*weather) in Z.
@@ -161,7 +161,8 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
 
 
 def export(source, destination, origin=(0, 0), heading=122., resolution=256,
-           foam_jar=None, ripple_size=None, layer=62):
+           foam_jar=None, ripple_size=None, layer=62, foam_amount=.8, foam_opacity=.5):
+    controls = base.foam_controls(foam_amount, foam_opacity, foam_jar)
     destination = Path(destination)
     heading = normalized(heading)
     if destination.suffix.lower() != ".zip" or destination.exists():
@@ -179,7 +180,7 @@ def export(source, destination, origin=(0, 0), heading=122., resolution=256,
             base.export(Path(source), tmp, origin, depth=True, hull=True)
         result = BytesIO()
         with ZipFile(tmp) as src:
-            changed = adapt(src, resolution, heading, ripple_size is not None, foam_jar)
+            changed = adapt(src, resolution, heading, ripple_size is not None, foam_jar, controls)
             with ZipFile(result, "w", compression=ZIP_DEFLATED) as out:
                 marker = b"FPP-ripples" if ripple_size is not None else b""
                 out.comment = marker + struct.pack("<iifI", *origin, heading, resolution) + SIGNATURE
@@ -203,5 +204,6 @@ if __name__ == "__main__":
     parser.add_argument("--foam-jar", type=Path, help="User's local v190b JAR, private export only")
     parser.add_argument("--ripple-size", type=int, choices=(256,512,1024,2048))
     parser.add_argument("--layer", type=int, default=62)
+    base.foam_options(parser)
     args = parser.parse_args()
     print(export(**vars(args)))

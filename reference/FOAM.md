@@ -1,6 +1,6 @@
 # ID 09 · Classic foam under Bliss
 
-**Classic foam applies to the inspected Java Bliss setup.** The Fabric 26.4 profile has Iris enabled with Bliss 2.1.2, Physics Mod 3.2.8, `oceanRenderer=0`, foam amount 0.8 and opacity 0.5. `OceanWorld.isFftOceanEnabled` selects FFT only at 1. The existing log names Bliss at 23:55:30 and reports successful construction of both ocean programs at 23:55:36 and 23:55:54. Compiling both programs does not identify which one draws. The profile setting selects Classic. The visible intensity has not been measured.
+**Classic foam applies to the inspected Java Bliss setup.** The Fabric 26.4 profile has Iris enabled with Bliss 2.1.2, Physics Mod 3.2.8, `oceanRenderer=0`, foam amount 0.8 and opacity 0.5. `OceanWorld.isFftOceanEnabled` selects FFT only at 1. The existing log names Bliss at 23:55:30 and reports successful construction of both ocean programs at 23:55:36 and 23:55:54. Compiling both programs does not identify which one draws. The profile setting selects Classic. Scene brightness depends on the selected pack.
 
 ## Why the shader pack label is misleading
 
@@ -18,6 +18,12 @@ This branch loads the legacy Classic ocean functions, changes the normal Y coeff
 4. Call `fppClassicFoam` with the texture, original local X/Z, dragged X/Z, water weight, full pixel height, normal Y, unscaled elapsed simulation seconds, the two controls and distance blend. Java passes separate ocean and global clocks. Current colortex22 wave time includes weather and speed and cannot replace the global clock. The volume repeats every 360 global seconds. Use a distance blend of 1 when distant ocean fading is off.
 5. In the actual water draw only, call `fppApplyClassicFoam` after both final color assignments. Pass lightmap RGB sampled per vertex and interpolated. Preserve other translucent materials. Verify the actual 3LR attachment layout and lightmap interpretation before enabling. The adapter uses an RG8 3D texture on the gbuffers pass.
 
-## Verification
+## Controls and verification
 
-[Standalone tests](../tests/foam.cpp) passed clang-cl C++20 /O2 /W4 /WX /fp:strict. Synthetic data verifies RG channel order, three-axis repeat and linear interpolation, the UV drift floor, crest and pattern coverage, opacity, post-clamp distance fade, periodic time and a missing volume. Export 26a compiled in Arke. A separate diagnostic in the same scene read three expected RG8 samples, showed the interpolated lightmap and displayed moving patches of foam at the crests. Normal shading was restored. The local tests/bliss-export.py check compares both loader exports, the no-volume path and a missing asset. Confirm in an isolated comparison with the same weather and camera, amount and opacity individually zero, both controls at profile defaults, and above- and below-surface views.
+Classic, ripple and FFT exporters accept `--foam-amount` and `--foam-opacity` alongside `--foam-jar`. Both sliders in v190b range from 0 to 2 in increments of 0.01. The defaults are 0.8 and 0.5. The FFT amount also sets the strength of new foam in the simulation. Re-export to change values.
+
+The raw 256 × 256 × 16 Classic texture stretched into vertical bands beyond its first tile in Arke 0.1.9. The exporter now pads each face with the opposite edge and adjusts the repeat coordinates to sample the original extent. The private volume is 258 × 258 × 18. [Exporter checks](../tests/bliss-export.py) compare each padded row with the supplied texture, including corners and depth boundaries. Both loaders produced matching files.
+
+On 27 December 2026 a private OpenGL 4.6 comparison on an RTX 2080 Ti evaluated the supplied Classic fragment calculation and the port at 262,144 combinations of coordinates, phase, normal, height and controls. The unpadded repeat comparison produced a peak error of 0.000001014. With clamped sampling and the padded volume the RMS difference was 0.00003184 and peak was 0.001673. Both returned average coverage 0.0177205 across the 16,384 default-control samples. These measure the shader calculation and exclude scene lighting.
+
+In Bedrock at 3440 × 1440, dev.45 with the 46c diagnostic displayed the tiled red and green channels, interpolated light, coverage and ordinary water side by side. Vertical smearing cleared. Coverage was sparse at the shallow platform and formed moving patches farther offshore in a storm. The test does not establish identical final compositing between Java Bliss and 3LR.
