@@ -54,7 +54,7 @@ try {
     if ($LASTEXITCODE) { throw "Ocean mask test compilation failed" }
     & ./build/ocean-mask.exe
     if ($LASTEXITCODE) { throw "Ocean mask tests failed" }
-    foreach ($name in @("ocean-mesh","ocean-tile","rider")) {
+    foreach ($name in @("ocean-mesh","ocean-tile","rider","hullmask")) {
         cl.exe /nologo /std:c++20 /EHsc /O2 /fp:strict /utf-8 /W4 /WX /Iinclude /Isrc "tests/$name.cpp" /Fo:build/ "/Fe:build/$name.exe"
         if ($LASTEXITCODE) { throw "$name test compilation failed" }
         & "./build/$name.exe"
