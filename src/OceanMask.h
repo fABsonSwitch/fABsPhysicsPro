@@ -206,6 +206,11 @@ public:
         auto const* c=find(x,z);
         return c && !(c->flags&Flow) && (c->clearance || (c->flags&Logged));
     }
+    OceanColumn column(int x,int z) const {
+        auto const* c=find(x,z);
+        if(!c) return {};
+        return {c->clearance,bool(c->flags&Flow),bool(c->flags&Logged),c->depth,c->height};
+    }
     int clearance(int x,int z) const {
         auto const* c=find(x,z);
         return c ? int(c->clearance):0;

@@ -43,9 +43,12 @@ void waves(FppWaveApiV1 const* api) {
     ocean::OceanMask mask;
     auto sea=[](int,int,int){return 32;};
     mask.update(0,0,62,8,sea);
+    auto const measured=mask.column(-2,2);
+    assert(measured.clearance==32 && measured.depth==32 && measured.height==32);
+    assert(mask.column(400,400).clearance==0);
     auto state=ocean::initialState;
     auto at=[&](double y){
-        return line::sampleLayer({-1.25,y,2.125},mask,{32},api,state,0,0);
+        return line::sampleLayer({-1.25,y,2.125},mask,measured,api,state,0,0);
     };
     assert(mask.texture(-1.25,2.125)==239.f/255.f);
     // Independent 13-band WaveFunction references at times 0, 1, 4 seconds.

@@ -4,6 +4,7 @@
 #include "WeatherScene.h"
 #include "WindDomain.h"
 #include "client/Effects.h"
+#include "client/CameraWater.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/client/ClientExitLevelEvent.h"
 #include "ll/api/event/world/ClientLevelTickEvent.h"
@@ -128,6 +129,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1),
                     rain, thunder, settings.pack, level.getTime());
         if (!settings.pack.tickClock) ocean.anchorAt(eye.x, eye.z);
+        else updateWaterCamera(*active,eye.x,eye.y,eye.z,settings.pack,ocean.waveState());
     }
     for (auto* actor : level.getRuntimeActorList()) {
         if (!actor || !actor->isAlive()) continue;
@@ -193,7 +195,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     if(camera) publishSurface(weatherScene); else clearSurface();
     contacts.finish();
     if (active) ocean.finish();
-    else { ocean = {}; clearPoses(); }
+    else { ocean = {}; clearPoses(); clearWaterCamera(); }
 }
 
 void resetScene() {
@@ -208,6 +210,7 @@ void resetScene() {
     snowFrame.clear();
     clearSnow();
     ocean = {};
+    clearWaterCamera();
     clearPoses();
 }
 }

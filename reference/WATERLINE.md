@@ -43,3 +43,9 @@ An isolated Windows x64 clang-cl build using C++20, /O2, /W4 and /WX linked test
 At (−1.25, 2.125), anchor (0, 0), layer 62, weight 239/255 rounded to float, ocean height 13 and unit horizontal scale, an independent 13-band calculation yielded −0.31115145135684, +4.10226451834842 and −3.96433473211855 blocks at ocean times 0, 1 and 4 seconds. The v1 samples agreed within 1e−11. At one second, Y 66 is below the unwarped crest even though it is above the warped height. At four seconds, Y 62 is above the trough while the force contact flag remains INSIDE. These are numerical checks, without gameplay or multiplayer confirmation.
 
 For live QA, compare rising and falling crossings with the camera above and below the original plane. Repeat beside a shallow edge, under a ceiling, during a pause and after a shader reload. Compare a fixed block target on foot and while riding, with adjustment off and on, then verify actual server acceptance without increasing reach.
+
+## Bedrock observations, 27 December 2026 UTC
+
+The dev.16 client samples water columns on the simulation tick and checks the actual camera position during fog setup. It leaves lava and powder snow alone. The first test restored the water flags immediately after setupFog and produced a clear view of underwater kelp. In dev.16b the camera flags remained available to later passes. Bedrock recalculated them on the next frame. At 01:16, a fixed camera at Y 62.89 showed underwater fog as a crest passed, then clear air in a trough. At Y 62.67 a trough cleared the view even with both original flags set. These were first-person spectator observations in the isolated world using the generated Bliss 3LR shader.
+
+The optional targeting change has no live sign-off. The native client still uses its normal block selection. The reference calculations do not demonstrate safe reproduction of the engine's solid and liquid hit filters.
