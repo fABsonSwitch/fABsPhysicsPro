@@ -35,7 +35,8 @@ inline double smooth(double n) {
     return n*n*(3-2*n);
 }
 inline double opacity(Type t,double ratio,bool actor) {
-    if(t==Type::Ember || t==Type::Puff) return smooth(ratio*8.)*smooth((1-ratio)*3.);
+    if(t==Type::Ember) return 1.;
+    if(t==Type::Puff) return smooth(ratio*8.)*smooth((1-ratio)*3.);
     double const enter=(flame(t)?.30:.12)/(actor?3.77:1.);
     double const exit=(flame(t)?.70:.32)/(actor?3.55:1.);
     return (flame(t)?.9899:1.)*std::min(smooth(ratio/enter),smooth((1.-ratio)/exit));
@@ -184,6 +185,8 @@ struct FrameSprite {
     Vec center,color;
     double width,height,alpha;
     unsigned tile;
+    // Sample only the two central texels of the ember tile for a square silhouette.
+    double inset() const {return tile==65 ? 15.5 : .5;}
 };
 inline double tone(double x) {
     return std::clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.);
@@ -198,7 +201,7 @@ inline FrameSprite appearance(Particle const& p,Settings const& cfg,double parti
         double const size=.12+.38*ratio;
         return {point,{.32,.31,.30},size,size,.63*alpha,66};
     }
-    double const scale=cfg.fireParticleScale*(p.actor?1.31:1.);
+    double const scale=p.type==Type::Ember?1.:cfg.fireParticleScale*(p.actor?1.31:1.);
     bool const isFlame=flame(p.type);
     if(isFlame) {
         alpha=std::clamp(alpha*(.78+.27*p.fuel),0.,1.);
@@ -214,7 +217,7 @@ inline FrameSprite appearance(Particle const& p,Settings const& cfg,double parti
     double const gain=cfg.fireEmissionPower*(isFlame?.57:.85)*(.55+.45*heat);
     color={tone(color.x*gain),tone(color.y*gain),tone(color.z*gain)};
     unsigned const tile=isFlame?(unsigned(p.phase+35.*age)&63u):(p.type==Type::Ember?65u:64u);
-    return {point,color,p.width*scale,p.height*scale,std::min(.999,alpha),tile};
+    return {point,color,p.width*scale,p.height*scale,p.type==Type::Ember?alpha:std::min(.999,alpha),tile};
 }
 
 class Domain {
@@ -278,7 +281,8 @@ class Domain {
                 src.p+Vec{.35+.3*r(1),.35+.4*r(2),.35+.3*r(3)};
             p.life=float(20+p.seed%40)*.05f;p.noise=r(4);
             p.v=Vec{(r(5)-.5)*.3,.181,(r(6)-.5)*.3};
-            p.width=p.height=.14f;
+            // v190b uses a .14 half-size quad with only 2 of 16 texels lit per axis.
+            p.width=p.height=type==Type::Ember ? 2.f*.14f*2.f/16.f : .14f;
         }
         if(p.actor) p.life*=.66f;
         if(unsigned(type)<4) ++owner.count[unsigned(type)];

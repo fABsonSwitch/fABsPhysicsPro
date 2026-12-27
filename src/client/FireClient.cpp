@@ -304,8 +304,9 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
         right=right.unit();
         auto up=normal.cross(right);
         double const x=32.*(image.tile%8),y=32.*(image.tile/8);
+        double const inset=image.inset();
         particles::Sprite sprite{image.center,right,up,normal,image.color,image.width*.5,image.height*.5,image.alpha,
-            {(x+.5)/256.,(y+.5)/288.},{(x+31.5)/256.,(y+31.5)/288.},{},15,15};
+            {(x+inset)/256.,(y+inset)/288.},{(x+32.-inset)/256.,(y+32.-inset)/288.},{},15,15};
         if(particles::valid(sprite)) batch.faces.push_back(sprite);
     }
     if(batch.faces.empty()) return;

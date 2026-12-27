@@ -6,7 +6,38 @@
 using namespace physics_pro::flames;
 namespace smoke=physics_pro::smoke;
 
+static void checkEmberSprites() {
+    Domain domain;
+    domain.settings.smokeEmberParticlesAmount=1;
+    smoke::Settings air;
+    std::vector<smoke::Vec> const origins(40,smoke::Vec{0,2,0});
+    auto clear=[](smoke::Vec){return false;};
+    domain.tick({},{},air,false,clear,origins);
+    assert(domain.particles().size()==origins.size());
+    int ticks=0;
+    while(!domain.particles().empty() && ticks<61) {
+        for(auto const& particle:domain.particles()) {
+            assert(particle.type==Type::Ember);
+            for(float scale:{.25f,1.f,4.f}) {
+                domain.settings.fireParticleScale=scale;
+                for(double partial:{0.,.5,1.}) {
+                    auto const image=appearance(particle,domain.settings,partial);
+                    assert(image.tile==65 && image.inset()==15.5);
+                    assert(std::abs(image.width-.035)<1.e-7 && image.width==image.height);
+                    assert(image.alpha==1.);
+                }
+            }
+        }
+        domain.tick({},{},air,false,clear);
+        ++ticks;
+        if(ticks<20) assert(domain.particles().size()==origins.size());
+    }
+    assert(domain.particles().empty() && ticks<=60);
+    std::cout<<"40 smoke embers checked through expiry at three flame scales\n";
+}
+
 int main() {
+    checkEmberSprites();
     Settings cfg;
     assert(cfg.valid() && cfg.limit()==4096 && cfg.fireParticleLimit==100000 && cfg.burnsBodies());
     cfg.fireParticleLimit=0;
@@ -54,7 +85,7 @@ int main() {
     auto p=world.particles().front();
     assert(p.p.y>p.old.y && p.speed>=.54 && p.speed<=.9 && p.life>=1.5 && p.life<=2);
     auto sprite=appearance(p,world.settings,.5);
-    assert(sprite.alpha>0 && sprite.tile<64 && sprite.color.x>sprite.color.z);
+    assert(sprite.alpha>0 && sprite.tile<64 && sprite.inset()==.5 && sprite.color.x>sprite.color.z);
     assert(std::abs(sprite.center.y-(p.old.y+p.p.y)*.5)<1.e-7);
     auto tuned=world.settings;
     tuned.fireOpacityPower=3;
