@@ -1,13 +1,16 @@
 #include "BoatRegistry.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisAudio.h"
+#include "client/BlockDebrisGrabInput.h"
+#include "client/BlockDebrisWindClient.h"
 #include "client/WeatherParticles.h"
 #include "BlockDebrisWater.h"
 #include "client/BlockDebrisMiningClient.h"
 #include "client/BlockDebrisRender.h"
 #include "BoatWater.h"
 #include "OceanTessellator.h"
-#include "SnowTracks.h"
+#include "client/SnowReader.h"
+#include "ll/api/event/world/BlockChangedEvent.h"
 #include "WeatherScene.h"
 #include "client/RippleEmitter.h"
 #include "client/BlastSpray.h"
@@ -15,6 +18,8 @@
 #include "WindDomain.h"
 #include "WindAudio.h"
 #include "SnowRenderer.h"
+#include "SnowCameraClip.h"
+#include "SnowModulation.h"
 #include "PrecipitationGate.h"
 #include "client/Effects.h"
 #include "client/CameraWater.h"
@@ -59,6 +64,31 @@ WeatherBudget weatherBudget;
 WeatherScene weatherScene;
 WindDomain field;
 SnowTracks tracks;
+snow_terrain::SnowModulation snowDensity{0};
+ll::event::ListenerPtr snowEdits;
+struct SnowChanges {
+    std::mutex guard;
+    std::vector<std::pair<uintptr_t,SnowKey>> edits;
+    bool overflow{};
+    void changed(ll::event::BlockChangedEvent const& event) {
+        if(event.layer()!=0 || !event.blockSource().getLevel().isClientSide()) return;
+        if(!snow_terrain::snowCandidate(event.previousBlock().getTypeName(),true) &&
+           !snow_terrain::snowCandidate(event.newBlock().getTypeName(),true)) return;
+        invalidateSnowHalo();
+        auto const& p=event.pos();
+        auto id=reinterpret_cast<uintptr_t>(&event.blockSource().getDimension());
+        std::lock_guard lock(guard);
+        if(edits.size()<2048) edits.emplace_back(id,SnowKey{p.x,p.y,p.z});
+        else overflow=true;
+    }
+    void apply(uintptr_t id) {
+        std::lock_guard lock(guard);
+        if(overflow) { tracks={}; clearSnow(); }
+        for(auto const& [world,key]:edits) if(world==id) tracks.invalidate(key);
+        edits.clear();
+        overflow=false;
+    }
+} snowChanges;
 std::vector<FppSnowBlockV1> snowFrame;
 Vector vector(Vec3 const& v) { return {v.x, v.y, v.z}; }
 Vec3 native(Vector v) { return {float(v.x), float(v.y), float(v.z)}; }
@@ -72,7 +102,9 @@ uint64_t markerSequence{},sentMarkers{};
 uint64_t blastDrops{},blastGenerated{};
 uint64_t droplets{},collisions{},unavailablePaths{};
 debris::Client blocksClient;
-debris::sound::ClientFeedback blockAudio;
+debris::grab::WithGrab<debris::sound::ClientFeedback> blockAudio;
+debris::grab::GrabInput grabInput;
+uint64_t windApplied{},windSheltered{},windUnavailable{},windLimited{},windWoken{};
 struct SplashAudioStats {
     unsigned requests{},muted{},outOfRange{},delayed{},started{},failed{};
 };
@@ -229,17 +261,11 @@ struct BedrockWater {
 void finishSnow(Dimension& dimension) {
     auto& blocks=dimension.getBlockSourceFromMainChunkSource();
     int const bottom=blocks.getMinHeight(), top=blocks.getMaxHeight();
-    tracks.finish([&](SnowKey const& key) {
+    tracks.finish([&](SnowKey const& key)->snow_terrain::SnowSample {
         BlockPos const p{key[0],key[1],key[2]};
-        if (key[1]<bottom || key[1]>=top || !blocks.hasChunksAt(p,0,false)) return 0;
-        auto const& block=blocks.getBlock(p);
-        auto const& name=block.getTypeName();
-        if(name=="minecraft:snow" || name=="snow" || name=="minecraft:powder_snow" || name=="powder_snow") return 8;
-        if(name!="minecraft:snow_layer" && name!="snow_layer") return 0;
-        AABB buffer{};
-        auto const& shape=block.getBlockType().getVisualShape(block,buffer);
-        return layerCount(shape.max.y-shape.min.y);
-    });
+        if(key[1]<bottom || key[1]>=top || !blocks.hasChunksAt(p,0,false)) return {};
+        return snow_terrain::readSnow(blocks,p,blocks.getBlock(p),settings.appearance.grassSnowy);
+    },true);
 }
 
 void movementRipples(Actor& actor, bool boat, bool airborne, Vector const* recovered=nullptr) {
@@ -271,6 +297,10 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             ll::mod::NativeMod::current()->getLogger().warn("Ocean targeting unavailable for this client");
     }
     if(settings.pack.tickClock) updateBoatMasks();
+    if(camera && settings.renderSnow && settings.snow.snowPhysics)
+        startSnowCameraClip(level,{settings.snow.snowQuality,settings.appearance.snowType==0,
+            settings.appearance.snowSmoothShading,settings.appearance.grassSnowy,
+            settings.appearance.snowThickness,settings.appearance.snowLOD2},true,&snowDensity);
     auto* dimensionHere=camera ? &camera->getDimension() : nullptr;
     advanceSplashAudio(reinterpret_cast<std::uintptr_t>(dimensionHere));
     if(weatherScene.begin(reinterpret_cast<uintptr_t>(dimensionHere))) weatherBudget={};
@@ -279,6 +309,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         settings.pack.tickClock && settings.oceanPhysics && settings.oceanTessellation,
         settings.oceanTessellationDistance);
     auto* snowDimension = snowEnabled && camera ? &camera->getDimension() : nullptr;
+    if(snowEnabled) snowChanges.apply(reinterpret_cast<uintptr_t>(snowDimension));
     bool const sampleSnow=snowEnabled && tracks.begin(reinterpret_cast<uintptr_t>(snowDimension),eye,settings.snow);
     if (snowEnabled && !sampleSnow && tracks.collect(snowFrame)) publishSnow(snowFrame);
     if (camera && (settings.weather.weatherParticles || settings.weather.windPhysics || settings.windVolume>0.f)) {
@@ -316,13 +347,20 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         auto* local=client ? client->getLocalPlayer() : nullptr;
         if(local && &local->getLevel()==&level) {
             blockAudio.begin(settings.blocks->soundVolume);
+            grabInput.sample(*local,blockAudio.joint,blocksClient.world.bodies());
+            debris::wind::Tick blockStep(*local,dimensionHere,settings.weather,field,blockAudio);
             auto stats=blocksClient.tick(*local,*settings.blocks,[&](debris::Impact hit) {
                 if(!settings.oceanPhysics || !dimensionHere || &local->getDimension()!=dimensionHere) return;
                 auto e=debris::waterEntry(hit,blocksClient.world.bodies(),settings.surface.oceanRipples,particlesEnabled);
                 if(e.ripple) weatherScene.addImpulse(*e.ripple);
                 if(e.splash.count) scheduleSplash(ImpactKind::Entry,e.splash,e.position,0.,eye);
                 if(e.spray) blockSpray.push_back(e);
-            },&blockAudio);
+            },&blockStep);
+            windApplied+=blockStep.stats.applied;
+            windSheltered+=blockStep.stats.sheltered;
+            windUnavailable+=blockStep.stats.unavailable;
+            windLimited+=blockStep.stats.limited;
+            windWoken+=blockStep.stats.woken;
             blockEvents+=stats.observed;
             droppedEvents+=stats.dropped;
             fragments+=stats.spawn.spawned;
@@ -343,7 +381,10 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             for(size_t i=0;i<m.faces.size();++i) miningTotals.faces[i]+=m.faces[i];
             debris::publishRender(*local,blocksClient.world.bodies(),settings.blocks.get(),
                                   settings.pack.tickClock && settings.pack.triangles);
-        } else debris::clearRender();
+        } else {
+            grabInput.reset(blockAudio.joint);
+            debris::clearRender();
+        }
     }
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
                    settings.pack.tickClock && settings.pack.liquid);
@@ -452,7 +493,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if (sampleSnow && (actor->hasCategory(ActorCategory::Mob) || actor->isPlayer()) &&
             &actor->getDimension()==snowDimension && !(actor->isPlayer() && actor->isSpectator())) {
             auto const& box=actor->getAABB();
-            tracks.consider({vector(box.min),vector(box.max),actor->getInterpolatedBodyYaw(1.0f),actor->isPlayer()});
+            tracks.consider({vector(box.min),vector(box.max),actor->getInterpolatedBodyYaw(1.0f),actor->isPlayer()},vector(actor->getFeetPos()));
         }
         if (!settings.oceanPhysics && !settings.debris.sprintingPhysicsParticles) continue;
         bool const wet = actor->isInWater();
@@ -557,8 +598,21 @@ void resetScene() {
             stats.frames,stats.replaced,stats.missingPack,stats.suppressed);
     }
     if (settings.renderSnow) {
+        auto const metrics=snowCameraClipStats();
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Snow camera ticks {} entities {} apis {} global {} installed {} failed {} calls {} owned {} other {} perspective {} third {} local {} eligible {} blocked {} complete {} hits {} shorter {} adjusted {} errors {} vanilla {} distance {}",
+            metrics.ticks,metrics.cameraEntities,metrics.entityApis,metrics.globalApis,metrics.installed,metrics.failed,
+            metrics.calls,metrics.owned,metrics.otherThread,metrics.perspective,metrics.thirdPerson,metrics.localTarget,
+            metrics.eligible,metrics.blocked,metrics.complete,metrics.hits,metrics.shorter,metrics.adjusted,metrics.errors,
+            metrics.vanillaDistance,metrics.snowDistance);
+        stopSnowCameraClip();
         updateSnowRenderer(nullptr,{});
         auto const s = snowRendererStats();
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Snow neighbor samples {} unique reads {}",s.haloLookups,s.haloMisses);
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Snow detail blocks {} {} {} {}, reduced {} {} {}, sections closer {} farther {}",
+            s.samples[0],s.samples[1],s.samples[2],s.samples[3],s.reduced[1],s.reduced[2],s.reduced[3],s.closer,s.farther);
         ll::mod::NativeMod::current()->getLogger().info(
             "Snow mesh - {} seen, {} replaced, skipped layout {} shape {} data {}, {} regions, mode {} vertices {} count {} indices {} metadata {}",
             s.seen,s.replaced,s.layoutSkipped,s.shapeSkipped,s.dataSkipped,s.regions,
@@ -620,6 +674,19 @@ void resetScene() {
     if(s.crossings) ll::mod::NativeMod::current()->getLogger().info(
         "Block audio contacts {} lookups {} started {} missing {} limited {} unavailable {}",
         s.crossings,s.lookups,s.played,s.missing,s.limited,s.unavailable);
+    if(windApplied || windSheltered || windUnavailable)
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Debris wind applied {} sheltered {} unavailable {} limited {} woken {}",
+            windApplied,windSheltered,windUnavailable,windLimited,windWoken);
+    windApplied=windSheltered=windUnavailable=windLimited=windWoken=0;
+    ll::mod::NativeMod::current()->getLogger().info(
+        "Grab input {} taps {} rejected player {} actor {} view {} no bodies {}",
+        grabInput.grip.presses,grabInput.grip.taps,grabInput.grip.rejectedPlayer,grabInput.grip.rejectedActor,
+        grabInput.grip.rejectedView,grabInput.grip.noBodies);
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Debris grabs {} missed {} cancelled {} reads {}",grabInput.grip.picked,
+            grabInput.grip.missed,grabInput.grip.cancelled,grabInput.grip.reads);
+    grabInput.reset(blockAudio.joint);
     blockAudio.reset();
     blockAudio.stats={};
     if(splashAudio.requests) ll::mod::NativeMod::current()->getLogger().info(
@@ -646,6 +713,7 @@ void resetScene() {
     field = {};
     clearWind();
     clearSurface();
+    snowChanges.apply(0);
     tracks = {};
     snowFrame.clear();
     clearSnow();
@@ -657,6 +725,8 @@ void resetScene() {
 
 bool startEffects(ClientEffects config) {
     settings = config;
+    if(settings.renderSnow && settings.snow.snowPhysics)
+        snowDensity=snow_terrain::SnowModulation(settings.snow.snowQuality==0 ? 2 : 4);
     auto& bus = ll::event::EventBus::getInstance();
     if (!exitSubscription)
         exitSubscription = bus.emplaceListener<ll::event::ClientExitLevelEvent>(
@@ -667,14 +737,22 @@ bool startEffects(ClientEffects config) {
     if (subscription && config.replaceStockPrecipitation && config.surface.nativePrecipitation &&
         config.weather.weatherParticles && !enablePrecipitationGate())
         ll::mod::NativeMod::current()->getLogger().warn("Stock precipitation layer remains active");
+    if(subscription && config.snow.snowPhysics && config.snow.snowTracks && !snowEdits) {
+        snowEdits=bus.emplaceListener<ll::event::BlockChangedEvent>(
+            [](ll::event::BlockChangedEvent const& event){snowChanges.changed(event);});
+        if(!snowEdits) ll::mod::NativeMod::current()->getLogger().warn("Snow changes use periodic checks");
+    }
     if (subscription && config.renderSnow && config.snow.snowPhysics &&
-        !enableSnowRenderer({config.snow.snowQuality}))
+        !enableSnowRenderer({config.snow.snowQuality,config.appearance.snowType==0,config.appearance.snowSmoothShading,
+                             config.appearance.grassSnowy,config.appearance.snowThickness,config.appearance.snowLOD2}))
         ll::mod::NativeMod::current()->getLogger().warn("Snow mesh unavailable on this client");
     weatherRenderer=subscription && config.replaceStockPrecipitation && config.surface.nativePrecipitation &&
         config.weather.weatherParticles && debris::enableRender(debris::RenderMode::Atlas);
     if(subscription && config.blocks) {
         config.blocks->apply(blocksClient.world.config);
         blocksActive=blocksClient.enable() && (weatherRenderer || debris::enableRender(debris::RenderMode::Atlas));
+        if(blocksActive && !grabInput.enable(config.blocks->grabKeyCode))
+            ll::mod::NativeMod::current()->getLogger().warn("Debris grab binding unavailable");
         if(!blocksActive) {
             blocksClient.disable();
             ll::mod::NativeMod::current()->getLogger().warn("Block rendering unavailable");
@@ -686,10 +764,14 @@ bool startEffects(ClientEffects config) {
 }
 
 bool stopEffects() {
+    if(!stopSnowCameraClip()) return false;
+    if(!grabInput.disable(blockAudio.joint)) return false;
     if(!debris::disableRender() || !blocksClient.disable()) return false;
     blocksActive=weatherRenderer=false;
     if(!liquid::stop() || !disableWaterPick() || !disablePrecipitationGate() || !disableSnowRenderer()) return false;
     auto& bus = ll::event::EventBus::getInstance();
+    if(snowEdits && !bus.removeListener(snowEdits)) return false;
+    snowEdits.reset();
     if (subscription && !bus.removeListener(subscription)) return false;
     subscription.reset();
     if (exitSubscription && !bus.removeListener(exitSubscription)) return false;

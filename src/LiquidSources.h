@@ -57,9 +57,11 @@ public:
         return true;
     }
     Toggle input(bool useDown,bool screenOpen,bool sneaking,bool stick,std::optional<Hit> hit,
-                 Vector eye,Vector forward) {
+                 Vector eye,Vector forward,bool physicalPress=false) {
         if(!useDown) {held=false;return {};}
-        if(held || screenOpen) return {};
+        // A captured down after a physical release is a new edge even if
+        // the previous level tick also sampled the button as down.
+        if((held && !physicalPress) || screenOpen) return {};
         held=true;
         if(!sneaking || !stick) return {};
         if(!hit) {

@@ -1,5 +1,6 @@
 #pragma once
 #include "BlockDebrisRules.h"
+#include "BlockDebrisGrabKey.h"
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -37,6 +38,7 @@ inline Json defaults() {
     add(1,"vanish",2,.5,1);
     add(2,"bounce",3,.6,0);
     return {{"format",schema},{"aliases",Json::object()},{"client",client},
+            {"input",{{"grabKeyCode",0}}},
             {"blocks",{{"customizedBlocks",Json::array()}}},
             {"animations",{{"customizedAnimations",animations}}}};
 }
@@ -108,6 +110,14 @@ inline RuleBook parse(Json const& data) {
     check(blocks.is_array() && blocks.size()<=65536,"customizedBlocks");
     check(animations.is_array() && animations.size()<=4096,"customizedAnimations");
     RuleBook book;
+    if(data.contains("input")) {
+        auto const& input=data.at("input");
+        check(input.is_object(),"input");
+        if(input.contains("grabKeyCode")) {
+            book.grabKeyCode=int(integer(input.at("grabKeyCode"),0,254,"input.grabKeyCode"));
+            check(grab::validKey(book.grabKeyCode),"input.grabKeyCode");
+        }
+    }
     auto primary=parseRule(client.at("blockSettings"),true);
     book.settings.main=primary.rule;
     book.mainAnimation=primary.animation;
@@ -151,6 +161,7 @@ inline Json fromJava(Path const& directory) {
     for(auto key:keys) client[key]=source.at(key);
     if(source.contains("soundVolume")) client["soundVolume"]=source.at("soundVolume");
     Json value={{"format",schema},{"client",std::move(client)},{"aliases",Json::object()},
+                {"input",{{"grabKeyCode",0}}},
                 {"blocks",read(directory/blocksName)},{"animations",read(directory/animationsName)}};
     (void)parse(value);
     return value;

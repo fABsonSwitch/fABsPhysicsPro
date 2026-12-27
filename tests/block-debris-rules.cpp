@@ -26,6 +26,21 @@ static Json fixture() {
 }
 int main(int argc,char** argv) {
     auto defaults=cfg::parse(cfg::defaults());
+    assert(defaults.grabKeyCode==0 && cfg::parse(fixture()).grabKeyCode==0);
+    auto binding=fixture();
+    binding["input"]=Json::object();
+    assert(cfg::parse(binding).grabKeyCode==0);
+    for(int code:{0,8,71,112,254}) {
+        binding["input"]["grabKeyCode"]=code;
+        assert(cfg::parse(binding).grabKeyCode==code);
+    }
+    for(auto const& code:Json::array({-1,1,6,7,27,255,0.5,"71",false,nullptr,
+                                     std::numeric_limits<uint64_t>::max()})) {
+        binding["input"]["grabKeyCode"]=code;
+        rejects([&]{(void)cfg::parse(binding);});
+    }
+    binding["input"]=71;
+    rejects([&]{(void)cfg::parse(binding);});
     assert(defaults.soundVolume==1 && cfg::parse(fixture()).soundVolume==1);
     auto sound=fixture();
     for(double volume:{0.,.01,.75,1.,2.}) {
@@ -109,6 +124,7 @@ int main(int argc,char** argv) {
         cfg::importJava(source,native);
         auto path=native/cfg::nativeName;
         auto actual=cfg::load(path);
+        assert(actual.grabKeyCode==0);
         assert(close(actual.soundVolume,cfg::read(source/cfg::clientName).value("soundVolume",1.)));
         cfg::exportJava(path,source,exported);
         for(auto name:{cfg::clientName,cfg::blocksName,cfg::animationsName})

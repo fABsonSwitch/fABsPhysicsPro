@@ -1,4 +1,5 @@
 #include "client/LiquidRuntime.h"
+#include "LiquidUse.h"
 #include "client/ClientLiquidRender.h"
 #include "LiquidSinkRipples.h"
 #include "WeatherScene.h"
@@ -7,6 +8,7 @@
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/input/ClientInputHandler.h"
+#include "mc/deps/input/MouseAction.h"
 #include "mc/client/game/IMinecraftGame.h"
 #include "mc/client/particlesystem/particle/ParticleEffectGroup.h"
 #include "mc/util/MolangVariableMap.h"
@@ -26,10 +28,11 @@ uint64_t generated{},drawn{},sounds{},contacts{},retired{},actions{};
 float volume{},baseRadius{};
 ClientLiquidRender surface;
 uint64_t markers{},hookUses{},heldTicks{};
-bool wasOpen{};
 ll::event::ListenerPtr click;
-std::atomic_bool mouseHeld{},mousePressed{},interactive{};
+LiquidUse useInput;
+static_assert(MouseAction::ActionRight==2 && MouseAction::DataUp==0 && MouseAction::DataDown==1);
 uint64_t clicks{},liveFrames{};
+uint64_t crouched{},withStick{},duplicates{},cancelled{},overflow{};
 double solveTotal{},drawTotal{},maxFrame{};
 using Clock=std::chrono::steady_clock;
 double elapsedMs(Clock::time_point a,Clock::time_point b) {
@@ -88,6 +91,8 @@ void draw(Level& level,LocalPlayer& player,ClientSimulation& active) {
 
 bool start(Settings const& cfg) {
     sim.reset();
+    useInput.clear();
+    requested=0;
     if(!cfg.liquidPhysics) return true;
     baseRadius=cfg.liquidComputeParticleSize;
     auto config=clientDefaults();
@@ -101,21 +106,21 @@ bool start(Settings const& cfg) {
     config.shrink=cfg.liquidComputeShrinkTime;
     volume=cfg.liquidComputeSoundVolume;
     sim=std::make_unique<ClientSimulation>(config);
-    if(!click && cfg.quickUseMouseButton) {
+    bool const capture=useMouseButton(cfg.quickUseMouseButton);
+    if(!click && capture) {
         click=ll::event::EventBus::getInstance().emplaceListener<ll::event::MouseInputEvent>(
             [button=cfg.quickUseMouseButton](ll::event::MouseInputEvent& event) {
                 if(event.actionButtonId()!=button) return;
-                if(!event.buttonData()) {mouseHeld=false;return;}
-                if(!event.isCancelled() && interactive && !mouseHeld.exchange(true)) mousePressed=true;
-            });
+                useInput.event(event.buttonData(),event.isCancelled());
+            },ll::event::EventPriority::Lowest);
     }
     if(!placedHook) placedHook=UseBlock::hook()>=0;
     if(!airHook) airHook=UseAir::hook()>=0;
-    return placedHook && airHook && (!cfg.quickUseMouseButton || click);
+    return placedHook && airHook && (!capture || click);
 }
 void reset() {
     requested=0;
-    interactive=mousePressed=mouseHeld=false;
+    useInput.clear();
     if(sim) sim->clear();
     if(actions || generated)
         ll::mod::NativeMod::current()->getLogger().info(
@@ -127,13 +132,19 @@ void reset() {
     if(liveFrames) ll::mod::NativeMod::current()->getLogger().info(
         "Liquid clicks {} live ticks {} solver {:.2f} ms draw {:.2f} ms max {:.2f} ms",clicks,liveFrames,
         solveTotal/liveFrames,drawTotal/liveFrames,maxFrame);
+    if(clicks || duplicates || cancelled || overflow || hookUses)
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Liquid input edges {} crouched {} stick {} repeated {} cancelled {} overflow {} native {} held {}",
+            clicks,crouched,withStick,duplicates,cancelled,overflow,hookUses,heldTicks);
     clicks=liveFrames=0;
     solveTotal=drawTotal=maxFrame=0;
     markers=hookUses=heldTicks=0;
     actions=generated=drawn=retired=contacts=sounds=0;
-    wasOpen=false;
+    crouched=withStick=duplicates=cancelled=overflow=0;
 }
 bool stop() {
+    useInput.clear();
+    requested=0;
     if(click && !ll::event::EventBus::getInstance().removeListener(click)) return false;
     click.reset();
     if(placedHook && !UseBlock::unhook()) return false;
@@ -148,25 +159,27 @@ void update(Level& level,WeatherScene& scene,bool ripples,bool shading) {
     auto* player=client?client->getLocalPlayer():nullptr;
     auto const pending=requested.exchange(0);
     if(!player || &player->getLevel()!=&level) {
-        interactive=mousePressed=mouseHeld=false;
+        useInput.clear();
         return;
     }
     bool const open=!client->isInGameInputEnabled() || player->isSpectator();
     auto* input=client->getInput();
-    interactive=!open && player->isSneaking();
-    if(!interactive) mouseHeld=false;
-    bool const press=mousePressed.exchange(false);
-    clicks+=press;
-    bool const held=mouseHeld || (input && input->mInteractActive);
-    heldTicks+=held;
-    hookUses+=pending==reinterpret_cast<uintptr_t>(player);
-    bool const use=press || held || pending==reinterpret_cast<uintptr_t>(player);
+    auto const owner=reinterpret_cast<uintptr_t>(player);
+    auto const use=useInput.sample(owner,reinterpret_cast<uintptr_t>(&player->getDimension()),!open,
+                                   input && input->mInteractActive,pending==owner);
+    clicks+=use.presses;
+    heldTicks+=use.held && !use.blocked;
+    hookUses+=pending==owner;
+    duplicates+=use.duplicates;
+    cancelled+=use.cancelled;
+    overflow+=use.overflow;
     Sink sink{scene,ripples};
     auto const start=Clock::now();
-    auto const result=sim->tick(*player,use,open || (held && wasOpen),volume,sink);
-    wasOpen=open;
+    auto const result=sim->tick(*player,use.down,use.blocked,volume,sink,use.presses);
+    if(result.crouching) crouched+=use.presses;
+    if(result.hasStick) withStick+=use.presses;
     if(result.toggle!=Change::None) {
-        ++actions;
+        actions+=result.changes;
         ll::mod::NativeMod::current()->getLogger().info("Active liquid sources {}",result.sources);
     }
     contacts+=result.water+result.magma;

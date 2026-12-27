@@ -2,6 +2,7 @@
 #include "BlockDebrisMesh.h"
 #include <optional>
 #include <span>
+#include <string_view>
 
 namespace physics_pro::debris::sound {
 // The solver must report the first crossing of this force threshold.
@@ -14,6 +15,17 @@ struct Material {
     float volume=1.f;
     bool hit=true;
 };
+// Java 26.4's sound set gain is separate from the native event's gain.
+// Preserve ordinary pack lookups for custom namespaces.
+constexpr Material blockMaterial(uint64_t key,std::string_view id) {
+    if(id.starts_with("minecraft:")) id.remove_prefix(10);
+    if(id=="anvil" || id=="chipped_anvil" || id=="damaged_anvil" || id=="bell")
+        return {key,.3f,true};
+    if(id=="cactus_flower" || id=="dried_ghast" || id=="red_shrub" ||
+       id=="resin_clump" || id=="resin_block" || id=="shelf_mushroom")
+        return {key,1.f,false};
+    return {key};
+}
 struct Source {
     std::optional<Material> sound;
     uint64_t last{};

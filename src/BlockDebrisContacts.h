@@ -8,7 +8,7 @@ namespace physics_pro::debris::sound {
 // between callbacks. Backend::hit supplies an optional event name. An empty
 // string denotes a known set with no hit event, distinct from an unknown set.
 struct SoundStats {
-    uint64_t crossings{},lookups{},played{},missing{},limited{},unavailable{};
+    uint64_t crossings{},lookups{},played{},missing{},limited{},unavailable{},silent{};
 };
 template<class Backend>
 class Feedback : public StepEvents {
@@ -46,14 +46,24 @@ public:
         ++stats.crossings;
         if(busy || volume==0 || impulse.sq()<=.00002) return;
         std::optional<std::string> name;
+        bool silent=false;
         auto source=[&](Body* body) {
             Source s;
             if(!body) return s;
             s.last=body->lastSoundNs;
-            if(!name && now>s.last && now-s.last>cooldownNs) {
+            if(!silent && !name && now>s.last && now-s.last>cooldownNs) {
+                auto material=blockMaterial(body->id,body->name);
+                if(!material.hit) {
+                    silent=true;
+                    s.sound=material;
+                    return s;
+                }
                 ++stats.lookups;
                 name=backend.hit(*body);
-                if(name) s.sound=Material{body->id,1.f,!name->empty()};
+                if(name) {
+                    material.hit=!name->empty();
+                    s.sound=material;
+                }
             }
             return s;
         };
@@ -63,7 +73,9 @@ public:
         Vec const offset{std::floor(p.x),std::floor(p.y),std::floor(p.z)};
         Point const point{impulse,p-offset};
         auto cue=callback.contact(true,{&point,1},&first,b?&second:nullptr,now,volume,float(pitch.unit()),offset);
-        if(first.last!=a.lastSoundNs && (!name || name->empty())) ++stats.missing;
+        if(silent) ++stats.silent;
+        else if((first.last!=a.lastSoundNs || (b && second.last!=b->lastSoundNs)) &&
+                (!name || name->empty())) ++stats.missing;
         a.lastSoundNs=first.last;
         if(b) b->lastSoundNs=second.last;
         if(cue && name) {

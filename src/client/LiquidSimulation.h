@@ -1,5 +1,6 @@
 #pragma once
 #include "LiquidSolver.h"
+#include "LiquidUse.h"
 #include "client/LiquidAudio.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/world/item/ItemStack.h"
@@ -13,6 +14,8 @@
 namespace physics_pro::liquid {
 struct ClientStep {
     Change toggle{};
+    unsigned changes{};
+    bool crouching{},hasStick{};
     unsigned generated{},water{},magma{},missing{},retired{},expired{},sounds{},reads{};
     size_t live{},sources{};
 };
@@ -95,7 +98,8 @@ public:
     // Caller supplies the actual use action and UI gate. This helper never
     // changes inventory, consumes the original input or modifies a block.
     template<class Sink>
-    ClientStep tick(LocalPlayer& player,bool useDown,bool screenOpen,float volume,Sink&& sink) {
+    ClientStep tick(LocalPlayer& player,bool useDown,bool screenOpen,float volume,Sink&& sink,
+                    unsigned physicalPresses=0) {
         auto& level=player.getLevel();
         auto& dim=player.getDimension();
         auto const id=reinterpret_cast<uintptr_t>(&dim);
@@ -103,12 +107,21 @@ public:
         audio.levelTick(id);
         ClientStep result;
         auto const eye=toVector(player.getEyePos());
-        bool const check=useDown && !screenOpen && player.isSneaking();
-        auto const action=sources.input(useDown,screenOpen,check,
-            check && (stick(player.getSelectedItem()) || stick(player.getOffhandSlot())),
-            check ? target(level) : std::nullopt,eye,check ? toVector(player.getViewVector(1.f)) : Vector{});
-        if(action.change==Change::Removed) audio.flow.remove(action.key);
-        result.toggle=action.change;
+        result.crouching=useDown && !screenOpen && player.isSneaking();
+        result.hasStick=result.crouching && (stick(player.getSelectedItem()) || stick(player.getOffhandSlot()));
+        auto const hit=result.hasStick ? target(level) : std::nullopt;
+        auto const forward=result.hasStick ? toVector(player.getViewVector(1.f)) : Vector{};
+        // Multiple captured clicks share the current level hit. Native use
+        // signals fill in missing mouse input, never add a second action.
+        for(unsigned i=0;i<std::clamp(physicalPresses,1u,LiquidUse::limit);++i) {
+            auto const action=sources.input(useDown,screenOpen,result.crouching,result.hasStick,
+                                            hit,eye,forward,physicalPresses!=0);
+            if(action.change==Change::Removed) audio.flow.remove(action.key);
+            if(action.change!=Change::None) {
+                result.toggle=action.change;
+                ++result.changes;
+            }
+        }
         result.sources=sources.active().size();
         if(!result.sources && solver.data().empty()) {
             audio.step(Backend::Ready,eye,volume,.05f);

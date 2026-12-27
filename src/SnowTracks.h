@@ -1,5 +1,6 @@
 #pragma once
 #include "SnowApi.h"
+#include "SnowEligibility.h"
 #include "SnowSettings.h"
 #include "Wake.h"
 #include <algorithm>
@@ -61,7 +62,14 @@ class SnowTracks {
     uintptr_t level = 0;
     int n = 2;
     std::vector<SnowBody> bodies;
-    std::map<SnowKey,FppSnowBlockV1> blocks;
+    struct Track {
+        FppSnowBlockV1 block;
+        snow_terrain::SnowKind kind;
+        bool matches(snow_terrain::SnowSample sample) const {
+            return block.layers==sample.layers && kind==sample.kind;
+        }
+    };
+    std::map<SnowKey,Track> blocks;
     SnowKey cursor{};
     bool dirty = false;
     bool tick = false;
@@ -76,7 +84,8 @@ class SnowTracks {
         // Prune blocks outside the rotated box plus a one-voxel transition region.
         double const xPad=std::abs(shape.cosine)*shape.half.x+std::abs(shape.sine)*shape.half.z;
         double const zPad=std::abs(shape.cosine)*shape.half.z+std::abs(shape.sine)*shape.half.x;
-        auto lower=[&](double p,double pad){return int(std::ceil((p-pad-shape.radius-1.)/n))-1;};
+        // The last voxel in a block is at key*n+n-1.
+        auto lower=[&](double p,double pad){return int(std::ceil((p-pad-shape.radius)/n))-1;};
         auto upper=[&](double p,double pad){return int(std::floor((p+pad+shape.radius+1.)/n));};
         int const xEnd=upper(shape.center.x,xPad), yEnd=upper(shape.center.y,shape.half.y), zEnd=upper(shape.center.z,zPad);
         for(int x=lower(shape.center.x,xPad); x<=xEnd; ++x)
@@ -85,11 +94,12 @@ class SnowTracks {
             if (!budget) return;
             --budget;
             SnowKey const key{x,y,z};
-            int const layers=read(key);
+            snow_terrain::SnowSample const sample=read(key);
+            int const layers=sample.layers;
             if(layers<1 || layers>8) {erase(key);continue;}
             auto i=blocks.find(key);
-            if(i!=blocks.end() && i->second.layers!=layers) {erase(key);i=blocks.end();}
-            auto current=i==blocks.end()?snowBlock(key,layers,n):i->second;
+            if(i!=blocks.end() && !i->second.matches(sample)) {erase(key);i=blocks.end();}
+            auto current=i==blocks.end()?snowBlock(key,layers,n):i->second.block;
             bool changed=false;
             for(int j=0;j<n*n*n;++j) {
                 if(current.density[j]<=-127) continue;
@@ -105,7 +115,7 @@ class SnowTracks {
                 auto const victim=blocks.upper_bound(cursor);
                 blocks.erase(victim==blocks.end()?blocks.begin():victim);
             }
-            blocks.insert_or_assign(key,current);
+            blocks.insert_or_assign(key,Track{current,sample.kind});
             dirty=true;
         }
     }
@@ -130,11 +140,14 @@ public:
         return !tick;
     }
 
-    void consider(SnowBody b) {
-        if(!validPosition(b.low) || !validPosition(b.high) || !std::isfinite(b.yaw) ||
+    // Level thread only. Call for actual edits, including removal and replacement
+    // by the same kind of snow between two polls. The next collect publishes it.
+    void invalidate(SnowKey const& key) {erase(key);}
+
+    void consider(SnowBody b,Vector actorPosition) {
+        if(!validPosition(actorPosition) || !validPosition(b.low) || !validPosition(b.high) || !std::isfinite(b.yaw) ||
            b.low.x>=b.high.x || b.low.y>=b.high.y || b.low.z>=b.high.z) return;
-        Vector const feet{(b.low.x+b.high.x)*0.5,b.low.y,(b.low.z+b.high.z)*0.5};
-        if (distance2(feet,eye)>3*config.snowTrackDistance*config.snowTrackDistance) return;
+        if (distance2(actorPosition,eye)>3*config.snowTrackDistance*config.snowTrackDistance) return;
         b.distance=distance2(RoundBox(b,n).center,{eye.x*n,eye.y*n,eye.z*n});
         auto const at=std::upper_bound(bodies.begin(),bodies.end(),b.distance,
             [](double d,SnowBody const& item){return d<item.distance;});
@@ -143,20 +156,31 @@ public:
         if(bodies.size()>size_t(config.snowTrackEntities)) bodies.pop_back();
     }
 
+    void consider(SnowBody b) {
+        consider(b,{(b.low.x+b.high.x)*0.5,b.low.y,(b.low.z+b.high.z)*0.5});
+    }
+
     template<class Read>
-    void finish(Read&& read) {
+    void finish(Read&& read,bool shareBudget=false) {
         // Recheck a bounded number of old samples for changed blocks and unloaded chunks.
         size_t const count=std::min<size_t>(blocks.size(),64);
         for(size_t i=0; i<count && !blocks.empty(); ++i) {
             auto current=blocks.upper_bound(cursor);
             if(current==blocks.end()) current=blocks.begin();
             cursor=current->first;
-            if(read(cursor)!=current->second.layers) erase(cursor);
+            if(!current->second.matches(read(cursor))) erase(cursor);
         }
         int budget=2048;
+        int remaining=int(bodies.size());
         for(auto const& b:bodies) {
             if (!budget) break;
-            carve(b,read,budget);
+            // Keep extreme AABBs from starving later selected actors. Unused
+            // reads stay available to subsequent actors, still in nearest order.
+            int available=shareBudget ? budget/remaining : budget;
+            budget-=available;
+            carve(b,read,available);
+            budget+=available;
+            --remaining;
         }
     }
 
@@ -164,7 +188,7 @@ public:
         if(!dirty) return false;
         out.clear();
         out.reserve(blocks.size());
-        for(auto const& item:blocks) out.push_back(item.second);
+        for(auto const& item:blocks) out.push_back(item.second.block);
         dirty=false;
         return true;
     }

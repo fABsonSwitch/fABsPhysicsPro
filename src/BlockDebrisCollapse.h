@@ -52,6 +52,38 @@ class Plan {
         return p[0]>=-30000000 && p[0]<=30000000 && p[2]>=-30000000 && p[2]<=30000000 &&
                p[1]>=-65536 && p[1]<=65536;
     }
+    // Java puts the next wave of unique coordinates into a fresh set.
+    // A position is examined only once, so even a different order within
+    // the same wave can change which neighbors have lost support.
+    static void orderFrontier(std::vector<Pos>& wave) {
+        if(wave.size()<2) return;
+        // JOML 1.10.9 Vector3i and fastutil 8.5.19, with 32-bit wrap.
+        // Store indices plus one to leave zero free for an unused slot.
+        auto place=[&](std::vector<unsigned>& table,unsigned item) {
+            uint32_t key=1;
+            for(int v:wave[item-1]) key=31u*key+uint32_t(v);
+            key*=0x9e3779b9u;
+            auto const mask=table.size()-1;
+            size_t index=(key^(key>>16))&mask;
+            while(table[index]) index=(index+1)&mask;
+            table[index]=item;
+        };
+        std::vector<unsigned> table(32);
+        for(unsigned item=1;item<=wave.size();++item) {
+            place(table,item);
+            if(item>table.size()*3/4) {
+                std::vector<unsigned> larger(table.size()*2);
+                for(auto i=table.rbegin();i!=table.rend();++i)
+                    if(*i) place(larger,*i);
+                table.swap(larger);
+            }
+        }
+        std::vector<Pos> ordered;
+        ordered.reserve(wave.size());
+        for(auto i=table.rbegin();i!=table.rend();++i)
+            if(*i) ordered.push_back(wave[*i-1]);
+        wave.swap(ordered);
+    }
 public:
     Plan(Pos broken,Rules options={}) : rules(options) {
         if(rules.enabled && valid(broken) && rules.maxObjects<=cap &&
@@ -104,6 +136,7 @@ public:
                     return batch;
                 }
             }
+            orderFrontier(next);
             frontier.swap(next);
         } while(!rules.speed && !done());
         batch.done=done();

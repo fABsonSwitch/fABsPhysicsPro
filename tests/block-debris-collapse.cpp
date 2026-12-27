@@ -1,10 +1,44 @@
 #include "BlockDebrisCollapse.h"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 #include <limits>
 
 using namespace physics_pro::debris::collapse;
+struct Round {unsigned count;uint32_t sequence;};
+// Captured with Java 26.4's JOML 1.10.9 and fastutil 8.5.19. Compare the
+// rolling coordinate sequence after every wave including the terminal wave.
+static void compare(Pos origin,int layers,unsigned cap,std::initializer_list<Round> rounds) {
+    auto occupied=[=](Pos p) {
+        int x=p[0]-origin[0],y=p[1]-origin[1],z=p[2]-origin[2];
+        if(x<=-10 || x>=10 || z<=-10 || z>=10 || y<0 || y>=layers) return Cell::Air;
+        return layers==1 || (5*x+9*y+7*z)%5!=0 ? Cell::Other : Cell::Air;
+    };
+    Plan plan(origin,{true,cap,1,true,Limit::JavaGroup});
+    uint32_t sequence=1;
+    for(auto expected:rounds) {
+        assert(!plan.done());
+        auto batch=plan.step(occupied);
+        assert(batch.rounds==1 && batch.removals.size()==expected.count);
+        for(auto const& removal:batch.removals) {
+            auto p=removal.block;
+            sequence=31u*sequence+29791u+961u*uint32_t(p[0])+31u*uint32_t(p[1])+uint32_t(p[2]);
+        }
+        assert(sequence==expected.sequence);
+        assert(batch.limited==(plan.fallen()>cap));
+    }
+    assert(plan.done());
+}
 int main() {
+    compare({0,0,0},1,100,{
+        {8,0xF9A75601u},{16,0x6AEE0467u},{24,0xE7CC0C91u},{32,0x77FB76A1u},{21,0xC078AB5Au}});
+    compare({611,72,-3552},3,4000,{
+        {15,0x2B7BAA32u},{45,0x59A4FC0Au},{39,0xF00CFD74u},{73,0xA680DF75u},{84,0x6C408A1Fu},
+        {95,0x20282737u},{118,0x7945421Fu},{141,0x614DBCC0u},{151,0xF3663C5Cu},{0,0xF3663C5Cu}});
+    compare({-29000273,-32,28004273},4,1000,{
+        {15,0x4B040B17u},{45,0xF2AE9806u},{88,0x2EF76FABu},{72,0xDC25AC2Cu},{89,0xAB949177u},
+        {116,0xE12F1BEEu},{151,0x916C5210u},{171,0xFF4DE1FEu},{192,0xC80B3B97u},{5,0xEA2B5EA8u},
+        {1,0xDFC8F206u},{1,0x9DDDC6A7u},{1,0xA2638265u},{1,0x2E953AA6u},{1,0x289A86C4u},{0,0x289A86C4u}});
     for(auto name:{"obsidian","bedrock","end_portal","minecraft:end_portal_frame","portal","water","lava","air",""})
         assert(!canFall(classify(name),Cell::Air));
     for(auto name:{"air","water","lava","web","minecraft:cobweb","flowing_water"})

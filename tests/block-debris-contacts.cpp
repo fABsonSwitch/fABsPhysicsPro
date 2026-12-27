@@ -6,6 +6,7 @@ struct Backend {
     std::vector<sound::Cue> played;
     std::optional<std::string> hit(Body const& b) {
         if(b.name=="unknown") return {};
+        if(b.name.starts_with("minecraft:")) return "hit.stone";
         return b.name;
     }
     bool play(std::string const& event,sound::Cue const& cue) {
@@ -79,5 +80,26 @@ int main() {
     audio.begin(0,now*4);
     contact(c);audio.finishStep();
     assert(log.size()==5);
+    for(auto id:{"minecraft:anvil","minecraft:damaged_anvil","minecraft:chipped_anvil","minecraft:bell"}) {
+        audio.reset();audio.begin(1,now*5);
+        b.name=id;b.lastSoundNs=0;
+        contact(b);audio.finishStep();
+        assert(log.back().key==b.id && log.back().volume==.1625f);
+    }
+    assert(log.size()==9);
+    auto lookups=audio.stats.lookups;
+    for(auto id:{"minecraft:cactus_flower","minecraft:dried_ghast","minecraft:red_shrub",
+                 "minecraft:resin_clump","minecraft:resin_block","minecraft:shelf_mushroom"}) {
+        audio.reset();audio.begin(2,now*6);
+        b.name=id;b.lastSoundNs=c.lastSoundNs=0;
+        contact(b,&c);
+        assert(b.lastSoundNs==now*6 && c.lastSoundNs==now*6);
+        assert(log.size()==9 && audio.stats.lookups==lookups);
+        audio.finishStep();
+    }
+    assert(audio.stats.silent==6);
+    static_assert(sound::blockMaterial(1,"custom:anvil").volume==1.f);
+    static_assert(sound::blockMaterial(7,"custom:resin_block").hit);
+    static_assert(sound::blockMaterial(9,"anvil").volume==.3f);
     std::puts("Terrain landing, resting threshold, pair impulses, cooldown, fallback, gain, silence and simulation invariance passed");
 }

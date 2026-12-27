@@ -26,7 +26,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.50");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.61");
         return true;
     }
     bool enable() {
@@ -67,6 +67,7 @@ public:
         DebrisConfig debris;
         WeatherConfig weather;
         SnowConfig snow;
+        SnowAppearance appearance;
         SurfaceConfig surface;
         auto& mod = *ll::mod::NativeMod::current();
         try {
@@ -121,6 +122,11 @@ public:
                 mod.getLogger().error("Invalid version 1 snow settings. File left unchanged.");
                 return false;
             }
+            if (!ll::config::loadConfig(appearance, mod.getConfigDir() / "snow-shapes.json") ||
+                !validSnowAppearance(appearance)) {
+                mod.getLogger().error("Invalid version 1 snow shape settings. File left unchanged.");
+                return false;
+            }
             auto const blockFile=mod.getConfigDir() / debris::config::nativeName;
             if(std::filesystem::exists(blockFile)) {
                 auto loaded=std::make_shared<debris::RuleBook>(debris::config::load(blockFile));
@@ -162,7 +168,7 @@ public:
         }
         if ((config.oceanPhysics || blocks || liquids.liquidPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
              (snow.snowPhysics && (snow.snowTracks || display.renderSnow))) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks})) {
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance,liquids,blocks,appearance})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();

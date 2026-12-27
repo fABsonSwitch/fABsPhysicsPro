@@ -33,6 +33,7 @@ struct ClientEffects {
     int oceanTessellationDistance=64;
     liquid::Settings liquidSettings{};
     std::shared_ptr<debris::RuleBook const> blocks;
+    SnowAppearance appearance{};
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();

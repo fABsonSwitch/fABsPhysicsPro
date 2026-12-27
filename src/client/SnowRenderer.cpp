@@ -1,13 +1,17 @@
 #include "client/SnowRenderer.h"
 #include "SnowFaces.h"
 #include "SnowUpdates.h"
-#include "SnowTracks.h"
+#include "SnowHalo.h"
+#include "client/SnowReader.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/renderer/Tessellator.h"
 #include "mc/client/renderer/TessellatorQuadInfo.h"
 #include "mc/client/renderer/block/BlockTessellator.h"
+#include "mc/client/renderer/block/BlockGraphics.h"
+#include "mc/client/renderer/block/TextureItem.h"
+#include "mc/client/renderer/texture/TextureUVCoordinateSet.h"
 #include "mc/client/renderer/chunks/RenderChunkCoordinator.h"
 #include "mc/client/renderer/game/LevelRenderer.h"
 #include "mc/deps/core_graphics/enums/PrimitiveMode.h"
@@ -17,6 +21,8 @@
 #include "mc/world/level/dimension/Dimension.h"
 #include <atomic>
 #include <memory>
+#include <mutex>
+#include <set>
 
 namespace physics_pro {
 namespace {
@@ -25,31 +31,82 @@ struct Frame {
     uintptr_t dimension=0;
     uint64_t revision=0;
     st::Style style{};
+    st::SnowModulation density{0};
     st::Snapshot tracks;
+    st::Point eye{};
+    uint64_t generation{};
 };
 std::atomic<std::shared_ptr<Frame const>> current;
 st::Changes changes;
+// Mesh workers may finish after the camera moves. Queue at most one entry
+// per section and sampled level, and recheck against the latest eye on drain.
+std::array<std::atomic_uint64_t,4> detailSamples{},detailReduced{};
+std::atomic_uint64_t closer{},farther{};
+class SnowSections {
+    std::mutex guard;
+    uint64_t generation{};
+    std::map<st::Cell,unsigned> samples;
+    std::map<st::Cell,int> known;
+public:
+    uint64_t restart() {
+        std::lock_guard lock(guard);
+        known.clear();
+        samples.clear();
+        return ++generation;
+    }
+    void rendered(Frame const& frame,st::Cell section,int lod) {
+        struct Last {uint64_t generation{};st::Cell section{};int lod=-1;};
+        static thread_local Last last;
+        if(last.generation==frame.generation && section==last.section && last.lod==lod) return;
+        last={frame.generation,section,lod};
+        std::lock_guard lock(guard);
+        if(frame.generation==generation && samples.size()<16384) samples[section]|=1u<<lod;
+    }
+    void update(Frame const& frame,bool moved) {
+        std::map<st::Cell,unsigned> incoming;
+        {
+            std::lock_guard lock(guard);
+            incoming.swap(samples);
+        }
+        auto touch=[](st::Cell section) {
+            for(auto& v:section) v=v*16+8;
+            changes.touch(section);
+        };
+        if(moved) for(auto i=known.begin();i!=known.end();) {
+            auto const& section=i->first;
+            if(std::abs(section[0]*16.+8.-frame.eye[0])>1100. ||
+               std::abs(section[2]*16.+8.-frame.eye[2])>1100.) {
+                i=known.erase(i);
+                continue;
+            }
+            int const lod=st::detailLevel(section,frame.eye,frame.style);
+            if(lod!=i->second) {
+                (lod<i->second ? closer : farther).fetch_add(1,std::memory_order_relaxed);
+                touch(section);
+                i->second=lod;
+            }
+            ++i;
+        }
+        for(auto const& [section,mask]:incoming) {
+            int const lod=st::detailLevel(section,frame.eye,frame.style);
+            if(mask!=(1u<<lod)) touch(section);
+            if(known.size()<16384) known[section]=lod;
+        }
+    }
+} snowSections;
 st::Style config;
 std::atomic_bool installed{};
 bool cubeInstalled{};
 std::atomic_uint pending{};
+std::atomic_uint64_t haloEpoch{1},haloLookups{},haloMisses{};
 std::atomic_uint64_t seen{}, replaced{}, layoutSkipped{}, shapeSkipped{}, dataSkipped{}, regions{};
 std::atomic_uint64_t mode{}, positions{}, count{}, indices{}, metadata{};
-
-int readLayers(Block const& block,st::Style style) {
-    auto const& name=block.getTypeName();
-    if(name=="minecraft:snow_layer" || name=="snow_layer") {
-        AABB buffer{};
-        auto const& box=block.getBlockType().getVisualShape(block,buffer);
-        return layerCount(box.max.y-box.min.y);
-    }
-    return st::layers(name,0,false,style);
-}
 
 struct Corner {
     glm::vec3 pos,normal;
     std::array<float,4> weights;
     size_t source,nearest;
+    glm::vec2 supportUV{-1.f,-1.f};
 };
 using Corners=std::vector<Corner>;
 
@@ -70,10 +127,20 @@ bool collect(Corners& out,Frame const& frame,BlockSource& world,BlockPos pos,
     }
     if(!world.hasChunksAt(pos,1,false)) {++dataSkipped;return false;}
     int const low=world.getMinHeight(),high=world.getMaxHeight();
+    static thread_local auto storage=std::make_unique<st::HaloCache>();
+    auto& halo=*storage;
+    halo.begin(reinterpret_cast<uintptr_t>(&world),haloEpoch.load(std::memory_order_acquire),
+               frame.generation,frame.revision);
+    unsigned reads=0,misses=0;
     auto read=[&](st::Cell p)->std::optional<st::Input>{
         if(p[1]<low || p[1]>=high) return st::Input{};
-        int const n=p==block ? layers : readLayers(world.getBlock({p[0],p[1],p[2]}),frame.style);
-        return st::Input{n,n?frame.tracks.find(p):nullptr};
+        ++reads;
+        return halo.read(p,[&](st::Cell key) {
+            ++misses;
+            BlockPos const at{key[0],key[1],key[2]};
+            int const n=key==block ? layers : st::readSnow(world,at,world.getBlock(at),frame.style.snowyGround).layers;
+            return st::Input{n,n?frame.tracks.find(key):nullptr};
+        });
     };
     auto emit=[&](st::Quad const& q) {
         // Preserve the game's face culling. A face absent from the stock block
@@ -90,8 +157,48 @@ bool collect(Corners& out,Frame const& frame,BlockSource& world,BlockPos pos,
                            glm::vec3{v.normal[0],v.normal[1],v.normal[2]},w,side->source,side->source+near});
         }
     };
-    if(!st::buildBlock(block,frame.style,read,emit,true) ||
+    auto const section=st::sectionForBlock(block);
+    auto const lod=st::detailLevel(section,frame.eye,frame.style);
+    snowSections.rendered(frame,section,lod);
+    bool reduced=false;
+    if(!st::buildBlock(block,frame.style,read,emit,true,lod,&frame.density,&reduced) ||
        (out.empty() && !st::cleared(frame.tracks.find(block),block,frame.style.resolution(),layers))) {++shapeSkipped;return false;}
+    detailSamples[lod].fetch_add(1,std::memory_order_relaxed);
+    if(reduced) detailReduced[lod].fetch_add(1,std::memory_order_relaxed);
+    haloLookups.fetch_add(reads,std::memory_order_relaxed);
+    haloMisses.fetch_add(misses,std::memory_order_relaxed);
+    // The base block may have been omitted entirely at chunk build time.
+    // Retain its top material when the silhouette shrinks. Use the existing
+    // winding and per-corner light, never submit a second terrain draw.
+    auto const& top=faces.sides[3];
+    if(top.valid && pos.y>low && !faces.sides[2].valid) {
+        BlockPos const below{pos.x,pos.y-1,pos.z};
+        auto const& support=world.getBlock(below);
+        if(!support.isAir() && !st::readSnow(world,below,support,frame.style.snowyGround).layers) {
+            auto const& type=support.getBlockType();
+            AABB bounds{};
+            auto const& shape=type.getVisualShape(support,bounds);
+            if(shape.min.x>0.001f || shape.min.z>0.001f || shape.max.x<.999f ||
+               shape.max.z<.999f || shape.max.y<.999f) return true;
+            auto graphics=BlockGraphics::getForBlock(support);
+            auto const variant=type.getVariant(support);
+            if(!graphics || variant<0 || graphics->mTextureItems->empty()) return true;
+            auto const slot=graphics->mTextureItems->size()==1 ? 0u : unsigned(type.getMappedFace(1,support));
+            if(slot>=graphics->mTextureItems->size()) return true;
+            auto const& tile=graphics->getTexture(slot,variant);
+            auto const first=out.size();
+            out.resize(first+4);
+            for(unsigned c=0;c<4;++c) {
+                auto const j=top.corners[c];
+                float const x=float(c>>1),z=float(c&1);
+                std::array<float,4> weights{};
+                weights[j]=1.f;
+                out[first+j]={local+glm::vec3{x,0.f,z},glm::vec3{0.f,1.f,0.f},weights,
+                    top.source,top.source+j,{std::lerp(float(tile._u0),float(tile._u1),x),
+                                             std::lerp(float(tile._v0),float(tile._v1),z)}};
+            }
+        }
+    }
     return true;
 }
 
@@ -157,6 +264,7 @@ bool replace(Tessellator& tess,size_t begin,Corners const& out) {
         return glm::vec4{c.normal,source[c.nearest].w};
     });
     write(*uv[0],[](auto const& values,Corner const& c){
+        if(c.supportUV.x>=0.f) return c.supportUV;
         glm::vec2 v{0.f,0.f};
         for(size_t i=0;i<4;++i) v+=values[c.source+i]*c.weights[i];
         return v;
@@ -195,12 +303,12 @@ bool drawSnow(BlockSource* mRegion,Tessellator& tess,Block const& block,BlockPos
     struct Scope {Scope(){++pending;} ~Scope(){--pending;}} scope;
     if(insideSnow) return original();
     auto const& name=block.getTypeName();
-    if(!mRegion || (name!="minecraft:snow" && name!="snow" &&
-       name!="minecraft:snow_layer" && name!="snow_layer" &&
-       name!="minecraft:powder_snow" && name!="powder_snow")) return original();
+    if(!mRegion || !st::snowCandidate(name,true)) return original();
     auto const frame=current.load();
     if(!frame || frame->dimension!=reinterpret_cast<uintptr_t>(&mRegion->getDimension()))
         return original();
+    auto const sample=st::readSnow(*mRegion,pos,block,frame->style.snowyGround);
+    if(!sample.layers) return original();
     struct Nested {Nested(){insideSnow=true;} ~Nested(){insideSnow=false;}} nested;
     ++seen;
     size_t const begin=tess.mMeshData->mPositions->size();
@@ -210,10 +318,10 @@ bool drawSnow(BlockSource* mRegion,Tessellator& tess,Block const& block,BlockPos
     if(!supported(tess,begin,before,info)) {++layoutSkipped;return result;}
     static thread_local Corners out;
     out.clear();
-    int const layers=readLayers(block,frame->style);
+    int const layers=sample.layers;
     if(layers && collect(out,*frame,*mRegion,pos,layers,begin,tess)) {
-        if(replace(tess,begin,out)) ++replaced;
-        else ++layoutSkipped;
+        if(!replace(tess,begin,out)) {++layoutSkipped;return result;}
+        ++replaced;
     }
     return result;
 }
@@ -248,7 +356,10 @@ bool enableSnowRenderer(st::Style style) {
     return installed;
 }
 
+void invalidateSnowHalo() {haloEpoch.fetch_add(1,std::memory_order_release);}
+
 void updateSnowRenderer(Dimension* dimension,Vector eye) {
+    invalidateSnowHalo();
     if(!installed) return;
     auto const old=current.load();
     if(!dimension || !validPosition(eye)) {
@@ -261,9 +372,14 @@ void updateSnowRenderer(Dimension* dimension,Vector eye) {
     auto const* api=fABsPhysicsPro_GetSnowApi(FPP_SNOW_ABI_V1);
     uint64_t revision=0;
     auto const n=api ? api->copy(nullptr,0,&revision) : 0u;
-    if(restart || revision!=old->revision) {
+    st::Point const point{eye.x,eye.y,eye.z};
+    bool const moved=restart || st::lodCameraCell(point,config)!=st::lodCameraCell(old->eye,config);
+    if(moved || revision!=old->revision) {
         auto frame=std::make_shared<Frame>();
         frame->style=config;
+        frame->density=st::SnowModulation(config.resolution());
+        frame->eye=moved ? point : old->eye;
+        frame->generation=restart ? snowSections.restart() : old->generation;
         frame->dimension=key;
         std::vector<FppSnowBlockV1> records(n);
         if(n && api->copy(records.data(),n,&revision)!=n) return;
@@ -275,7 +391,8 @@ void updateSnowRenderer(Dimension* dimension,Vector eye) {
             changes.touch({int(std::floor(eye.x)),int(std::floor(eye.y))-2,int(std::floor(eye.z))},true);
         } else frame->tracks.diff(old->tracks,changes);
         current.store(frame);
-    }
+        snowSections.update(*frame,moved);
+    } else snowSections.update(*old,false);
     if(changes.pending()) {
         auto client=ll::service::getClientInstance();
         auto* renderer=client ? client->getLevelRenderer() : nullptr;
@@ -301,6 +418,9 @@ bool disableSnowRenderer() {
 }
 SnowRenderStats snowRendererStats() {
     return {seen.load(),replaced.load(),layoutSkipped.load(),shapeSkipped.load(),dataSkipped.load(),
-        regions.load(), mode.load(),positions.load(),count.load(),indices.load(),metadata.load()};
+        regions.load(), mode.load(),positions.load(),count.load(),indices.load(),metadata.load(),haloLookups.load(),haloMisses.load(),
+        {detailSamples[0].load(),detailSamples[1].load(),detailSamples[2].load(),detailSamples[3].load()},
+        {detailReduced[0].load(),detailReduced[1].load(),detailReduced[2].load(),detailReduced[3].load()},
+        closer.load(),farther.load()};
 }
 }
