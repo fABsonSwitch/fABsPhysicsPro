@@ -9,10 +9,29 @@ namespace physics_pro {
 
 // The client SDK exposes no callable doEnterWaterSplashEffect implementation.
 // Derive the edge from two consecutive observations without retaining Actor pointers.
+// Remote boat motion can arrive as interpolated positions with no velocity.
+// Require consecutive downward samples before inferring entry speed. Neither
+// one teleport nor an upward eye transition should create a landing plume.
+struct HullSample {
+    double height{};
+    double delta{};
+    bool valid{};
+    void track(double y) {
+        delta=valid && std::isfinite(y) ? y-height : 0.;
+        height=y;
+        valid=std::isfinite(y);
+    }
+    double entrySpeed(double y,double native) const {
+        if(native!=0. || !valid || !(delta<0. && delta>=-4.)) return native;
+        double const dy=y-height;
+        return dy<0. && dy>=-4. && std::abs(dy-delta)<=.5 ? dy : native;
+    }
+};
 class WaterContacts {
     struct Sample {
         bool wet, seen;
         std::optional<bool> eyesUnderWater;
+        HullSample hull{};
     };
     std::unordered_map<std::uint64_t, Sample> actors;
     std::uintptr_t world{};
@@ -24,14 +43,22 @@ public:
         }
     }
 
-    bool observe(std::uint64_t id, bool wet, std::optional<bool> eyesUnderWater={}) {
+    bool observe(std::uint64_t id, bool wet, std::optional<bool> eyesUnderWater={},
+                 double hullHeight=0.,double* hullSpeed=nullptr) {
         if (!id) return false;
         auto [i, first] = actors.try_emplace(id, Sample{wet, true, eyesUnderWater});
+        if (first && hullSpeed) i->second.hull.track(hullHeight);
         if (first || i->second.seen) return false;
         bool const entered = !i->second.wet && wet;
         // MixinEntity.isCausingSplash also fires on the eye's wet-to-dry edge.
         bool const surfaced = i->second.eyesUnderWater==true && eyesUnderWater==false;
-        i->second = {wet, true, eyesUnderWater};
+        if(hullSpeed) {
+            if(entered) *hullSpeed=i->second.hull.entrySpeed(hullHeight,*hullSpeed);
+            i->second.hull.track(hullHeight);
+        }
+        i->second.wet=wet;
+        i->second.seen=true;
+        i->second.eyesUnderWater=eyesUnderWater;
         return entered || surfaced;
     }
 

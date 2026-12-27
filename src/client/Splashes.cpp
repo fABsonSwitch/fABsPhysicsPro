@@ -65,7 +65,7 @@ ripple::Emitter relay;
 uint64_t markerSequence{},sentMarkers{};
 uint64_t blastDrops{},blastGenerated{};
 uint64_t droplets{},collisions{},unavailablePaths{};
-uint64_t localEntries{},localDrops{};
+uint64_t localEntries{},localDrops{},hullEntries{},recoveredFalls{},hullDrops{},waveHits{},waveDrops{};
 void emitRippleSignals(Level& level,Actor& camera) {
     ++markerSequence;
     auto const& events=weatherScene.ripples();
@@ -337,12 +337,22 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             sprintDebris(level,*actor,eye,settings.debris,unit);
         if (!settings.oceanPhysics) continue;
         bool const ripples=settings.surface.oceanRipples && dimensionHere && &actor->getDimension()==dimensionHere;
+        auto const type = actor->getEntityTypeId();
+        bool const stock = type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable;
+        double const nativeY=actor->getPosDelta().y;
+        double entryY=nativeY;
         if ((particlesEnabled || ripples || settings.water.localSplashPack) &&
             &actor->getDimension()==dimensionHere &&
-            contacts.observe(actor->getRuntimeID().rawID, wet, actor->isUnderLiquid(SharedTypes::v1_26_20::MaterialType::Water))) {
+            contacts.observe(actor->getRuntimeID().rawID, wet, actor->isUnderLiquid(SharedTypes::v1_26_20::MaterialType::Water),
+                             stock ? actor->getPosition().y : 0.,stock ? &entryY : nullptr)) {
             auto feet=vector(actor->getFeetPos());
             double const lift=entityLift(*actor,1.f);
-            auto impact=waterImpact(actor->getPosDelta().y,lift);
+            auto impact=waterImpact(entryY,lift);
+            if(stock) {
+                ++hullEntries;
+                recoveredFalls+=entryY!=nativeY;
+                hullDrops+=particlesEnabled?impact.count:0;
+            }
             if(actor==camera) {
                 ++localEntries;
                 localDrops+=particlesEnabled?impact.count:0;
@@ -351,12 +361,11 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             if(particlesEnabled) emitImpact(feet,impact,.25,{},unit,emit);
             if(ripples) {
                 auto const& box=actor->getAABB();
-                weatherScene.entry(vector(actor->getFeetPos()),actor->getPosDelta().y,box.max.x-box.min.x);
+                weatherScene.entry(feet,entryY,box.max.x-box.min.x);
             }
         }
         if (!wet) continue;
-        auto const type = actor->getEntityTypeId();
-        if (type != ActorType::BoatRideable && type != ActorType::ChestBoatRideable
+        if (!stock
             && !(custom && customBoat(actor->getTypeName()))) {
             if (ripples) movementRipples(*actor,false,false);
             continue;
@@ -364,7 +373,6 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if (actor->isImmersedInWater()) continue;
         auto const rotation = actor->getRotation();
         if (!std::isfinite(rotation.x) || !std::isfinite(rotation.y)) continue;
-        bool const stock = type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable;
         float const heading=stock ? stockBoatHeading(rotation.y) : rotation.y;
         double const yaw = heading * std::numbers::pi / 180.;
         double const pitch = rotation.x * std::numbers::pi / 180.;
@@ -387,6 +395,10 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                     double lift{};
                     auto impact = ocean.update(actor->getRuntimeID().rawID, input, y, read,
                                                &lift,settings.oceanStickyEntities);
+                    if(impact.count) {
+                        ++waveHits;
+                        waveDrops+=particlesEnabled?impact.count:0;
+                    }
                     scheduleSplash(ImpactKind::BoatLanding,impact,input.position,lift,eye);
                     if (particlesEnabled)
                         emitImpact(input.position, impact, 1., {input.velocity.x*0.4,0.,input.velocity.z*0.4}, unit, emit);
@@ -441,6 +453,10 @@ void resetScene() {
     if(localEntries) ll::mod::NativeMod::current()->getLogger().info(
         "Camera water transitions {} requested splash drops {}",localEntries,localDrops);
     localEntries=localDrops=0;
+    if(hullEntries || waveHits) ll::mod::NativeMod::current()->getLogger().info(
+        "Hull transitions {} recovered falls {} entry drops {} wave impacts {} wave drops {}",
+        hullEntries,recoveredFalls,hullDrops,waveHits,waveDrops);
+    hullEntries=recoveredFalls=hullDrops=waveHits=waveDrops=0;
     if(settings.pack.fftSide) ll::mod::NativeMod::current()->getLogger().info(
         "FFT contacts side {} active {} serial {}",settings.pack.fftSide,ocean.spectrum().active,ocean.spectrum().serial);
     if(sentMarkers) ll::mod::NativeMod::current()->getLogger().info("Ripple signals issued {}",sentMarkers);

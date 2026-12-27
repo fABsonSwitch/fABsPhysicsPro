@@ -60,6 +60,27 @@ void impacts() {
 
 int main() {
     contacts();
+    {
+        WaterContacts boat;
+        double speed=0.;
+        auto step=[&](double height,bool wet) {
+            boat.begin(1);
+            bool edge=boat.observe(5,wet,false,height,&speed);
+            boat.finish();
+            return edge;
+        };
+        assert(!step(65.,false) && !step(64.,false));
+        assert(step(62.9,true) && std::abs(speed+1.1)<1e-6);
+        assert(!step(62.8,true));
+        speed=0.;
+        assert(!step(78.,false) && step(61.,true) && speed==0.);
+        assert(!step(65.,false) && !step(64.,false));
+        speed=-.81;
+        assert(step(63.,true) && speed==-.81);
+        assert(!step(69.,false) && !step(68.9,false));
+        speed=0.;
+        assert(step(62.9,true) && speed==0.);
+    }
     impacts();
     WaterContacts tracker;
     int entries = 0;
