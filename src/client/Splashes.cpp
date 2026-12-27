@@ -65,6 +65,7 @@ ripple::Emitter relay;
 uint64_t markerSequence{},sentMarkers{};
 uint64_t blastDrops{},blastGenerated{};
 uint64_t droplets{},collisions{},unavailablePaths{};
+uint64_t localEntries{},localDrops{};
 void emitRippleSignals(Level& level,Actor& camera) {
     ++markerSequence;
     auto const& events=weatherScene.ripples();
@@ -342,6 +343,10 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             auto feet=vector(actor->getFeetPos());
             double const lift=entityLift(*actor,1.f);
             auto impact=waterImpact(actor->getPosDelta().y,lift);
+            if(actor==camera) {
+                ++localEntries;
+                localDrops+=particlesEnabled?impact.count:0;
+            }
             scheduleSplash(ImpactKind::Entry,impact,feet,lift,eye);
             if(particlesEnabled) emitImpact(feet,impact,.25,{},unit,emit);
             if(ripples) {
@@ -433,6 +438,9 @@ void resetScene() {
     if(droplets) ll::mod::NativeMod::current()->getLogger().info(
         "Custom droplets {} collisions {} unavailable paths {}",droplets,collisions,unavailablePaths);
     droplets=collisions=unavailablePaths=0;
+    if(localEntries) ll::mod::NativeMod::current()->getLogger().info(
+        "Camera water transitions {} requested splash drops {}",localEntries,localDrops);
+    localEntries=localDrops=0;
     if(settings.pack.fftSide) ll::mod::NativeMod::current()->getLogger().info(
         "FFT contacts side {} active {} serial {}",settings.pack.fftSide,ocean.spectrum().active,ocean.spectrum().serial);
     if(sentMarkers) ll::mod::NativeMod::current()->getLogger().info("Ripple signals issued {}",sentMarkers);

@@ -48,12 +48,57 @@ inline uint32_t spatialHash(BlockKey k) {
     return uint32_t(k.x)*73856093u ^ uint32_t(k.y)*19349663u ^ uint32_t(k.z)*83492791u;
 }
 
+// One 25 ms snapshot, with a fresh epoch for every step. Cache plain values
+// only. The caller is still authoritative on misses and after the step.
+class VoxelFrame {
+    struct Entry {BlockKey key;uint32_t epoch;Voxel type;uint8_t mask;};
+    std::vector<Entry> table;
+    uint32_t epoch=0;
+    static constexpr uint32_t capacity=2048;
+    Entry& slot(BlockKey key) {
+        auto const hash=uint32_t(key.x)*0x9e3779b9u+uint32_t(key.y)*0x85ebca6bu+
+                        uint32_t(key.z)*0xc2b2ae35u;
+        return table[hash>>(32-11)];
+    }
+public:
+    template<class Read> struct View {
+        VoxelFrame& frame;
+        Read& source;
+        Voxel operator()(BlockKey key) {
+            auto& row=frame.slot(key);
+            if(row.epoch!=frame.epoch || row.key!=key) row={key,frame.epoch,source(key),0xff};
+            return row.type;
+        }
+        uint32_t solidMask(BlockKey key) {
+            auto& row=frame.slot(key);
+            if(row.epoch==frame.epoch && row.key==key && row.mask!=0xff) return row.mask;
+            uint32_t mask=0;
+            for(unsigned i=0;i<6;++i) if((*this)(plus(key,offsets[i]))==Voxel::Solid) mask|=1u<<i;
+            // Neighbor queries can collide with this key. Restore all fields.
+            row={key,frame.epoch,Voxel::Solid,uint8_t(mask)};
+            return mask;
+        }
+    };
+    template<class Read> View<Read> begin(Read& source) {
+        if(table.empty()) table.resize(capacity);
+        if(++epoch==0) {for(auto& e:table) e.epoch=0;++epoch;}
+        return {*this,source};
+    }
+};
+
 class Solver {
     Config config;
     Kernels kernel;
     BlockKey anchor{};
     uint32_t cursor=0,sequence=0,segment=0,pending=0,overwritten=0;
-    struct Node {BlockKey key;int next;float lambda;V delta;};
+    struct Node {BlockKey key;int next;float lambda;V delta;uint32_t begin,end;};
+    // Density and correction read identical positions within one iteration.
+    // Reuse the exact accepted gradients and artificial-pressure terms, not
+    // stale cell membership after the next position update.
+    struct Neighbor {int index; V gradient; float artificial;};
+    static constexpr size_t neighborLimit=262144;
+    std::vector<Neighbor> neighbors;
+    VoxelFrame voxelFrame;
     std::vector<Particle> particles;
     std::vector<Node> grid;
     std::vector<int> head;
@@ -88,6 +133,9 @@ class Solver {
         return {p,p,v,life,mixBits(seed)};
     }
     size_t bucket(BlockKey key) const {return spatialHash(key)&(head.size()-1);}
+    BlockKey gridCell(V p) const {
+        return cell({p.x/kernel.h,p.y/kernel.h,p.z/kernel.h});
+    }
     void index() {
         size_t n=64;
         while(n<particles.size()*4) n*=2;
@@ -97,7 +145,7 @@ class Solver {
             auto const& p=particles[i];
             if(p.life<=0) continue;
             auto& g=grid[i];
-            g.key=cell(p.position*(1.f/kernel.h));
+            g.key=gridCell(p.position);
             auto& first=head[bucket(g.key)];
             g.next=first;first=i;
         }
@@ -105,9 +153,19 @@ class Solver {
     template<class Fn>
     void nearParticles(size_t i,Fn fn) const {
         V const p=particles[i].position;
-        auto const q=cell(p*(1.f/kernel.h));
+        auto const q=gridCell(p);
+        // Both Java pressure stages reject cells outside the support sphere
+        // even after the previous iteration has shifted their particles.
+        float dist[3][3]{};
+        int const coord[]={q.x,q.y,q.z};
+        for(int axis=0;axis<3;++axis) for(int dir=0;dir<3;++dir) {
+            float const lo=float(coord[axis]+dir-1)*kernel.h;
+            float const d=p[axis]-std::clamp(p[axis],lo,lo+kernel.h);
+            dist[axis][dir]=d*d;
+        }
         int visited=0;
         for(int z=-1;z<=1;++z) for(int y=-1;y<=1;++y) for(int x=-1;x<=1;++x) {
+            if(dist[0][x+1]+dist[1][y+1]+dist[2][z+1]>=kernel.h2) continue;
             BlockKey const target=plus(q,{x,y,z});
             for(int j=head[bucket(target)];j>=0;j=grid[j].next) {
                 if(size_t(j)==i || grid[j].key!=target) continue;
@@ -121,27 +179,44 @@ class Solver {
     }
     void pressure() {
         float const scale=kernel.mass/1000.f;
+        neighbors.clear();
+        auto artificial=[&](float density) {
+            float const ratio=density*kernel.invQ;
+            float const square=ratio*ratio;
+            return kernel.pressure*square*square;
+        };
         for(size_t i=0;i<particles.size();++i) {
             if(particles[i].life<=0) continue;
+            auto& node=grid[i];
+            bool const remember=neighbors.size()+192<=neighborLimit;
+            node.begin=uint32_t(neighbors.size());
             V grad{};
             float rho=kernel.mass*kernel.density(0),squares=0;
-            nearParticles(i,[&](int,V r,float d) {
-                rho+=kernel.mass*kernel.density(d);
-                auto g=kernel.gradient(r,d)*scale;
+            nearParticles(i,[&](int j,V r,float d) {
+                float const density=kernel.density(d);
+                auto const gradient=kernel.gradient(r,d);
+                if(remember) neighbors.push_back({j,gradient,artificial(density)});
+                rho+=kernel.mass*density;
+                auto g=gradient*scale;
                 grad=grad+g;
                 squares+=g.square();
             });
+            node.end=remember ? uint32_t(neighbors.size()) : UINT32_MAX;
             float a=(1.f-rho/1000.f)/(squares+grad.square()+kernel.epsilon);
             grid[i].lambda=std::clamp(a,-kernel.limit,kernel.limit);
         }
         for(size_t i=0;i<particles.size();++i) {
             if(particles[i].life<=0) continue;
             V total{};
-            nearParticles(i,[&](int j,V r,float d) {
-                float ratio=kernel.density(d)*kernel.invQ;
-                float square=ratio*ratio;
-                total=total+kernel.gradient(r,d)*(grid[i].lambda+grid[j].lambda-kernel.pressure*square*square);
-            });
+            auto const& node=grid[i];
+            auto add=[&](Neighbor const& n) {
+                total=total+n.gradient*(node.lambda+grid[n.index].lambda-n.artificial);
+            };
+            if(node.end==UINT32_MAX) {
+                nearParticles(i,[&](int j,V r,float d) {
+                    add({j,kernel.gradient(r,d),artificial(kernel.density(d))});
+                });
+            } else for(auto k=node.begin;k<node.end;++k) add(neighbors[k]);
             grid[i].delta=(total*scale).limited(.12f*kernel.h);
         }
     }
@@ -183,10 +258,12 @@ public:
         return count;
     }
     template<class Read,class Sink>
-    Tick advance(Read&& read,Sink&& sink) {
+    Tick advance(Read&& source,Sink&& sink) {
         Tick result{pending,0,0,0,0,overwritten};
         sequence+=segment;segment=0;
         pending=overwritten=0;
+        if(particles.empty()) return result;
+        auto read=voxelFrame.begin(source);
         auto consume=[&](Particle& p,Contact c) {
             if(c.type==Voxel::Water) ++result.water;
             else if(c.type==Voxel::Magma) ++result.magma;

@@ -12,6 +12,9 @@
 #include "mc/util/MolangVariableMap.h"
 #include "mc/util/MolangScriptArg.h"
 #include "mc/world/gamemode/GameMode.h"
+#include "ll/api/event/EventBus.h"
+#include "ll/api/event/input/MouseInputEvent.h"
+#include <chrono>
 #include <atomic>
 
 namespace physics_pro::liquid {
@@ -24,6 +27,14 @@ float volume{},baseRadius{};
 ClientLiquidRender surface;
 uint64_t markers{},hookUses{},heldTicks{};
 bool wasOpen{};
+ll::event::ListenerPtr click;
+std::atomic_bool mouseHeld{},mousePressed{},interactive{};
+uint64_t clicks{},liveFrames{};
+double solveTotal{},drawTotal{},maxFrame{};
+using Clock=std::chrono::steady_clock;
+double elapsedMs(Clock::time_point a,Clock::time_point b) {
+    return std::chrono::duration<double,std::milli>(b-a).count();
+}
 
 void markUse(Player& player) {
     if(!player.isSneaking() || player.isSpectator()) return;
@@ -90,12 +101,21 @@ bool start(Settings const& cfg) {
     config.shrink=cfg.liquidComputeShrinkTime;
     volume=cfg.liquidComputeSoundVolume;
     sim=std::make_unique<ClientSimulation>(config);
+    if(!click && cfg.quickUseMouseButton) {
+        click=ll::event::EventBus::getInstance().emplaceListener<ll::event::MouseInputEvent>(
+            [button=cfg.quickUseMouseButton](ll::event::MouseInputEvent& event) {
+                if(event.actionButtonId()!=button) return;
+                if(!event.buttonData()) {mouseHeld=false;return;}
+                if(!event.isCancelled() && interactive && !mouseHeld.exchange(true)) mousePressed=true;
+            });
+    }
     if(!placedHook) placedHook=UseBlock::hook()>=0;
     if(!airHook) airHook=UseAir::hook()>=0;
-    return placedHook && airHook;
+    return placedHook && airHook && (!cfg.quickUseMouseButton || click);
 }
 void reset() {
     requested=0;
+    interactive=mousePressed=mouseHeld=false;
     if(sim) sim->clear();
     if(actions || generated)
         ll::mod::NativeMod::current()->getLogger().info(
@@ -104,11 +124,18 @@ void reset() {
     if(actions || hookUses)
         ll::mod::NativeMod::current()->getLogger().info(
             "Liquid use ticks {} interact ticks {} surface markers {}",hookUses,heldTicks,markers);
+    if(liveFrames) ll::mod::NativeMod::current()->getLogger().info(
+        "Liquid clicks {} live ticks {} solver {:.2f} ms draw {:.2f} ms max {:.2f} ms",clicks,liveFrames,
+        solveTotal/liveFrames,drawTotal/liveFrames,maxFrame);
+    clicks=liveFrames=0;
+    solveTotal=drawTotal=maxFrame=0;
     markers=hookUses=heldTicks=0;
     actions=generated=drawn=retired=contacts=sounds=0;
     wasOpen=false;
 }
 bool stop() {
+    if(click && !ll::event::EventBus::getInstance().removeListener(click)) return false;
+    click.reset();
     if(placedHook && !UseBlock::unhook()) return false;
     placedHook=false;
     if(airHook && !UseAir::unhook()) return false;
@@ -120,14 +147,22 @@ void update(Level& level,WeatherScene& scene,bool ripples,bool shading) {
     auto client=ll::service::getClientInstance();
     auto* player=client?client->getLocalPlayer():nullptr;
     auto const pending=requested.exchange(0);
-    if(!player || &player->getLevel()!=&level) return;
+    if(!player || &player->getLevel()!=&level) {
+        interactive=mousePressed=mouseHeld=false;
+        return;
+    }
     bool const open=!client->isInGameInputEnabled() || player->isSpectator();
     auto* input=client->getInput();
-    bool const held=input && input->mInteractActive;
+    interactive=!open && player->isSneaking();
+    if(!interactive) mouseHeld=false;
+    bool const press=mousePressed.exchange(false);
+    clicks+=press;
+    bool const held=mouseHeld || (input && input->mInteractActive);
     heldTicks+=held;
     hookUses+=pending==reinterpret_cast<uintptr_t>(player);
-    bool const use=held || pending==reinterpret_cast<uintptr_t>(player);
+    bool const use=press || held || pending==reinterpret_cast<uintptr_t>(player);
     Sink sink{scene,ripples};
+    auto const start=Clock::now();
     auto const result=sim->tick(*player,use,open || (held && wasOpen),volume,sink);
     wasOpen=open;
     if(result.toggle!=Change::None) {
@@ -139,9 +174,15 @@ void update(Level& level,WeatherScene& scene,bool ripples,bool shading) {
     retired+=result.retired;
     generated+=result.generated;
     if(result.live) {
+        auto const solved=Clock::now();
         auto stats=surface.draw(*player,*sim,shading && int(player->getDimensionId())==0,{1024,32.f,baseRadius});
         if(stats.ready) markers+=stats.sent;
         else draw(level,*player,*sim);
+        auto const end=Clock::now();
+        ++liveFrames;
+        solveTotal+=elapsedMs(start,solved);
+        drawTotal+=elapsedMs(solved,end);
+        maxFrame=std::max(maxFrame,elapsedMs(start,end));
     }
 }
 }

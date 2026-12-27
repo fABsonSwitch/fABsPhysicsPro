@@ -104,18 +104,26 @@ bool process(V& p,V guide,float r,BlockKey origin,Read& read,Contact* sink=nullp
         if(type!=Voxel::Solid) {
             if constexpr(stage!=Stage::Apply) {
                 V normal;float t;
-                if((p-nearest(p,box)).square()<=r*r || (integrate && sweep(guide,p,box,r,t,normal))) {
-                    *sink={key,type};
+                if((p-nearest(p,box)).square()<r*r || (integrate && sweep(guide,p,box,r,t,normal))) {
+                    if(sink) *sink={key,type};
                     return false;
                 }
             }
             continue;
         }
-        if constexpr(stage!=Stage::Apply) for(int axis=0;axis<3;++axis) {
-            if(read(plus(key,offsets[2*axis]))==Voxel::Solid) box.lo[axis]-=1;
-            if(read(plus(key,offsets[2*axis+1]))==Voxel::Solid) box.hi[axis]+=1;
+        if constexpr(stage!=Stage::Apply) {
+            if constexpr(requires {read.solidMask(key);}) {
+                auto const mask=read.solidMask(key);
+                for(int axis=0;axis<3;++axis) {
+                    box.lo[axis]-=float((mask>>(2*axis))&1u);
+                    box.hi[axis]+=float((mask>>(2*axis+1))&1u);
+                }
+            } else for(int axis=0;axis<3;++axis) {
+                if(read(plus(key,offsets[2*axis]))==Voxel::Solid) box.lo[axis]-=1;
+                if(read(plus(key,offsets[2*axis+1]))==Voxel::Solid) box.hi[axis]+=1;
+            }
         }
-        if constexpr(finish) normals->add(p,box,distance);
+        if constexpr(finish) {if(normals) normals->add(p,box,distance);}
         else p=correct(p,guide,box,r);
     }
     return true;

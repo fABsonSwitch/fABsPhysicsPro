@@ -25,7 +25,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.37");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.39");
         return true;
     }
     bool enable() {
@@ -119,7 +119,18 @@ public:
                 mod.getLogger().error("Invalid version 1 snow settings. File left unchanged.");
                 return false;
             }
-            if(!ll::config::loadConfig(liquids, mod.getConfigDir() / "liquids.json") || !liquids.valid()) {
+            // Version 1 predates short mouse clicks. Upgrade in memory, preserving
+            // the existing file and validating every original field as before.
+            bool upgradedLiquid=false;
+            auto migrateLiquid=[&](liquid::Settings& defaults,nlohmann::ordered_json& data) {
+                if(!data.is_object() || !data.contains("version") || data.at("version")!=1) return false;
+                data["version"]=defaults.version;
+                if(!data.contains("quickUseMouseButton")) data["quickUseMouseButton"]=defaults.quickUseMouseButton;
+                upgradedLiquid=true;
+                return true;
+            };
+            if((!ll::config::loadConfig(liquids, mod.getConfigDir() / "liquids.json",migrateLiquid) &&
+                !upgradedLiquid) || !liquids.valid()) {
                 mod.getLogger().error("Invalid liquid settings. File left unchanged.");
                 return false;
             }

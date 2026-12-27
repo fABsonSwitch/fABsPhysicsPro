@@ -22,6 +22,14 @@ python tools/export_effects.py "PhysicsPro-Local.mcpack" --local-jar "path/to/yo
 
 For the optional [splash audio pack](reference/WATER-AUDIO.md), enable the separate pack and set `localSplashPack` to `true` in `water-effects.json`. The volume multiplier is `oceanSplashVolumeNew`. Audio can play with spray turned off.
 
+## Liquid streams
+
+With the effects pack active, crouch with a stick and use it on the face of a block. Use the same face again to stop the stream. These particles are local to your client and disappear on world exit. They do not place water blocks.
+
+In `config/liquids.json`, `liquidPhysics` enables the simulation and `cpuParticleBudget` limits live droplets. The default of 3,072 supports one short drop into water. Longer falls or several streams may exhaust that budget. Version 2 adds `quickUseMouseButton` for short clicks. Set it to 0 if you remap the default right mouse button. Older settings load without rewriting the file.
+
+The [liquid shader exporter](reference/LIQUID-RENDER.md) adds depth shading to supported local Bliss exports. The ordinary effects pack uses individual droplets.
+
 ## Water detail
 
 The [FFT exporter](reference/FFT-GPU.md) and [layered ripple exporter](reference/RIPPLE-LAYERS.md) work with a local copy of Bliss 2.1.2 3LR. Select the exported pack in Arke and restart Minecraft before entering a world. Use the effects exporter with `--signals` for layered ripples. Other shaders need their own adapters.
