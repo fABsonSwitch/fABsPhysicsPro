@@ -175,6 +175,8 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         BlockPos const p{cx,y,cz};
         return blocks.hasChunksAt(p,0,false) ? int(blocks.getHeightmapPos(p).y) : top;
     };
+    // v190b counts each weather particle at tick entry, even on its final tick.
+    int const tickPopulation=scene.liveCount();
     scene.advance(eye,settings.surface,settings.oceanPhysics,[&](Vector p, Vector q) {
         if(p.y<bottom || q.y<bottom || p.y>=top || q.y>=top) return WeatherHit::Solid;
         if(batched && heights.above(p,q,topAt)) return WeatherHit::None;
@@ -217,7 +219,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     auto const& limits=settings.performanceLimits;
     int const target=batched ? limits.weatherTarget(weatherPopulation(exposed,density))
                              : WeatherBudget::liveTarget(exposed,density,FPP_MAX_WEATHER_V1);
-    int left=batched ? limits.weatherBirths(target,scene.liveCount())
+    int left=batched ? limits.weatherBirths(target,tickPopulation)
                      : budget.take(exposed,density,config.extraParticlesPerTick);
     if (!settings.surface.nativePrecipitation) left=std::max(0,std::min(left,target-scene.liveCount()));
     if (!left) return;
