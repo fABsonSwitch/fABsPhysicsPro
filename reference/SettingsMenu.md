@@ -1,6 +1,6 @@
 # Client settings in ModMenuBE
 
-Open **fABs’ Physics Pro → Config** in ModMenuBE. Changes are saved when you save or close the settings screen. Controls marked **\*** need a Minecraft restart. Other settings apply at the next simulation tick, or when play resumes if the game is paused. Changing line length restarts the line simulation and leaves the hook in place. Block defaults apply to future effects and preserve per-block overrides. **Reset this tab** restores the native defaults for the visible settings on that tab. The menu is optional. Without ModMenuBE, edit the same files in the mod’s config directory while Minecraft is closed.
+Open **fABs’ Physics Pro → Config** in ModMenuBE. Changes are saved when you save or close the settings screen. Controls marked **\*** need a Minecraft restart. Other settings apply at the next simulation tick, or when play resumes if the game is paused. Changing line length restarts the line simulation and leaves the hook in place. Block defaults apply to future effects and preserve per-block overrides. **Reset this tab** restores the reset values for visible settings on that tab. Distant snow detail starts at 4 in a new profile and resets to 1, matching Java v190b. The menu is optional. Without ModMenuBE, edit the same files in the mod’s config directory while Minecraft is closed.
 
 The number of controls depends on the installed assets and profiles. The client detects optional assets and imported settings at startup.
 
@@ -41,4 +41,4 @@ In a local 26.60.14 client with ModMenuBE 0.3.0, 83 controls appeared across ten
 
 With the installed test profiles, dev.122 registered 88 settings across 12 tabs including the separate block mapping editor. The schema then covered 97 possible settings. Liquid amount supports 1–256, particle radius 0.020–0.250 blocks in steps of 0.005 and shrink time 0–10 seconds in steps of 0.1.
 
-The smoke and fire extensions add 31 and 11 settings respectively for a total of 139 across 15 schema categories, plus the separate block mapping editor. Offline checks cover all smoke defaults, the three mode strings, saving and reloading edits, resets, unknown keys and malformed files. Gameplay and rendering checks are separate.
+The menu defines 146 settings across 16 categories, plus separate editors. Automated tests cover JSON encoding, reloading and reset values for every setting. The standard test profile exposed 140 controls. Imported mob rules replaced three of those and added six, bringing that profile to 143. These checks cover storage and validation. Visual and gameplay effects need separate testing.

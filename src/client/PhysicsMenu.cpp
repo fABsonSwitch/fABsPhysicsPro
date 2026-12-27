@@ -172,8 +172,8 @@ struct Handler {
         auto i=size_t(static_cast<Field*>(user)-settings.fields.data());
         auto tab=std::string_view(options[i].tab);
         for(;i<settings.fields.size() && options[i].tab==tab;++i)
-            if(settings.fields[i].visible && settings.fields[i].value!=options[i].control.initial) {
-                settings.fields[i].value=options[i].control.initial;
+            if(settings.fields[i].visible && settings.fields[i].value!=options[i].resetValue) {
+                settings.fields[i].value=options[i].resetValue;
                 queue(i,settings.fields[i].value);
             }
     }
@@ -252,7 +252,7 @@ void start(std::filesystem::path const& directory) noexcept {
                 require(api->addHeader(modId,"Live on resume  |  * Restart Minecraft"),"header registration failed");
                 auto resetId="reset_"+std::string(tab);
                 require(api->addButton(modId,resetId.c_str(),"Reset this tab",
-                        "Restore the client defaults for the controls on this tab.",Handler::defaults,&field),
+                        "Restore the reset values for visible controls on this tab.",Handler::defaults,&field),
                         "reset registration failed");
                 ++tabs;
             }

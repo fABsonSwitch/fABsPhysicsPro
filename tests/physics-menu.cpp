@@ -149,6 +149,30 @@ static void smokeSettings(fs::path const& dir) {
     std::cout<<"Smoke defaults, modes, sparse saves, reset and validation checked\n";
 }
 
+static void allSettings() {
+    size_t checked=0;
+    for(auto const& option:options) {
+        auto const& c=option.control;
+        assert(c.accepts(option.resetValue));
+        if(std::string_view(option.path)=="/snowLOD2")
+            assert(c.initial==4 && option.resetValue==1);
+        else assert(option.resetValue==c.initial);
+        Json data={{"unrelated",42}};
+        auto verify=[&](double value) {
+            edit(data,option,value);
+            data=Json::parse(data.dump());
+            assert(fieldValue(option,data)==value && data.at("unrelated")==42);
+        };
+        verify(c.initial);
+        verify(c.low);
+        verify(c.high);
+        if(c.kind==Kind::Choice) for(double n=c.low+1;n<c.high;++n) verify(n);
+        verify(option.resetValue);
+        ++checked;
+    }
+    std::cout<<checked<<" settings checked through JSON encode, reload and reset\n";
+}
+
 static void persistence() {
     auto dir=fs::temp_directory_path()/("physics-menu-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     assert(fs::create_directory(dir));
@@ -338,6 +362,7 @@ int main() {
     schema();
     liveControls();
 #if __has_include(<nlohmann/json.hpp>)
+    allSettings();
     persistence();
 #endif
 }

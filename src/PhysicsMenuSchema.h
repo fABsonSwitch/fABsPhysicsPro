@@ -36,6 +36,8 @@ struct Option {
     char const* label;
     Control control;
     char const* tip = nullptr;
+    // A fresh profile and an explicit tab reset can have different values.
+    double resetValue = control.initial;
 };
 constexpr auto mobType=choice("Ragdoll\0Blocky\0Fractured\0Fractured with blood\0Off\0Breakable\0Breakable with blood\0",6,0,5);
 constexpr auto model=choice("Voxel\0Round\0Classic\0",2);
@@ -155,7 +157,8 @@ inline constexpr Option options[]={
     {"Snow","snow-shapes.json","/snowSmoothShading","Smooth shading",toggle(true)},
     {"Snow","snow-shapes.json","/grassSnowy","Snow on grass",toggle(true)},
     {"Snow","snow-shapes.json","/snowThickness","Thickness",slider(0,0,.5),"Applies to rounded snow with smooth shading."},
-    {"Snow","snow-shapes.json","/snowLOD2","Distant detail",slider(4,.01,64,.01)},
+    {"Snow","snow-shapes.json","/snowLOD2","Distant detail",slider(4,.01,64,.01),
+     "Starts at 4. Reset this tab sets distant detail to 1.",1},
 
     {"Weather","weather.json","/weatherParticles","Weather particles",toggle(true)},
     {"Weather","surface.json","/nativePrecipitation","Draw weather particles",toggle(true),"Turn off for an external renderer."},
