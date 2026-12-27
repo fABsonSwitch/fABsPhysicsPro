@@ -11,6 +11,8 @@ import re
 import struct
 from zipfile import BadZipFile, ZipFile
 
+from export_complementary import PROFILES as COMPLEMENTARY
+
 # Digest the ordered shader path + NUL + content digest tuples, ignoring ZIP
 # timestamps, texture files and packaging. Both layouts were tested locally.
 BLISS = {
@@ -82,7 +84,7 @@ def _tag(comment):
         if max(abs(x), abs(z)) > 30_000_000 or (fft and
                 (not 0 <= fft[0] < 360 or fft[1] not in (64, 128, 256))):
             return "invalid"
-        if prefix == b"FPP-photon" and mode == "classic":
+        if prefix in (b"FPP-photon", b"FPP-complementary") and mode == "classic":
             return mode
         prefix = prefix.removeprefix(b"FPP-tris-v2").removeprefix(b"FPP-liquid")
         if b"FPP-ripples" in prefix:
@@ -216,6 +218,7 @@ def inspect_pack(source):
         files, digest = _read(pack)
         tag = _tag(pack.comment)
         photon = pack.comment.startswith(b"FPP-photon")
+        comp = pack.comment.startswith(b"FPP-complementary")
     root = "shaders/world0/"
     if not any(root + "gbuffers_water." + s in files for s in STAGES):
         root = "shaders/"
@@ -235,7 +238,7 @@ def inspect_pack(source):
                 not stages.get(program+".vsh", {}).get("calls")):
             issues.add("fragment-without-vertex")
     api = any(row["calls"] for row in stages.values())
-    profile = BLISS.get(digest) or PHOTON.get(digest)
+    profile = BLISS.get(digest) or PHOTON.get(digest) or COMPLEMENTARY.get(digest)
     entries = [files.get(root+"gbuffers_water."+s,"") for s in ("vsh","fsh")]
     wrappers = all('#include "/dimensions/all_translucent.'+s+'"' in COMMENTS.sub("",body)
                    for s,body in zip(("vsh","fsh"),entries))
@@ -245,7 +248,13 @@ def inspect_pack(source):
         fft = "shaders/lib/fpp_fft_water.glsl" in files
         mismatch = (fft != (tag == "fft") or
                     fft != bool(re.search(r"(?m)^\s*#define\s+FPP_FFT_VERTEX\b", COMMENTS.sub("",entries[0]))))
-        if photon:
+        if comp:
+            valid = (api and all('#include "/program/fpp_water.glsl"' in COMMENTS.sub("", body)
+                                 for body in entries) and
+                     all(stages.get("gbuffers_water."+s, {}).get("calls") == [call]
+                         for s,call in (("vsh","vertex"),("fsh","fragment"))))
+            clock = "shaders/world0/deferred7."
+        elif photon:
             valid = all('#include "/program/fpp_water.'+s+'"' in COMMENTS.sub("",body)
                         for s,body in zip(("vsh","fsh"),entries))
             clock = "shaders/world0/deferred7."
@@ -255,6 +264,9 @@ def inspect_pack(source):
         if (tag == "invalid" or not all(injected) or not valid or mismatch or
                 clock+"fsh" not in files or "unresolved-include" in issues):
             issues.add("inconsistent-export-marker")
+        elif comp and families.issubset({"complementary-reimagined","complementary"}):
+            issues.discard("api-declaration")
+            profile = "complementary-adapted-layout"
         elif api or families:
             issues.add("mixed-export")
         else:
@@ -268,7 +280,9 @@ def inspect_pack(source):
     else:
         family = profile or next(iter(families),"unknown")
     candidate = None
-    if not (issues or api or tag):
+    if digest in COMPLEMENTARY and api and not (issues or tag):
+        candidate = "export_complementary.py"
+    elif not (issues or api or tag):
         if digest in BLISS:
             candidate = "export_bliss.py"
         elif digest in PHOTON:

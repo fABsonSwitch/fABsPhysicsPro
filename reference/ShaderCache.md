@@ -12,7 +12,7 @@ python -B tools/shader_cache.py "C:/local/Bliss.zip" --origin 608 -3552
 python -B tools/shader_cache.py "C:/local/Bliss-3LR.zip" --mode fft --origin 608 -3552 --resolution 128 --heading 122 --ripple-size 512 --wind --liquid filtered --debris --sky
 ```
 
-The filenames above are examples. The [profile detector](../tools/shader_profile.py) matches source fingerprints. Known unmodified Bliss 2.1.2 and Photon 1.4 trees qualify, including the tested 3LR layouts. Both default to Classic waves with depth, full detail and origin (0, 0). Bliss also masks boat interiors. Use the same wave origin as the native client.
+The filenames above are examples. The [profile detector](../tools/shader_profile.py) matches source fingerprints. Known unmodified Bliss 2.1.2, Photon 1.4 and [Complementary Reimagined and Unbound r5.10.1](Complementary.md) trees qualify. The Bliss and Photon profiles include the tested 3LR layouts. All default to Classic waves with depth, full detail and origin (0, 0). Bliss also masks boat interiors. Use the same wave origin as the native client.
 
 | Report status | Meaning |
 | --- | --- |
@@ -21,6 +21,10 @@ The filenames above are examples. The [profile detector](../tools/shader_profile
 | `fallback` | The reported path is the input ZIP. No adapter or cache write occurred. |
 
 For unsupported, mixed, already adapted or API-only packs the status is `fallback`. A Complementary marker or Java ocean call cannot supply an Arke implementation. Extended stages require the matching Bliss 3LR layout. Invalid settings on an eligible input, unsafe archives, invalid CRCs and failed exporters produce errors. A caller should keep its previous selection on any error. `effect_support` is always `unverified`. Neither the ZIP nor the report establishes in-game rendering, performance or support for stock or Vibrant Visuals.
+
+## Complementary r5.10.1
+
+Reimagined and Unbound share the Classic adapter. The cache matches the complete source tree before using the existing Physics Ocean V3 calls. A family name or a V3 marker alone is insufficient. Complementary provides shoreline foam. The adapter has no simulation foam, hull masking, ripple relay or FFT.
 
 ## Photon 1.4
 

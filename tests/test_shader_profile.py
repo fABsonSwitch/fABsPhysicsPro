@@ -174,6 +174,8 @@ if __name__=="__main__":
     if args.bliss_3lr:
         local(args.bliss_3lr,"bliss-2.1.2-3lr",False,True)
     if args.complementary:
-        local(args.complementary,"complementary-reimagined",True,False)
+        actual = profile.inspect_pack(args.complementary)
+        verified = actual["family"] in profile.COMPLEMENTARY.values()
+        local(args.complementary,actual["family"] if verified else "complementary-reimagined",True,verified)
     if args.fft:
         local(args.fft,"bliss-adapted-layout",False,False)

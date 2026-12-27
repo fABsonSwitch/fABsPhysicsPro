@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 import export_bliss
+import export_complementary
 import export_debris
 import export_fft
 import export_layered
@@ -80,7 +81,7 @@ def _json(obj):
 
 def _tools():
     # Include every shader helper, even if unused by a particular combination.
-    modules = [export_bliss, export_debris, export_fft, export_layered, export_liquid,
+    modules = [export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
                export_ripples, export_sky, export_photon, export_particle_fog, shader_profile]
     paths = [Path(__file__), *(Path(m.__file__) for m in modules)]
     paths += [p for p in (ROOT/"shaders").iterdir() if p.suffix in shader_profile.TEXT]
@@ -151,23 +152,26 @@ def _build(source, work, cfg, jar):
     return _particle_fog(path, work) if cfg.sky and cfg.debris else path
 
 
-def _build_photon(source, work, cfg, jar):
-    path = work/"photon.zip"
-    export_photon.export(source, path, origin=cfg.origin, detail=cfg.detail)
-    return path
+def _classic(exporter):
+    def build(source, work, cfg, jar):
+        path = work/"classic.zip"
+        exporter.export(source, path, origin=cfg.origin, detail=cfg.detail)
+        return path
+    return build
 
 
 def _verify(raw, cfg, family):
     photon = family in shader_profile.PHOTON.values()
-    expected = "photon-adapted-layout" if photon else "bliss-adapted-layout"
+    comp = family in export_complementary.PROFILES.values()
+    name = "complementary" if comp else "photon" if photon else "bliss"
     info = _check(raw)
-    if (info["family"] != expected or info["issues"] or info["java_api_calls"] or
+    if (info["family"] != name+"-adapted-layout" or info["issues"] or info["java_api_calls"] != comp or
             info["export_tag"] != cfg.mode):
         raise ValueError("Unexpected adapter profile")
     prefix = ((b"FPP-tris-v2" if cfg.debris else b"") + (b"FPP-liquid" if cfg.liquid != "off" else b"") +
               (b"FPP-layeredFPP-ripples" if cfg.ripple_size else b"") + (b"FPP-wind" if cfg.wind else b""))
-    if photon:
-        prefix = b"FPP-photon"
+    if photon or comp:
+        prefix = ("FPP-"+name).encode("ascii")
     if cfg.mode == "fft":
         tag = struct.pack("<iifI", *cfg.origin, cfg.heading, cfg.resolution) + export_fft.SIGNATURE
     else:
@@ -219,11 +223,13 @@ def prepare(source, settings=Settings(), *, foam_jar=None, cache_dir=CACHE):
     profile = _check(raw)
     report = {"family": profile["family"], "effect_support": "unverified", "source": str(source),
               "source_sha256": sha256(raw).hexdigest(), "status": "fallback", "path": str(source)}
-    build = {"export_photon.py": _build_photon, "export_bliss.py": _build}.get(profile["exporter_candidate"])
+    build = {"export_photon.py": _classic(export_photon),
+             "export_complementary.py": _classic(export_complementary),
+             "export_bliss.py": _build}.get(profile["exporter_candidate"])
     if build is None:
         return dict(report, reason="No matching unmodified exporter profile")
-    if build is _build_photon and foam_jar is not None:
-        return dict(report, reason="Photon currently supports Classic displacement and normals only")
+    if build is not _build and foam_jar is not None:
+        return dict(report, reason="This shader currently supports Classic displacement and normals only")
     cfg = settings.normalized(foam_jar)
     if profile["family"] != "bliss-2.1.2-3lr" and (
             cfg.mode != "classic" or cfg.sky or cfg.debris or cfg.liquid != "off" or cfg.ripple_size):
