@@ -1,5 +1,6 @@
 """Create a local Arke ocean test pack from an installed Bliss 2.1.2 ZIP."""
 import argparse
+from hashlib import sha256
 from pathlib import Path
 import re
 import struct
@@ -31,16 +32,23 @@ def adapt(source, stage, count, kernel):
     code = """
 #ifdef FPP_CLASSIC_SURFACE
 """ + declarations + kernel + """
-vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
+vec3 fppOpenWater(vec2 absoluteXZ, int bands, out vec2 advected, out float weight) {
     vec4 state = texelFetch2D(colortex22, ivec2(0), 0);
+    advected = absoluteXZ - FPP_ORIGIN;
+    weight = 0.0;
     if (state.w != 127.0) return vec3(0.0);
-    float weight = 0.9375;
+    weight = 0.9375;
 #ifdef FPP_DEPTH
     weight = fppDepth;
 #endif
     float fraction = texelFetch2D(colortex22, ivec2(1, 0), 0).z;
     return fppSpectrum(absoluteXZ - FPP_ORIGIN, (state.x + fraction * state.y) * FPP_SPEED,
-                       weight, state.z * FPP_HEIGHT, bands);
+                       weight, state.z * FPP_HEIGHT, bands, advected);
+}
+vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
+    vec2 unused;
+    float weight;
+    return fppOpenWater(absoluteXZ, bands, unused, weight);
 }
 #endif
 """
@@ -79,8 +87,16 @@ vec3 fppOpenWater(vec2 absoluteXZ, int bands) {
         if (abs(fppWorld.y - 62.89) < 7.0)
         #endif
         {
-            vec3 slope = fppOpenWater(fppWorld.xz, FPP_DETAIL);
-            vec3 n = normalize(vec3(slope.x, 0.6, slope.z));
+            vec2 advected;
+            float weight;
+            vec3 slope = fppOpenWater(fppWorld.xz, FPP_DETAIL, advected, weight);
+            vec3 n = normalize(vec3(slope.x, 1.4, slope.z));
+            #ifdef FPP_FOAM
+                if (weight > 0.0) {
+                    fppCoverage = fppClassicFoam(fppNoise, fppWorld.xz - FPP_ORIGIN, advected,
+                         weight, slope.y, n.y, frameTimeCounter, vec2(0.8, 0.5), 1.0);
+                }
+            #endif
             normal = worldToView(n);
             TangentNormal = n.xz / 6.0 + 0.5;
         }
@@ -218,7 +234,48 @@ void main()""")
 """, count)
 
 
-def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False, depth=False, hull=False):
+def add_foam(src, changed, count, jar):
+    volume = "assets/physicsmod/textures/ocean/foam.dat"
+    target = "shaders/texture/fpp-foam.dat"
+    properties = "shaders/shaders.properties"
+    if target in src.namelist() or "fppNoise" in changed[properties]:
+        raise ValueError("Foam binding already used")
+    with ZipFile(jar) as archive:
+        if archive.namelist().count(volume) != 1 or archive.getinfo(volume).file_size != 2097152:
+            raise ValueError("Expected the v190b Classic foam volume")
+        data = archive.read(volume)
+        if sha256(data).hexdigest() != "97bc56a286b6d84e3b8bd20b1c5326915d8da397fac412b03fff36d3455cef59":
+            raise ValueError("Unexpected foam data")
+    changed[target] = data
+    changed[properties] += ("\ntexture.gbuffers.fppNoise = texture/fpp-foam.dat "
+                            "TEXTURE_3D RG8 256 256 16 RG UNSIGNED_BYTE\n")
+    helper = (ROOT / "shaders/foam.glsl").read_text(encoding="utf-8")
+    helper = helper.replace("textureLod(", "texture3DLod(")
+    for stage in ("vsh", "fsh"):
+        entry = ENTRY + stage
+        changed[entry] = insert_after(changed[entry], "#define FPP_CLASSIC_SURFACE", "\n#define FPP_FOAM", 1)
+        text = changed[PROGRAM + stage]
+        code = "varying vec3 fppLight;\n"
+        if stage == "vsh":
+            code += "uniform sampler2D lightmap;\n"
+            text = insert_after(text, r"lmtexcoord.zw = lmcoord;", """
+#ifdef FPP_FOAM
+    fppLight = texture2DLod(lightmap, clamp(lmcoord, 0.0, 1.0), 0.0).rgb;
+#endif
+""", count)
+        else:
+            code += "uniform sampler3D fppNoise;\n" + helper
+            text = insert_after(text, r"void main\(\)\s*\{", "\n#ifdef FPP_FOAM\n    float fppCoverage = 0.0;\n#endif\n", 1)
+            text = insert_after(text, r"gl_FragData\[3\]\.a = clamp\(lightmap.y,0.0,1.0\);", """
+#ifdef FPP_FOAM
+    if (fppCoverage > 0.0)
+        fppApplyClassicFoam(gl_FragData[0], gl_FragData[1], fppLight, fppCoverage);
+#endif
+""", count)
+        changed[PROGRAM + stage] = text.replace("void main()", "#ifdef FPP_FOAM\n" + code + "\n#endif\nvoid main()")
+
+
+def export(input_path, output_path, origin=(0, 0), detail=1.0, probe=False, depth=False, hull=False, foam_jar=None):
     if output_path.exists() or output_path.resolve() == input_path.resolve():
         raise FileExistsError("Choose an unused destination. Existing packs are preserved.")
     if not 0 <= detail <= 1:
@@ -268,6 +325,8 @@ void main() {
             changed[PROGRAM + stage] = adapt(src.read(PROGRAM + stage).decode("utf-8"), stage, count, kernel)
         if hull:
             add_hull_mask(src, changed, count)
+        if foam_jar:
+            add_foam(src, changed, count, foam_jar)
         with ZipFile(output_path, "x", compression=ZIP_DEFLATED) as dst:
             if depth:
                 dst.comment = struct.pack("<ii", *origin) + b"fABsPhysicsPro/Bliss-depth-v2"
@@ -287,5 +346,7 @@ if __name__ == "__main__":
     parser.add_argument("--probe", action="store_true", help="Instrument the final pass for a local QA capture")
     parser.add_argument("--depth", action="store_true", help="Read the native QA surface depth channel")
     parser.add_argument("--hull", action="store_true", help="Use an entity mask for nearby boat interiors")
+    parser.add_argument("--foam-jar", type=Path, help="Private testing with a supplied v190b Classic foam volume")
     args = parser.parse_args()
-    print(*export(args.source, args.destination, args.origin, args.detail, args.probe, args.depth, args.hull), sep="\n")
+    print(*export(args.source, args.destination, args.origin, args.detail, args.probe, args.depth,
+                  args.hull, args.foam_jar), sep="\n")

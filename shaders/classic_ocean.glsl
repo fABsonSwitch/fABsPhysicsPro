@@ -1,6 +1,6 @@
 // Inputs are local horizontal block coordinates, simulated seconds and
 // the obstruction mask from the mesh. Geometry and shading share the phase.
-vec3 fppSpectrum(vec2 point, float seconds, float mask, float height, int bands) {
+vec3 fppSpectrum(vec2 point, float seconds, float mask, float height, int bands, out vec2 advected) {
     vec2 p = point * (0.035 * FPP_HORIZONTAL);
     float frequency = 6.0;
     float speed = 2.0;
@@ -23,6 +23,11 @@ vec3 fppSpectrum(vec2 point, float seconds, float mask, float height, int bands)
         speed *= 1.07;
         amplitude *= 0.8;
     }
+    advected = p / (0.035 * FPP_HORIZONTAL);
     vec2 slope = -gradient * (height * max(mask, 0.1) / pow(total, 0.25));
     return vec3(slope.x, (elevation / total - 0.5) * 13.0 * height * max(mask, 0.0), slope.y);
+}
+vec3 fppSpectrum(vec2 point, float seconds, float mask, float height, int bands) {
+    vec2 unused;
+    return fppSpectrum(point, seconds, mask, height, bands, unused);
 }
