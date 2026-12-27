@@ -1,6 +1,7 @@
 #include "BlockDebrisRender.h"
 #include "RagdollCapture.h"
 #include "client/ItemEffects.h"
+#include "client/ThrowableEffects.h"
 #include "MobDraw.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/renderer/TextureGroup.h"
@@ -193,44 +194,42 @@ void submit(ScreenContext& screen,mce::TexturePtr const& atlas,std::vector<draw:
 struct MobView {ScreenContext& screen;Vec3 const& target;Vec3 const& camera;IClientInstance& client;};
 bool drawMob(void* context,ragdoll::native::Batch const& batch) {
     auto const& view=*static_cast<MobView*>(context);
-    auto const& v=batch.vertices;
-    particles::Build built;
-    if(batch.triangulated) {
-        std::vector<particles::Build> chunks;
-        if(!particles::mob::batches(chunks,v,batch.tagged)) return false;
-        for(auto const& chunk:chunks) {
-            if(particles::submit(view.screen,view.target,view.camera,*batch.texture,batch.definition,chunk).result!=
-               particles::Result::Submitted) return false;
+    auto submit=[&](mce::TexturePtr const& texture) {
+        auto const& v=batch.vertices;
+        if(batch.triangulated) {
+            std::vector<particles::Build> chunks;
+            if(!particles::mob::batches(chunks,v,batch.tagged)) return false;
+            for(auto const& chunk:chunks)
+                if(particles::submit(view.screen,view.target,view.camera,texture,batch.definition,chunk).result!=
+                    particles::Result::Submitted) return false;
+            return true;
         }
-        return true;
-    }
-    if(v.empty() || v.size()%6) return false;
-    built.faces.reserve(v.size()/6);
-    for(size_t i=0;i<v.size();i+=6) {
-        // Native model cubes emit two ordered triangles per face: ABC, ACD.
-        auto const& a=v[i];
-        auto const& b=v[i+1];
-        auto const& c=v[i+2];
-        auto const& d=v[i+5];
-        auto x=(b.position-a.position)*.5,y=(a.position-d.position)*.5;
-        auto right=x.unit(),normal=x.cross(y).unit(),up=normal.cross(right);
-        if((a.position+c.position-b.position-d.position).sq()>1.e-9) return false;
-        particles::Sprite face{(a.position+c.position)*.5,right,up,normal,a.color,
-            std::sqrt(x.sq()),y.dot(up),a.alpha,a.uv,c.uv};
-        if(!particles::valid(face)) return false;
-        built.faces.push_back(face);
-    }
-    if(batch.solid) {
-        auto group=view.client.getTextureGroup();
-        if(!group) return false;
-        auto white=group->getTexture(::ResourceLocation{::Core::PathView("textures/ui/white")},
-                                     false,{},cg::TextureSetLayerType::Color);
-        if(!white.mClientTexture || white.mClientTexture->mIsMissingTexture==IsMissingTexture::Yes) return false;
-        return particles::submit(view.screen,view.target,view.camera,white,batch.definition,built).result==
+        particles::Build built;
+        if(v.empty() || v.size()%6) return false;
+        built.faces.reserve(v.size()/6);
+        for(size_t i=0;i<v.size();i+=6) {
+            // Native model cubes emit two ordered triangles per face: ABC, ACD.
+            auto const& a=v[i];
+            auto const& b=v[i+1];
+            auto const& c=v[i+2];
+            auto const& d=v[i+5];
+            auto x=(b.position-a.position)*.5,y=(a.position-d.position)*.5;
+            auto right=x.unit(),normal=x.cross(y).unit(),up=normal.cross(right);
+            if((a.position+c.position-b.position-d.position).sq()>1.e-9) return false;
+            particles::Sprite face{(a.position+c.position)*.5,right,up,normal,a.color,
+                std::sqrt(x.sq()),y.dot(up),a.alpha,a.uv,c.uv};
+            if(!particles::valid(face)) return false;
+            built.faces.push_back(face);
+        }
+        return particles::submit(view.screen,view.target,view.camera,texture,batch.definition,built).result==
             particles::Result::Submitted;
-    }
-    return particles::submit(view.screen,view.target,view.camera,*batch.texture,batch.definition,built).result==
-        particles::Result::Submitted;
+    };
+    if(!batch.solid) return batch.texture && submit(*batch.texture);
+    auto group=view.client.getTextureGroup();
+    if(!group) return false;
+    auto white=group->getTexture(::ResourceLocation{::Core::PathView("textures/ui/white")},
+                                 false,{},cg::TextureSetLayerType::Color);
+    return white.mClientTexture && white.mClientTexture->mIsMissingTexture!=IsMissingTexture::Yes && submit(white);
 }
 
 void drawFrame(ScreenContext& screen,AtlasView const& view,Vec3 const& eye,Frame const& frame,RenderMode state) {
@@ -272,11 +271,11 @@ LL_TYPE_INSTANCE_HOOK(
     auto frame=latest.load();
     auto const level=reinterpret_cast<uintptr_t>(&mLevel);
     bool const hasBodies=frame && !frame->instances.empty() && frame->level==level;
-    if(!hasBodies && (state!=RenderMode::Atlas || (weather_particles::levelKey()!=level && item_effects::levelKey()!=level && ragdoll::native::levelKey()!=level))) return;
+    if(!hasBodies && (state!=RenderMode::Atlas || (weather_particles::levelKey()!=level && throwable::levelKey()!=level && item_effects::levelKey()!=level && ragdoll::native::levelKey()!=level))) return;
     if(!ctx.mImpl || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap) {++skipped;return;}
     if(ctx.mImpl->mOffscreenCaptureDescription->index()!=0) {++skipped;return;}
     try {
-        if(state==RenderMode::Atlas && (item_effects::levelKey()==level || ragdoll::native::levelKey()==level)) {
+        if(state==RenderMode::Atlas && (throwable::levelKey()==level || item_effects::levelKey()==level || ragdoll::native::levelKey()==level)) {
             // Death meshes must be submitted on every world frame, including
             // frames in which Bedrock has no visible particle bucket.
             auto& screen=ctx.mScreenContext;
@@ -284,6 +283,7 @@ LL_TYPE_INSTANCE_HOOK(
             if(!screen.tessellator.mTessellating && !stack.stack->empty() && *stack.top()._m==glm::mat4(1.f)) {
                 auto const& camera=ctx.mImpl->mCameraPosition.get();
                 MobView mobView{screen,ctx.mImpl->mCameraTargetPosition.get(),camera,ctx.mClientInstance};
+                throwable::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 item_effects::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 ragdoll::native::render(level,{camera.x,camera.y,camera.z},ctx.mFrameAlpha,&mobView,drawMob);
             }

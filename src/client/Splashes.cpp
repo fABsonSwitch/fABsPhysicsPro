@@ -1,6 +1,7 @@
 #include "BoatRegistry.h"
 #include "RagdollCapture.h"
 #include "client/ItemEffects.h"
+#include "client/ThrowableEffects.h"
 #include "client/BlockDebrisClient.h"
 #include "client/BlockDebrisAudio.h"
 #include "client/BlockDebrisGrabInput.h"
@@ -307,6 +308,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             settings.appearance.snowSmoothShading,settings.appearance.grassSnowy,
             settings.appearance.snowThickness,settings.appearance.snowLOD2},true,&snowDensity);
     auto* dimensionHere=camera ? &camera->getDimension() : nullptr;
+
     item_effects::tick(dimensionHere,reinterpret_cast<uintptr_t>(&level));
     ragdoll::native::tick(dimensionHere,reinterpret_cast<uintptr_t>(&level));
     advanceSplashAudio(reinterpret_cast<std::uintptr_t>(dimensionHere));
@@ -412,7 +414,10 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     };
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
                    settings.pack.tickClock && settings.pack.liquid);
-    if (!settings.oceanPhysics && !settings.debris.sprintingPhysicsParticles && !sampleSnow) {
+    bool const scan=settings.oceanPhysics || settings.debris.sprintingPhysicsParticles || sampleSnow;
+    auto actors=(scan || throwable::active())?level.getRuntimeActorList():std::vector<Actor*>{};
+    throwable::tick(level,dimensionHere,actors);
+    if (!scan) {
         publishBlocks();
         if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
         if(camera) publishSurface(weatherScene); else clearSurface();
@@ -512,7 +517,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         observeWaterActor(*camera);
         if(auto* mount=camera->getVehicle()) observeWaterActor(*mount);
     }
-    for (auto* actor : level.getRuntimeActorList()) {
+    for (auto* actor : actors) {
         if (!actor || !actor->isAlive()) continue;
         if(heave && actor!=camera && &actor->getDimension()==active) observeWaterActor(*actor);
         if (sampleSnow && (actor->hasCategory(ActorCategory::Mob) || actor->isPlayer()) &&
@@ -616,6 +621,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    throwable::reset();
     item_effects::reset();
     ragdoll::native::reset();
     if (settings.replaceStockPrecipitation) {
