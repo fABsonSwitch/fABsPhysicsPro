@@ -42,7 +42,7 @@ struct Frame {
     std::vector<Row> rows;
     std::vector<Source> managed;
     Vec eye{};
-    bool nether{};
+    bool nether{},linear{};
     uint64_t sequence{};
     std::vector<volume::Sample> samples;
     Settings settings;
@@ -52,7 +52,7 @@ std::atomic<std::shared_ptr<Frame const>> latest{};
 std::atomic_uint64_t draws{},submits{},errors{},notices{},suppressed{};
 std::atomic_uintptr_t accepting{},currentDim{};
 std::atomic_uint64_t lastReady{},campHandled{},lastShown{},nextFrame{},eligible{},matched{},retained{};
-bool enabled{},hooked{};
+bool enabled{},hooked{},linearBlend{};
 ll::event::ListenerPtr edits;
 struct Hint {Vec p;bool other;};
 std::mutex pendingLock;
@@ -228,6 +228,17 @@ struct World {
     }
 };
 std::unique_ptr<World> world;
+// Arke reads its selection at launch. Never change its files. Without a
+// readable, enabled selection the stock display-space blend is assumed.
+bool shaderPack(std::filesystem::path const& mods) {
+    try {
+        std::ifstream file(mods/"arke"/"config.json");
+        if(!file) return false;
+        auto const config=nlohmann::json::parse(file,nullptr,false);
+        return config.is_object() && config.value("enabled",false) &&
+               config.value("shaderpack",std::string{}).ends_with(".zip");
+    } catch(std::exception const&) {return false;}
+}
 bool ready(mce::TexturePtr const& t) {
     auto const& data=t.mClientTexture.get();
     return data && t.mResourceLocationPtr && data->mIsMissingTexture==IsMissingTexture::No &&
@@ -281,6 +292,7 @@ bool start(std::filesystem::path const& path) {
         if(!settings.runs(false) && !flames::active()) return true;
         world=std::make_unique<World>();
         world->domain.settings=settings;
+        linearBlend=shaderPack(ll::mod::NativeMod::current()->getModDir().parent_path());
         pending.reserve(256);world->hints.reserve(256);
         edits=ll::event::EventBus::getInstance().emplaceListener<ll::event::BlockChangedEvent>(
             [](ll::event::BlockChangedEvent const& e){
@@ -359,6 +371,7 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         f->sequence=++nextFrame;
         f->eye=from;
         f->nether=int(local.getDimensionId())==1;
+        f->linear=linearBlend;
         f->level=level;f->client=unsigned(client->getClientSubId());f->model=resource;
         f->settings=w.domain.settings;
         auto const range=f->settings.smokePhysicsRange;
@@ -411,7 +424,7 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
         auto up=n.cross(right);
         double const x=(sprite.tile%4u)*32.,y=(sprite.tile/4u)*32.;
         particles::Sprite s{sprite.center,right,up,n,sprite.color*std::clamp(row.light,0.f,1.f),
-            sprite.width*.5,sprite.width*.5,std::min(.999f,sprite.alpha),
+            sprite.width*.5,sprite.width*.5,std::min(.999f,f->linear?linearOpacity(sprite.alpha,sprite.tile):sprite.alpha),
             {(x+.5)/128.,(y+.5)/128.},{(x+31.5)/128.,(y+31.5)/128.},{},row.sky,row.block};
         if(particles::valid(s)) batch.faces.push_back(s);
     }

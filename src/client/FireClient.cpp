@@ -2,11 +2,17 @@
 #include "Fire.h"
 #include "client/BlockDebrisClient.h"
 #include "client/WeatherParticles.h"
+#include "ll/api/memory/Hook.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/renderer/block/BlockTessellator.h"
+#include "mc/client/renderer/chunks/RenderChunkCoordinator.h"
+#include "mc/client/renderer/game/LevelRenderer.h"
+#include "mc/deps/game_refs/StackRefResult.h"
 #include <atomic>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <set>
 
 namespace physics_pro::flames {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings,fireVfx,mobFireVfx,fireSmokeParticles,firePhysicsRigidBodiesV2,
@@ -23,16 +29,99 @@ struct Frame {
     std::vector<Particle> rows;
     std::weak_ptr<ActorResourceDefinition> model;
     mce::TexturePtr texture;
+    uint64_t sequence{};
     explicit Frame(mce::TexturePtr const& t):texture(t) {}
 };
 struct World {
     Domain domain;
     native::Terrain terrain;
     uint64_t peak{},missing{},actorTicks{},bodyTicks{},fireTicks{};
+    StockGate stock;
+    std::set<Cell> sections;
+    uintptr_t dimension{};
+    std::vector<Cell> covered;
 };
 std::unique_ptr<World> world;
 std::atomic<std::shared_ptr<Frame const>> latest{};
 std::atomic_uint64_t draws{},quads{},failures{};
+std::atomic_uint64_t clock{},shown{},skippedMeshes{},rebuilds{};
+
+struct Hidden {
+    uintptr_t dimension{};
+    std::vector<Cell> cells;
+};
+std::atomic<std::shared_ptr<Hidden const>> hidden{};
+std::atomic_uint meshing{};
+std::atomic_bool anyHidden{};
+bool hooked{};
+// Terrain workers only read an immutable snapshot. Anything unlisted, and
+// everything when no snapshot exists, keeps the stock model.
+LL_TYPE_INSTANCE_HOOK(StockFire,ll::memory::HookPriority::Normal,BlockTessellator,
+    &BlockTessellator::tessellateInWorld,bool,Tessellator& tess,Block const& block,BlockPos const& pos,bool cached) {
+    struct Scope {Scope(){++meshing;} ~Scope(){--meshing;}} guard;
+    if(!anyHidden.load(std::memory_order_acquire)) return origin(tess,block,pos,cached);
+    auto const view=hidden.load();
+    if(!view || !mRegion || view->dimension!=reinterpret_cast<uintptr_t>(&mRegion->getDimension()) ||
+       !std::binary_search(view->cells.begin(),view->cells.end(),Cell{pos.x,pos.y,pos.z}) ||
+       !smoke::fire(smoke::identify(block.getTypeName()))) return origin(tess,block,pos,cached);
+    ++skippedMeshes;
+    return true;
+}
+void rebuild(World& w,Dimension& dim,size_t limit) {
+    if(w.sections.empty()) return;
+    auto client=ll::service::getClientInstance();
+    auto* renderer=client?client->getLevelRenderer():nullptr;
+    if(!renderer) return;
+    auto coordinator=renderer->getRenderChunkCoordinator(dim.getDimensionId());
+    if(!coordinator) return;
+    while(limit-- && !w.sections.empty()) {
+        auto const s=*w.sections.begin();
+        BlockPos const lo{s.x*16,s.y*16,s.z*16};
+        coordinator->_setDirty(lo,{lo.x+15,lo.y+15,lo.z+15},false,false,false);
+        w.sections.erase(w.sections.begin());
+        ++rebuilds;
+    }
+}
+// Publish before requesting meshes, so a rebuild always sees the new set.
+void updateStock(World& w,Dimension& dim,std::span<Source const> sources,uint64_t tick) {
+    if(!hooked) return;
+    auto const here=reinterpret_cast<uintptr_t>(&dim);
+    if(w.dimension && w.dimension!=here) {
+        w.stock.release([](Cell){});
+        w.sections.clear();
+        anyHidden.store(false,std::memory_order_release);
+        hidden.store({});
+        shown=0;
+    }
+    w.dimension=here;
+    w.covered.clear();
+    for(auto const& s:sources) if(w.domain.covers(s))
+        w.covered.push_back({int(std::floor(s.p.x)),int(std::floor(s.p.y)),int(std::floor(s.p.z))});
+    auto const last=shown.load();
+    bool const changed=w.stock.update(w.covered,last && tick-last<=4,[&](Cell c){w.sections.insert({c.x>>4,c.y>>4,c.z>>4});});
+    if(changed) {
+        auto next=std::make_shared<Hidden>();
+        next->dimension=w.dimension;
+        next->cells=w.stock.hidden();
+        bool const populated=!next->cells.empty();
+        hidden.store(populated?std::move(next):nullptr);
+        anyHidden.store(populated,std::memory_order_release);
+    }
+    rebuild(w,dim,4);
+}
+void restoreStock(World& w) {
+    anyHidden.store(false,std::memory_order_release);
+    hidden.store({});
+    w.stock.release([&](Cell c){w.sections.insert({c.x>>4,c.y>>4,c.z>>4});});
+    // Another dimension or level has already dropped these meshes.
+    auto client=ll::service::getClientInstance();
+    auto* player=client?client->getLocalPlayer():nullptr;
+    if(player && !w.sections.empty() && reinterpret_cast<uintptr_t>(&player->getDimension())==w.dimension)
+        rebuild(w,player->getDimension(),w.sections.size());
+    w.sections.clear();
+    w.dimension=0;
+    shown=0;
+}
 
 bool ready(mce::TexturePtr const& t) {
     auto const& data=t.mClientTexture.get();
@@ -50,6 +139,10 @@ void reset() {
     latest.store({});
     if(!world) return;
     auto& w=*world;
+    restoreStock(w);
+    if(auto const count=skippedMeshes.exchange(0)) ll::mod::NativeMod::current()->getLogger().info(
+        "Stock fire meshes skipped {} sections rebuilt {}",count,rebuilds.load());
+    rebuilds=0;
     auto const& n=w.domain.spawned;
     if(w.fireTicks || w.actorTicks || w.bodyTicks || failures) {
         ll::mod::NativeMod::current()->getLogger().info(
@@ -79,12 +172,19 @@ bool start(std::filesystem::path const& path) {
         if(config.enabled()) {
             world=std::make_unique<World>();
             world->domain.settings=config;
+            if(config.fireVfx && !hooked) {
+                hooked=StockFire::hook()>=0;
+                if(!hooked) ll::mod::NativeMod::current()->getLogger().warn("Stock fire stays visible under block flames");
+            }
         }
         return true;
     } catch(std::exception const&) {return false;}
 }
 bool stop() {
     reset();
+    if(hooked && !StockFire::unhook()) return false;
+    hooked=false;
+    if(meshing.load()) return false;
     world.reset();
     return true;
 }
@@ -98,6 +198,9 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
         if(!client || client->getLocalPlayer()!=&player || !dim || dim!=&player.getDimension() ||
            !player.getLevel().isClientSide()) {reset();return;}
         auto& w=*world;
+        auto const sequence=++clock;
+        // Runs first, on the state last drawn, so later failures still time out.
+        updateStock(w,*dim,sources,sequence);
         if(sources.empty() && w.domain.particles().empty()) {latest.store({});return;}
         auto const& pos=player.getEyePos();
         auto const& view=client->getCamera().mPosition.get();
@@ -133,7 +236,7 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
         auto frame=std::make_shared<Frame>(texture);
         frame->level=reinterpret_cast<uintptr_t>(&player.getLevel());
         frame->client=unsigned(client->getClientSubId());
-        frame->settings=w.domain.settings;frame->model=model;
+        frame->settings=w.domain.settings;frame->model=model;frame->sequence=sequence;
         frame->rows.assign(rows.begin(),rows.end());
         std::sort(frame->rows.begin(),frame->rows.end(),[&](Particle const& a,Particle const& b){
             return (a.p-eye).sq()>(b.p-eye).sq();
@@ -172,7 +275,7 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
     }
     if(batch.faces.empty()) return;
     auto status=particles::submit(ctx.mScreenContext,ctx.mImpl->mCameraTargetPosition.get(),camera,frame->texture,model,batch);
-    if(status.result==particles::Result::Submitted) {++draws;quads+=status.count;}
+    if(status.result==particles::Result::Submitted) {shown=frame->sequence;++draws;quads+=status.count;}
     else ++failures;
 }
 }

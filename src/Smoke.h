@@ -86,6 +86,15 @@ inline Sprite appearance(Particle const& p,Settings const& s,double partial) {
     return {p.old+(p.p-p.old)*t,light+(dense-light)*unit((p.average-1)/19),width,
             unit(opacity*s.smokeDensity),dispersion,(p.id&3u)+4u*unsigned(unit(dispersion)*3.f+.5f)};
 }
+// Java composites pixel smoke over the finished frame, after a shader pack's
+// final pass. Shader packs here blend particles in linear light instead, where
+// the same alpha hides far less of a bright sky. Return the alpha that darkens
+// the displayed background equally. The factors are the mean coverage of the
+// Java mask divided by that of each dispersion row in the bundled atlas.
+inline float linearOpacity(float alpha,unsigned tile) {
+    constexpr float coverage[]{.696f,.668f,.718f,.899f};
+    return 1.f-std::pow(1.f-unit(alpha)*coverage[std::min(tile/4u,3u)],2.2f);
+}
 // Keep Bedrock's plume when the replacement is thin or has drifted away.
 // SmokeHelper claims the call before the fractional spawn roll. A gust or
 // a quiet interval between bursts must not re-enable stock campfire puffs.

@@ -110,6 +110,52 @@ inline void advance(Particle& p,double dt,double time,bool ceiling) {
     p.p=p.p+p.v*dt;
 }
 
+struct Cell {
+    int x,y,z;
+    auto operator<=>(Cell const&) const=default;
+};
+// Java never meshes stock fire while block flames are on. Here the model sits
+// in a cached terrain mesh and only discovered fires have a replacement. Hide
+// a block after its flames have drawn steadily, and restore it when they stop.
+// touch reports cells whose section needs a new mesh.
+class StockGate {
+    struct State {unsigned good{},bad{};bool hidden{},covered{};};
+    std::map<Cell,State> cells;
+public:
+    static constexpr unsigned confirm=10,grace=40;
+    template<class Touch> bool update(std::span<Cell const> covered,bool drawing,Touch&& touch) {
+        bool changed=false;
+        for(auto& pair:cells) pair.second.covered=false;
+        if(drawing) for(auto const& cell:covered) cells[cell].covered=true;
+        for(auto it=cells.begin();it!=cells.end();) {
+            auto& s=it->second;
+            if(s.covered) {
+                s.bad=0;
+                if(!s.hidden && ++s.good>=confirm) {s.hidden=changed=true;touch(it->first);}
+            } else {
+                s.good=0;
+                if(!s.hidden || ++s.bad>=grace) {
+                    if(s.hidden) {changed=true;touch(it->first);}
+                    it=cells.erase(it);
+                    continue;
+                }
+            }
+            ++it;
+        }
+        return changed;
+    }
+    template<class Touch> void release(Touch&& touch) {
+        for(auto const& [cell,s]:cells) if(s.hidden) touch(cell);
+        cells.clear();
+    }
+    // Sorted for lookup from terrain workers.
+    std::vector<Cell> hidden() const {
+        std::vector<Cell> out;
+        for(auto const& [cell,s]:cells) if(s.hidden) out.push_back(cell);
+        return out;
+    }
+};
+
 struct FrameSprite {
     Vec center,color;
     double width,height,alpha;
@@ -217,6 +263,12 @@ public:
     Settings settings;
     std::array<uint64_t,6> spawned{};
     std::span<Particle const> particles() const {return particles_;}
+    // A block counts as replaced only while it owns a visible group of flames.
+    bool covers(Source const& s) const {
+        if(!settings.fireVfx || !smoke::fire(s.kind)) return false;
+        auto const it=active.find(key(s,0));
+        return it!=active.end() && it->second.last==ticks && it->second.count[0]+it->second.count[1]>=4;
+    }
     void clear() {active.clear();particles_.clear();spawned={};serial=1;ticks=0;time=0;}
     template<class Solid>
     void tick(Vec eye,std::span<Source const> sources,smoke::Settings const& smokeCfg,bool nether,Solid solid,std::span<Vec const> embers={}) {

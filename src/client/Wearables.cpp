@@ -177,12 +177,12 @@ LL_TYPE_INSTANCE_HOOK(ClothArmor,ll::memory::HookPriority::Normal,DataDrivenMode
 
 // Snapshot the player's posed model on the client thread. Matrices carry
 // model-space pixel translations. Body yaw and the feet origin are separate.
-Rig snapshot(Player& player,Vec feet) {
+Rig snapshot(Player& player,Vec feet,float partial=1.f) {
     Rig out;
     auto* anim=player.mAnimationComponent.get();
     if(!anim)return out;
     auto const& rigs=*anim->mBoneOrientations;
-    double const yaw=player.getInterpolatedBodyRot(1.f)*std::numbers::pi/180.;
+    double const yaw=player.getInterpolatedBodyRot(partial)*std::numbers::pi/180.;
     double const c=std::cos(yaw),s=std::sin(yaw),scale=double(player.mScale);
     for(auto const& [index,bones]:rigs) {
         for(auto const& b:bones) {
@@ -375,6 +375,7 @@ void render(Level& level,double partial,void* context,ragdoll::native::Submit dr
             point.y+=actor->getFeetPos().y-actor->getPosition().y;
             Vec feet{point.x,point.y,point.z};
             if(!feet.valid())continue;
+            auto const liveRig=snapshot(*actor,feet,float(partial));
             for(auto const& [tag,slot]:state.slots) {
                 // The actor can be a tick ahead of the solver during fast falls.
                 // Rebase the whole sheet, including locked points, to its current
@@ -385,6 +386,13 @@ void render(Level& level,double partial,void* context,ragdoll::native::Submit dr
                 batch.definition=slot.model;batch.texture=slot.texture;batch.triangulated=true;
                 auto const& piece=pieces.at(tag.second).mesh;
                 auto pose=interpolate(slot.last,slot.now,partial);
+                // Pins and rigid layers follow the part on this rendered frame.
+                // Free points still interpolate between the physics ticks. The
+                // shared vertex emitter below applies the feet correction once.
+                if(auto part=liveRig.find(tag.first);part!=liveRig.end()) {
+                    pose=part->second.pose;
+                    pose.origin=pose.origin-offset;
+                }
                 auto const textureSource=a::textureSource(piece.rules);
                 auto emit=[&](mesh::Triangle const& face,Vec color,double alpha){
                     for(auto const& v:face.vertices)
