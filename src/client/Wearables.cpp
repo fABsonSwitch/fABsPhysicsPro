@@ -59,6 +59,7 @@ struct Part {Pose pose;Box box;};
 using Rig=std::map<std::string,Part,std::less<>>;
 struct PlayerState {
     Actor const* owner{};
+    bool coveredBack{};
     Rig rig;
     std::map<std::pair<std::string,std::string>,Slot> slots;
 };
@@ -106,12 +107,13 @@ Mask maskFor(Actor& actor) {
     std::lock_guard lock(guard);
     auto found=states.find(uint64_t(actor.getRuntimeID().rawID));
     if(found==states.end() || found->second.owner!=&actor)return mask;
+    if(found->second.coveredBack)a::include(mask.bones,"cape");
     static constexpr char const* armorNames[]={"head","chest","legs","feet"};
     for(auto const& [tag,slot]:found->second.slots) {
         auto stamp=slot.drawn->load();
         if(!stamp || stamp+1<stats.ticks)continue;
         auto const& rules=pieces.at(tag.second).mesh.rules;
-        for(auto const& name:rules.hideParts)a::include(mask.bones,name);
+        if(rules.category!="Elytra")for(auto const& name:rules.hideParts)a::include(mask.bones,name);
         if(rules.category=="Back")a::include(mask.bones,"cape");
         if(rules.category=="Elytra")mask.wings=true;
         if(!settings.forceArmor)for(unsigned i=0;i<4;++i)
@@ -331,7 +333,10 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
     // query, pose snapshot and collision scan when there is nothing to draw.
     auto group=client->getTextureGroup();
     debris::wind::Reader wind(*local,dimension,weather,field);
-    for(auto& [id,state]:states)for(auto& [tag,slot]:state.slots)slot.seen=false;
+    for(auto& [id,state]:states) {
+        state.coveredBack=false;
+        for(auto& [tag,slot]:state.slots)slot.seen=false;
+    }
     size_t active=0;
     level.forEachPlayer([&](Player& player) {
         bool self=&player==local;
@@ -364,6 +369,16 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         // require a nonempty name and never override this internal slot.
         if(plan.cape==Route::DynamicCape || plan.cape==Route::StaticCape)
             plan.layers.push_back({"body","",plan.cape==Route::DynamicCape});
+        // Armour can cover an assigned Back item without releasing the stock
+        // cape. Keep this mask even when no cloth needs to be simulated.
+        bool coveredBack=equippedCape && plan.cape==Route::AssignedBack &&
+            std::none_of(plan.layers.begin(),plan.layers.end(),[&](auto const& layer){
+                return !layer.name.empty() && pieces.at(layer.name).mesh.rules.category=="Back";
+            });
+        if(plan.layers.empty() && !coveredBack){++stats.hidden;return true;}
+        auto& state=states[uint64_t(player.getRuntimeID().rawID)];
+        if(state.owner!=&player){state={};state.owner=&player;}
+        state.coveredBack=coveredBack;
         if(plan.layers.empty()){++stats.hidden;return true;}
         auto rig=snapshot(player,feet);
         if(!rig.contains("body")) {
@@ -376,8 +391,6 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         ++stats.rigs;
         auto model=debris::particles::definition(player);
         if(!model)return true;
-        auto& state=states[uint64_t(player.getRuntimeID().rawID)];
-        if(state.owner!=&player){state={};state.owner=&player;}
         auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
         std::vector<Box> boxes;
         scene.visit({feet-Vec{1.5,.5,1.5},feet+Vec{1.5,2.5,1.5}},[&](Box b){if(boxes.size()<256)boxes.push_back(b);});
@@ -462,19 +475,20 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         return true;
     });
     for(auto& [id,state]:states)std::erase_if(state.slots,[](auto const& s){return !s.second.seen;});
-    std::erase_if(states,[](auto const& s){return s.second.slots.empty();});
-    visible=active?key:0;
+    std::erase_if(states,[](auto const& s){return s.second.slots.empty() && !s.second.coveredBack;});
+    visible=states.empty()?0:key;
 }
 
-void render(Level& level,double partial,void* context,ragdoll::native::Submit draw) {
+void render(Level& level,Vec camera,double partial,void* context,ragdoll::native::Submit draw) {
     auto const key=reinterpret_cast<uintptr_t>(&level);
-    if(visible!=key || !(partial>=0 && partial<=1))return;
+    if(visible!=key || !camera.valid() || !(partial>=0 && partial<=1))return;
     struct Submission {Batch batch;std::optional<Batch> skin;std::shared_ptr<std::atomic_uint64_t> stamp;uint64_t tick;};
     std::vector<Submission> batches;
     {
         std::lock_guard lock(guard);
         if(visible!=key)return;
         for(auto const& [id,state]:states) {
+            if(state.slots.empty())continue;
             auto* actor=level.getRuntimePlayer(ActorRuntimeID{id});
             if(!actor || actor!=state.owner || actor->isInvisible() || !actor->isAlive())continue;
             auto point=actor->getInterpolatedPosition(float(partial));
@@ -501,10 +515,13 @@ void render(Level& level,double partial,void* context,ragdoll::native::Submit dr
                 }
                 auto* target=&batch;
                 auto textureSource=a::textureSource(piece.rules);
+                Vec const eye=camera-offset;
                 auto emit=[&](mesh::Triangle const& face,Vec color,double alpha){
-                    for(auto const& v:face.vertices)
-                        target->vertices.push_back({v.position+offset,v.normal,color*debris::particles::directional(v.normal),
+                    visibleSide(face,eye,[&](auto const& v,double sign){
+                        auto normal=v.normal*sign;
+                        target->vertices.push_back({v.position+offset,normal,color*debris::particles::directional(normal),
                             {std::clamp(double(v.u),0.,1.),a::textureV(textureSource,v.v)},alpha});
+                    });
                 };
                 bool ok=slot.dynamic?slot.sim.draw(partial,emit,smooth,0,&pose):drawStatic(*piece.cloth,pose,emit);
                 std::optional<Batch> skin;

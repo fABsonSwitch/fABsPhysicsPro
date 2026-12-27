@@ -338,7 +338,7 @@ LL_TYPE_INSTANCE_HOOK(
                 MobView mobView{screen,ctx.mImpl->mCameraTargetPosition.get(),camera,ctx.mClientInstance};
                 if(plants) vegetation::render(level,ctx);
                 if(smokeView) {smoke::render(level,ctx);flames::render(level,ctx);}
-                wearables::render(mLevel,ctx.mFrameAlpha,&mobView,drawMob);
+                wearables::render(mLevel,{camera.x,camera.y,camera.z},ctx.mFrameAlpha,&mobView,drawMob);
                 throwable::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 item_effects::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 ragdoll::native::render(level,{camera.x,camera.y,camera.z},ctx.mFrameAlpha,&mobView,drawMob);

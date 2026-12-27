@@ -3,6 +3,19 @@
 #include "BannerPole.h"
 
 namespace physics_pro::cloth {
+// The particle renderer culls back faces. Select the visible side of each
+// folded triangle without doubling the sprite count or the vertex budget.
+template<class Emit>
+inline void visibleSide(mesh::Triangle const& face,Vec eye,Emit&& emit) {
+    auto const& v=face.vertices;
+    Vec a=v[0].position;
+    bool back=(v[1].position-a).cross(v[2].position-a).dot(eye-a)<0.;
+    double sign=back?-1.:1.;
+    emit(v[0],sign);
+    emit(v[back?2:1],sign);
+    emit(v[back?1:2],sign);
+}
+
 // Default cape eligibility only. An assigned Back/Elytra layer has its own
 // texture and visibility rules and is never synthesized by this helper.
 enum class Route {Stock,AssignedBack,AssignedElytra,StaticCape,DynamicCape};

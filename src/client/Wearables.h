@@ -14,6 +14,6 @@ bool stop();
 void reset();
 void tick(::Level&,::Dimension*,WeatherConfig const&,WindDomain&);
 uintptr_t levelKey();
-void render(::Level& level,double partial,void* context,ragdoll::native::Submit draw);
+void render(::Level& level,debris::Vec camera,double partial,void* context,ragdoll::native::Submit draw);
 }
 }
