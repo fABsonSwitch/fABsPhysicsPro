@@ -2,6 +2,7 @@
 #include "ll/api/mod/RegisterHelper.h"
 #ifdef LL_PLAT_C
 #include "client/Effects.h"
+namespace physics_pro::dropped {bool start();bool stop();}
 #include "client/RagdollCapture.h"
 #include "client/BlockDebrisRender.h"
 #include "BlockDebrisConfig.h"
@@ -29,7 +30,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.84");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.88");
         return true;
     }
     bool enable() {
@@ -203,6 +204,7 @@ public:
 #endif
         if (!debris::collapse::enable()) {disable();return false;}
 #ifdef LL_PLAT_C
+        if(!dropped::start()){disable();return false;}
         if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce,mobs.mobPhysicsType,mobs.mobTriangleShader && pack.tickClock && pack.triangles,mobs.jointBlood))) {disable();return false;}
 #endif
         enableBoats();
@@ -211,6 +213,7 @@ public:
     bool disable() {
         if (!debris::collapse::disable()) return false;
 #ifdef LL_PLAT_C
+        if (!dropped::stop()) return false;
         if (!ragdoll::native::stop()) return false;
         if (!disableBoatRender()) return false;
         if (!disableWaterCamera()) return false;
