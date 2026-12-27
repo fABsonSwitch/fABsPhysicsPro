@@ -1,0 +1,87 @@
+#include "Smoke.h"
+#include <cassert>
+#include <iostream>
+#include <limits>
+using namespace physics_pro::smoke;
+
+struct Scene {
+    bool outside{},allowed=true;
+    Vec breeze{};
+    bool valid(Vec,double) const {return allowed;}
+    bool open(Vec) const {return outside;}
+    Vec wind(Vec) const {return breeze;}
+    template<class Visit> bool visit(Bounds,Visit) const {return true;}
+};
+
+int main() {
+    Settings cfg;
+    assert(cfg.valid() && cfg.limit()==4096 && cfg.enabled(false) && !cfg.enabled(true));
+    cfg.smokeInNether=true;assert(cfg.enabled(true));
+    cfg.smokeMode="VOLUMETRIC";assert(!cfg.enabled(false));
+    cfg.smokeDensity=std::numeric_limits<float>::quiet_NaN();assert(!cfg.valid());
+    assert(identify("minecraft:fire")==Kind::Fire && identify("soul_fire")==Kind::SoulFire);
+    assert(identify("minecraft:soul_campfire")==Kind::SoulCampfire && identify("campfire",true)==Kind::None);
+    assert(identify("custom:fire")==Kind::None && identify("minecraft:smoker")==Kind::None);
+    assert(std::abs(fireChance(.3f)-2./11.)<1.e-6 && fireChance(3)==1 && fireChance(0)==0);
+    Vec p{0,0,0},v{0,8,0};
+    assert(displace(p,.1,v,.025,[](Bounds,auto emit){
+        emit(Bounds{{-1,.25,-1},{1,.30,1}});return true;
+    }));
+    assert(std::abs(p.y-.15)<1.e-8 && v.y==0);
+    Particle q{};
+    q.scale=1.7f;q.phase=.5f;q.life=3;q.age=1;q.average=1;
+    q.old={1,0,0};q.p={3,2,1};
+    auto sprite=appearance(q,Settings{},.5);
+    assert(sprite.width==1.6875f && sprite.center.x==2.);
+    assert(std::abs(sprite.alpha-.9*.42*.9)<1.e-6 && std::abs(sprite.color.x-.56)<1.e-6);
+    q.life=0;q.average=20;
+    sprite=appearance(q,Settings{},1);
+    assert(sprite.alpha==0 && sprite.tile==12 && std::abs(sprite.color.x-.364)<1.e-6);
+    Scene scene;
+    Domain d;
+    Source one[]{{Kind::Other,{0,1,0}}};
+    assert(d.tick(.05,{},true,one,scene)==0);
+    assert(d.tick(.05,{},false,one,scene)==1);
+    auto const first=d.particles()[0];
+    assert(first.life>32 && first.life<42 && first.age==.025f);
+    assert(first.radius>=.1125f && first.radius<=.1875f && first.scale>=.93f && first.scale<=2.47f);
+    assert(d.interpolation(0)>.099 && d.interpolation(0)<.101);
+    scene.outside=true;
+    assert(d.tick(.05,{},false,{},scene)==1 && d.particles()[0].life<=1.3751f);
+    for(int i=0;i<56;++i) d.tick(.05,{},false,{},scene);
+    assert(d.particles().empty());
+    scene.allowed=false;assert(!d.tick(.05,{},false,one,scene));
+    scene.allowed=true;scene.outside=false;
+    d.settings.smokePhysicsRange=1;assert(d.tick(.05,{},false,one,scene)==0);
+    d.settings.smokePhysicsRange=100;
+    d.settings.smokeOther=3;assert(d.tick(.05,{},false,one,scene)==3);
+    assert(d.particles()[0].density==5);
+    assert(d.tick(.05,{101,0,0},false,{},scene)==0);
+    Source blaze[]{{Kind::Blaze,{}}};
+    assert(!d.tick(.05,{},false,blaze,scene));
+    d.settings.smokeBlaze=1;assert(d.tick(.05,{},false,blaze,scene)==1);
+    d.clear();d.settings.smokeParticleLimit=4;d.settings.smokeFire=3;
+    Source fireSource[]{{Kind::Fire,{0,0,0}}};
+    for(int i=0;i<20;++i) d.tick(.05,{},false,fireSource,scene);
+    assert(d.particles().size()==4);
+    d.clear();d.settings.smokeFire=0;
+    assert(d.tick(.05,{},false,fireSource,scene)==0);
+    Source campSource[]{{Kind::Campfire,{0,0,0}}};
+    d.settings.smokeCampfire=1;
+    for(int i=0;i<100;++i) d.tick(.05,{},false,campSource,scene);
+    assert(!d.particles().empty());
+    for(auto const& particle:d.particles()) assert(particle.velocity.valid() && valid(particle.p));
+    Domain windy,still;
+    scene.breeze={1,1,1};
+    assert(windy.tick(.05,{},false,one,scene)==1);
+    scene.breeze={};
+    assert(still.tick(.05,{},false,one,scene)==1);
+    auto const dv=windy.particles().front().velocity-still.particles().front().velocity;
+    assert((dv-Vec{.35,.07,.35}).sq()<1.e-12);
+    Domain full;
+    std::vector<Source> many;
+    for(int i=0;i<4100;++i) many.push_back({Kind::Other,{double(i%64),1,double(i/64)}});
+    assert(full.tick(.05,{},false,many,scene)==4096);
+    assert(!full.tick(.05,{},true,{},scene));
+    std::cout<<"Smoke defaults, sources, density, timing, cap, appearance, wind and collision passed\n";
+}

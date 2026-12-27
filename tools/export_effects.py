@@ -57,6 +57,7 @@ def export(destination, jar=None, signals=False):
     from liquid_effect import liquid_files
     files.update(liquid_files())
     files[weather_atlas] = (PACK/weather_atlas).read_bytes()
+    files["textures/fpp/smoke.png"] = (PACK / "textures/fpp/smoke.png").read_bytes()
     if signals:
         files["particles/liquid_surface.json"] = (PACK / "particles/liquid_surface.json").read_bytes()
         files["particles/ripple_signal.json"] = (PACK.parents[1] / "shaders/ripple_signal.json").read_bytes()

@@ -6,6 +6,7 @@
 #include "client/ThrowableEffects.h"
 #include "client/Wearables.h"
 #include "client/Vegetation.h"
+#include "client/SmokeClient.h"
 #include "client/Banners.h"
 #include "client/Leads.h"
 #include "client/Fishing.h"
@@ -461,16 +462,18 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                    settings.pack.tickClock && settings.pack.liquid);
     bool const scan=settings.oceanPhysics || settings.debris.sprintingPhysicsParticles || sampleSnow;
     bool const plants=vegetation::active();
-    auto actors=(scan || plants || leads::active() || fishing::active() || throwable::active())?level.getRuntimeActorList():std::vector<Actor*>{};
-    bool plantTick=false;
+    auto actors=(scan || plants || smoke::active() || leads::active() || fishing::active() || throwable::active())?level.getRuntimeActorList():std::vector<Actor*>{};
+    bool plantTick=false,smokeTick=false;
     if(auto game=ll::service::getClientInstance()) {
         if(auto* owner=game->getLocalPlayer();owner && &owner->getLevel()==&level) {
             if(leads::active())leads::tick(*owner,dimensionHere,settings.weather,field,actors);
+            if(smoke::active()) {smoke::tick(*owner,dimensionHere,settings.weather,field,actors);smokeTick=true;}
             if(plants) {vegetation::tick(*owner,dimensionHere,settings.weather,field,actors);plantTick=true;}
             if(fishing::active())fishing::tick(*owner,dimensionHere,settings.weather,field,actors);
         }
     }
     if(plants && !plantTick) vegetation::reset();
+    if(smoke::active() && !smokeTick) smoke::reset();
     banners::tick(level,dimensionHere,settings.weather,field);
     wearables::tick(level,dimensionHere,settings.weather,field);
     throwable::tick(level,dimensionHere,actors);
@@ -805,6 +808,7 @@ void resetScene() {
     splashAudio={};
     blocksClient.reset();
     liquid::reset();
+    smoke::reset();
     relay.reset();
     sentMarkers=markerSequence=0;
     pickAttempted=false;
@@ -870,12 +874,15 @@ bool startEffects(ClientEffects config) {
             ll::mod::NativeMod::current()->getLogger().warn("Block rendering unavailable");
         }
     }
+    if(subscription && !smoke::start(ll::mod::NativeMod::current()->getConfigDir()/"smoke.json"))
+        ll::mod::NativeMod::current()->getLogger().warn("Pixel smoke unavailable. Keeping stock particles.");
     if(subscription && !liquid::start(config.liquidSettings))
         ll::mod::NativeMod::current()->getLogger().warn("Liquid source input is only partially available");
     return subscription != nullptr;
 }
 
 bool stopEffects() {
+    if(!smoke::stop()) return false;
     if(!stopSnowCameraClip()) return false;
     if(!grabInput.disable(blockAudio.joint)) return false;
     if(!debris::disableRender() || !blocksClient.disable()) return false;

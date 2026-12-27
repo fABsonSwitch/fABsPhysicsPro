@@ -1,0 +1,299 @@
+#include "client/SmokeClient.h"
+#include "Smoke.h"
+#include "client/BlockDebrisClient.h"
+#include "client/BlockDebrisWindClient.h"
+#include "client/WeatherParticles.h"
+#include "ll/api/memory/Hook.h"
+#include "ll/api/mod/NativeMod.h"
+#include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/comprehensive/ParticleType.h"
+#include "mc/world/actor/ActorType.h"
+#include "mc/world/level/block/VanillaStates.h"
+#include "mc/world/level/block/states/BlockStateVariant.h"
+#include <atomic>
+#include <fstream>
+#include <nlohmann/json.hpp>
+
+namespace physics_pro::smoke {
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings,smokeMode,smokeInNether,smokeParticleLimit,
+    smokeDensity,smokePhysicsRange,smokeFire,smokeCampfire,smokeBlaze,smokeOther,particleLifetimeSmoke,
+    particleLifetimeVarianceSmoke,pixelSmokeDespawnTime,pixelSmokeDespawnTimeVariance,
+    smokeColorRed,smokeColorGreen,smokeColorBlue,smokeDenseColorRed,smokeDenseColorGreen,smokeDenseColorBlue)
+
+namespace {
+namespace native=debris::native;
+namespace particles=debris::particles;
+constexpr char asset[]="textures/fpp/smoke";
+struct Row {Particle p;uint8_t sky,block;float light;};
+struct Frame {
+    uintptr_t level{};
+    unsigned client{};
+    mce::TexturePtr texture;
+    std::weak_ptr<ActorResourceDefinition> model;
+    std::vector<Row> rows;
+    Settings settings;
+    double start{},end{};
+    explicit Frame(mce::TexturePtr const& t):texture(t) {}
+};
+std::atomic<std::shared_ptr<Frame const>> latest{};
+std::atomic_uint64_t draws{},submits{},errors{};
+std::atomic_uintptr_t accepting{},currentDim{};
+bool enabled{},hooked{};
+ll::event::ListenerPtr edits;
+struct Hint {Vec p;bool other;};
+std::mutex pendingLock;
+std::vector<Hint> pending;
+void remember(uintptr_t key,Vec pos,bool other) {
+    if(!key || accepting.load()!=key || !valid(pos)) return;
+    std::lock_guard lock(pendingLock);
+    if(pending.size()<256 && accepting.load()==key) pending.push_back({pos,other});
+}
+// Unscoped normal Smoke is deliberately ignored. Level callbacks also help
+// discover remote fires, while direct vanilla visuals remain untouched.
+LL_TYPE_INSTANCE_HOOK(SmokeNotice,ll::memory::HookPriority::Low,Level,&Level::$addParticle,::Particle*,
+    ParticleType id,Vec3 const& pos,Vec3 const& dir,int data,CompoundTag const* tag,bool global) {
+    if(id==ParticleType::LargeSmoke || id==ParticleType::CampfireSmoke || id==ParticleType::CampfireSmokeTall)
+        remember(reinterpret_cast<uintptr_t>(this),{pos.x,pos.y,pos.z},true);
+    return origin(id,pos,dir,data,tag,global);
+}
+struct Scene {
+    native::Terrain::View terrain;
+    debris::wind::Reader windReader;
+    WindShelter<256> shelter;
+    unsigned reads{};
+    bool valid(Vec p,double r) {
+        if(!native::position(p)) return false;
+        auto& cell=terrain.get(int(std::floor(p.x)),int(std::floor(p.y)),int(std::floor(p.z)));
+        if(!cell.available || cell.fluid.height>0) return false;
+        Vec half{r,r,r};
+        Bounds b{p-half,p+half};
+        bool hit=false;
+        return visit(b,[&](Bounds box){
+            if(b.max.x>box.min.x && b.min.x<box.max.x && b.max.y>box.min.y &&
+               b.min.y<box.max.y && b.max.z>box.min.z && b.min.z<box.max.z) hit=true;
+        }) && !hit;
+    }
+    template<class Fn> bool visit(Bounds b,Fn visitBox) {return terrain.visit(b,visitBox);}
+    bool open(Vec p) {
+        return std::floor(p.y)>=terrain.source.getAboveTopSolidBlock(int(std::floor(p.x)),int(std::floor(p.z)),true,true);
+    }
+    Vec wind(Vec p) {
+        auto const state=windReader.state();
+        if(!state || state->physicalStrength<=.001f) return {};
+        int const x=int(std::floor(p.x)),y=int(std::floor(p.y)),z=int(std::floor(p.z));
+        auto const h=shelter.height(x,z,[&](int i,int k){return windReader.column(i,k);},
+            [&](int i,int j,int k)->std::optional<WindBlock>{if(++reads>4096)return {};return windReader.cell(i,j,k);});
+        if(!h || y<*h) return {};
+        auto d=windReader.direction(x,y,z);
+        return Vec{d.x,d.y,d.z}*state->physicalStrength;
+    }
+};
+struct World {
+    Domain domain;
+    native::Terrain terrain;
+    std::vector<BlockPos> known;
+    std::vector<Hint> hints;
+    std::vector<Source> sources;
+    unsigned cursor{},sequence{};
+    uint64_t fires{},camps{},blazes{},other{},burning{},maxLive{},missing{};
+    Kind inspect(BlockSource& region,BlockPos const& pos) const {
+        if(pos.y<region.getMinHeight() || pos.y>=region.getMaxHeight() || !region.hasChunksAt(pos,0,false))
+            return Kind::None;
+        auto const& block=region.getBlock(pos);
+        if(block.isAir()) return Kind::None;
+        auto const kind=identify(block.getTypeName());
+        if(camp(kind) && block.getState<bool>(VanillaStates::Extinguished()).value_or(true)) return Kind::None;
+        return kind;
+    }
+    void discover(BlockSource& region,Vec eye,std::span<Actor* const> actors,Dimension* dim) {
+        sources.clear();
+        hints.clear();
+        {std::lock_guard lock(pendingLock);pending.swap(hints);}
+        auto note=[&](BlockPos const& pos) {
+            if(inspect(region,pos)==Kind::None) return;
+            if(known.size()<512 && std::find(known.begin(),known.end(),pos)==known.end()) known.push_back(pos);
+        };
+        for(auto h:hints) {
+            BlockPos pos{int(std::floor(h.p.x)),int(std::floor(h.p.y)),int(std::floor(h.p.z))};
+            note(pos);
+            if(h.other) {--pos.y;note(pos);}
+        }
+        // Bounded recovery for existing fires on join. No chunk requests.
+        for(int n=0;n<256;++n) {
+            unsigned const slot=cursor++%(17*17*9);
+            note({int(std::floor(eye.x))+int(slot%17)-8,int(std::floor(eye.y))+int(slot/289)-5,
+                  int(std::floor(eye.z))+int((slot/17)%17)-8});
+        }
+        double const r=domain.settings.smokePhysicsRange;
+        std::erase_if(known,[&](BlockPos const& pos){
+            Vec p{double(pos.x),double(pos.y),double(pos.z)};
+            if((p-eye).sq()>r*r+256.) return true;
+            auto kind=inspect(region,pos);
+            if(kind==Kind::None) return true;
+            sources.push_back({kind,p});
+            if(fire(kind)) ++fires;else ++camps;
+            return false;
+        });
+        auto random=[&]{return hash(++sequence);};
+        for(auto* actor:actors) {
+            if(!actor || sources.size()>=1024 || &actor->getDimension()!=dim || !actor->isAlive()) continue;
+            bool const blaze=actor->getEntityTypeId()==ActorType::Blaze;
+            if(!blaze && !actor->isOnFire()) continue;
+            auto const box=native::bounds(actor->getAABB());
+            if(!box.valid() || (box.center()-eye).sq()>=r*r) continue;
+            if(blaze) {
+                ++blazes;
+                for(int i=0;i<2;++i) sources.push_back({Kind::Blaze,box.min+box.size().times({random(),random(),random()})});
+            } else {
+                ++burning;
+                auto v=actor->getPosDelta();
+                sources.push_back({Kind::BurningActor,box.center(),{v.x,v.y,v.z}});
+            }
+        }
+        auto const managed=sources.size();
+        for(auto h:hints) if(h.other) {
+            bool nearby=false;
+            for(size_t i=0;i<managed;++i) {
+                auto const& s=sources[i];
+                Vec center=s.p;
+                if(fire(s.kind) || camp(s.kind)) center=center+Vec{.5,.75,.5};
+                if((center-h.p).sq()<=2.25) {nearby=true;break;}
+            }
+            if(!nearby) {sources.push_back({Kind::Other,h.p});++other;}
+        }
+    }
+};
+std::unique_ptr<World> world;
+bool ready(mce::TexturePtr const& t) {
+    auto const& data=t.mClientTexture.get();
+    return data && t.mResourceLocationPtr && data->mIsMissingTexture==IsMissingTexture::No &&
+           (unsigned(data->mTextureLoadState)&unsigned(TextureLoadState::LoadedBit));
+}
+}
+bool active() {return enabled;}
+uintptr_t levelKey() {auto f=latest.load();return f?f->level:0;}
+void reset() {
+    accepting=0;currentDim=0;latest.store({});
+    {std::lock_guard lock(pendingLock);pending.clear();}
+    if(!world) return;
+    auto& w=*world;
+    if(w.fires || w.camps || w.blazes || w.other || w.burning || w.missing || errors)
+        ll::mod::NativeMod::current()->getLogger().info(
+            "Smoke fireTicks {} campTicks {} blazeTicks {} other {} burningTicks {} peak {} draws {} quads {} missing {} errors {}",
+            w.fires,w.camps,w.blazes,w.other,w.burning,w.maxLive,draws.load(),submits.load(),w.missing,errors.load());
+    draws=0;submits=0;errors=0;
+    w.domain.clear();w.known.clear();w.hints.clear();w.sources.clear();
+    w.fires=w.camps=w.blazes=w.other=w.burning=w.maxLive=w.missing=0;
+}
+bool start(std::filesystem::path const& path) {
+    if(world || hooked || edits) return false;
+    Settings settings;
+    try {
+        if(std::filesystem::exists(path)) {
+            if(std::filesystem::file_size(path)>262144) return false;
+            std::ifstream file(path);
+            settings=nlohmann::json::parse(file).get<Settings>();
+        }
+        if(!settings.valid()) return false;
+        if(settings.smokeMode!="PIXELATED") return true;
+        world=std::make_unique<World>();
+        world->domain.settings=settings;
+        pending.reserve(256);world->hints.reserve(256);
+        edits=ll::event::EventBus::getInstance().emplaceListener<ll::event::BlockChangedEvent>(
+            [](ll::event::BlockChangedEvent const& e){
+                if(e.layer()!=0 || !accepting || identify(e.newBlock().getTypeName())==Kind::None) return;
+                auto& source=e.blockSource();
+                if(currentDim!=reinterpret_cast<uintptr_t>(&source.getDimension())) return;
+                auto const& p=e.pos();
+                remember(reinterpret_cast<uintptr_t>(&source.getLevel()),{double(p.x),double(p.y),double(p.z)},false);
+            });
+        hooked=SmokeNotice::hook()>=0;
+        enabled=true;
+        return true;
+    } catch(std::exception const&) {stop();return false;}
+}
+bool stop() {
+    enabled=false;
+    reset();
+    if(hooked && !SmokeNotice::unhook()) return false;
+    hooked=false;
+    if(edits && !ll::event::EventBus::getInstance().removeListener(edits)) return false;
+    edits.reset();world.reset();
+    return true;
+}
+void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDomain& wind,
+          std::span<Actor* const> actors) {
+    if(!enabled || !world) return;
+    try {
+        auto const level=reinterpret_cast<uintptr_t>(&local.getLevel());
+        auto const dimension=reinterpret_cast<uintptr_t>(dim);
+        if(currentDim!=dimension || accepting!=level) reset();
+        if(!dim || dim!=&local.getDimension() || !local.getLevel().isClientSide() ||
+           !world->domain.settings.enabled(int(local.getDimensionId())==1)) return;
+        auto client=ll::service::getClientInstance();
+        if(!client || client->getLocalPlayer()!=&local) {reset();return;}
+        auto const& camera=client->getCamera().mPosition.get();
+        auto const eye=local.getEyePos();
+        Vec from{eye.x,eye.y,eye.z},view{camera.x,camera.y,camera.z};
+        if(valid(view) && (view-from).sq()<=64.) from=view;
+        if(!valid(from)) {reset();return;}
+        currentDim=dimension;accepting=level;
+        auto& w=*world;
+        auto& blocks=dim->getBlockSourceFromMainChunkSource();
+        w.discover(blocks,from,actors,dim);
+        if(w.sources.empty() && w.domain.particles().empty()) {latest.store({});return;}
+        Scene scene{w.terrain.begin(blocks),debris::wind::Reader(local,dim,weather,wind),{}};
+        auto const count=w.domain.tick(.05,from,int(local.getDimensionId())==1,w.sources,scene);
+        w.maxLive=std::max<uint64_t>(w.maxLive,count);
+        if(!count) {latest.store({});return;}
+        auto group=client->getTextureGroup();
+        auto resource=particles::definition(local);
+        if(!group || !resource) {latest.store({});++w.missing;return;}
+        ResourceLocation const path{Core::PathView(asset)};
+        auto tex=group->getTexture(path,false,std::nullopt,cg::TextureSetLayerType::Color);
+        if(!ready(tex)) {latest.store({});++w.missing;return;}
+        auto f=std::make_shared<Frame>(tex);
+        f->level=level;f->client=unsigned(client->getClientSubId());f->model=resource;
+        f->settings=w.domain.settings;
+        f->start=w.domain.interpolation(0);f->end=w.domain.interpolation(1);
+        weather_particles::detail::Lighting light(blocks);
+        f->rows.reserve(count);
+        for(auto const& p:w.domain.particles()) if(auto l=light({p.p.x,p.p.y,p.p.z}))
+            f->rows.push_back({p,l->sky,l->block,l->daylight});
+        std::sort(f->rows.begin(),f->rows.end(),[&](Row const& a,Row const& b){
+            return (a.p.p-from).sq()>(b.p.p-from).sq();
+        });
+        latest.store(std::move(f));
+    } catch(std::exception const&) {latest.store({});++errors;}
+}
+void render(uintptr_t level,BaseActorRenderContext& ctx) {
+    auto const f=latest.load();
+    if(!f || f->level!=level || !ctx.mImpl || particles::drawing || !ready(f->texture) ||
+        unsigned(ctx.mScreenContext.subClientId)!=f->client || !(ctx.mFrameAlpha>=0 && ctx.mFrameAlpha<=1)) return;
+    auto model=f->model.lock();
+    if(!model) return;
+    auto const& camera=ctx.mImpl->mCameraPosition.get();
+    Vec eye{camera.x,camera.y,camera.z};
+    if(!valid(eye)) return;
+    static thread_local particles::Build batch;
+    batch.faces.clear();
+    batch.faces.reserve(f->rows.size());
+    double const partial=f->start+(f->end-f->start)*ctx.mFrameAlpha;
+    for(auto const& row:f->rows) {
+        auto const sprite=appearance(row.p,f->settings,partial);
+        if(sprite.alpha<.005f) continue;
+        auto n=(eye-sprite.center).unit();
+        auto right=(std::abs(n.y)>.999?Vec{0,0,1}:Vec{0,1,0}).cross(n).unit();
+        auto up=n.cross(right);
+        double const x=(sprite.tile%4u)*32.,y=(sprite.tile/4u)*32.;
+        particles::Sprite s{sprite.center,right,up,n,sprite.color*std::clamp(row.light,0.f,1.f),
+            sprite.width*.5,sprite.width*.5,std::min(.999f,sprite.alpha),
+            {(x+.5)/128.,(y+.5)/128.},{(x+31.5)/128.,(y+31.5)/128.},{},row.sky,row.block};
+        if(particles::valid(s)) batch.faces.push_back(s);
+    }
+    if(batch.faces.empty()) return;
+    auto result=particles::submit(ctx.mScreenContext,ctx.mImpl->mCameraTargetPosition.get(),camera,f->texture,model,batch);
+    if(result.result==particles::Result::Submitted) {++draws;submits+=result.count;}
+    else ++errors;
+}
+}
