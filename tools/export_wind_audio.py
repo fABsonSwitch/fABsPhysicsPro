@@ -69,6 +69,23 @@ def pack_bytes(source):
     return out.getvalue()
 
 
+def export_pcm(source, destination):
+    """Export the single, verified clip for continuous local pitch changes."""
+    import soundfile as sf
+
+    raw = read_wind(source)
+    with sf.SoundFile(BytesIO(raw)) as clip:
+        if (clip.samplerate, clip.channels, len(clip)) != (44100, 1, 2776095):
+            raise ValueError("Unexpected wind sample format")
+        samples = clip.read(dtype="int16")
+    data = b"FPPWIND1" + samples.astype("<i2", copy=False).tobytes()
+    target = Path(destination)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("xb") as output:
+        output.write(data)
+    return sha256(data).hexdigest()
+
+
 def export(source, destination):
     target = Path(destination)
     if target.suffix.lower() != ".mcpack":
@@ -83,10 +100,13 @@ def export(source, destination):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="User-supplied 26.4 v190b Fabric or Forge JAR")
-    parser.add_argument("destination", type=Path, help="New private .mcpack path")
+    parser.add_argument("destination", type=Path, help="New private .mcpack or wind.pcm path")
     args = parser.parse_args()
     try:
-        digest = export(args.source, args.destination)
-    except (BadZipFile, ValueError, RuntimeError, OSError) as error:
+        if args.destination.name == "wind.pcm":
+            digest = export_pcm(args.source, args.destination)
+        else:
+            digest = export(args.source, args.destination)
+    except (BadZipFile, ValueError, RuntimeError, OSError, ImportError) as error:
         parser.error(str(error))
     print(f"Local pack {args.destination}\nEvent {EVENT}\nSHA-256 {digest}")

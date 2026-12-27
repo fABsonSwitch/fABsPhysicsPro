@@ -16,13 +16,37 @@ Both loaders have matching WindSoundInstance bytecode. MixinLevelExtractor stops
 
 WindEnvelope supplies the existing 5% gain and 7.5% pitch interpolation. SoundParameters applies the nonnegative windVolume multiplier afterward, limits gain to [0,1] and pitch to [0.5,2]. The camera ABI keeps its unmultiplied values. The client applies windVolume only for playback.
 
-On pinned 26.60.14, registerLoop takes an opaque LoopingSoundState and direct gain/pitch setters require an opaque ServerSoundHandle. Weather.cpp instead passes a typed PlaySoundOptions aggregate with an explicit starting position to SoundEngine.play. WindAudio keeps one local voice, stops that voice before retuning, preserves an estimate of the source phase using the last requested pitch and replays after natural completion. It stops at zero gain, dimension change, loss of camera or weather, and scene cleanup. There is no persistent audio callback or global channel modification.
+## Continuous wind on Windows
 
-The design uses a four-tick retune interval, gain tolerance 0.02, pitch tolerance 0.025, silence cutoff 0.001 and five-second failed-start retry. These are Bedrock adaptation choices. The platform does not expose continuous gain/pitch control for a local numeric handle. Seek precision, clicks on retune, category mixing, the interpretation of a failed play result and actual loop continuity require listening tests. A stopped or paused audio device may lose synchronization with the level tick clock.
+For continuous pitch changes, install Python soundfile and NumPy locally. Run
+**python -B tools/export_wind_audio.py <supplied-jar> build/local/wind.pcm**
+and copy wind.pcm to the client mod's config directory. Set windVolume in
+wind-audio.json above zero. The export contains private audio and must stay
+outside source and release archives.
+
+On Windows the client prefers that recording over the resource pack. It plays
+the mono samples through XAudio2 in the Minecraft process, using the default
+output device. The main, sound and weather sliders multiply the smoothed wind
+gain. A short queue drains when ticks stop. Scene cleanup destroys both voices
+and releases the device. This path does not pass through Bedrock's spatial
+mixer. Per-device routing and mid-game device replacement remain unverified.
+
+Without the PCM file, the optional resource pack uses the game sound engine.
+The engine does not reliably apply seek offsets when retuning this event.
+This fallback can restart the clip, so use the PCM export for continuous wind.
+
+## Live check on 26.60.14
+
+In a storm, a temporary roof reduced the recorded mix from roughly 100 to
+10–15 RMS units, then removal restored outdoor sound. Short waveform matches
+against the supplied Ogg reached 0.77–0.97 during exposed intervals. The
+source position advanced from 21.89 s to 51.87 s across 28.6 s of playback.
+Measured pitch varied between 1.00 and 1.14. Thunder masked some intervals.
+Both supplied loaders produced identical PCM bytes.
 
 ## Tests
 
-- tests/test_wind_audio.py with both supplied JAR paths passes five tests, including wrong-asset rejection, exact audio and event checks, non-overwrite and loader agreement.
+- tests/test_wind_audio.py with both supplied JAR paths passes six tests with the optional decoder, including wrong-asset rejection, exact audio and event checks, non-overwrite and loader agreement.
 - tests/wind-audio.cpp with MSVC C++20 /W4 /WX /fp:strict checks phase wrap, mute, restart, invalid input, independent level changes, failed pack startup and 1,200 synthetic ticks. The synthetic scene requested 64 starts and maintained a maximum of one voice.
 - src/client/Weather.cpp passes clang-cl /Zs /W4 with the pinned headers. No live audio conclusion follows from this.
 - For client verification, listen in a fixed position through clear, rain, thunder and clearing. Repeat under a deep roof, beside a doorway, outdoors and while walking. Check the full 62.95 s source boundary, world reload, disable, missing pack and weather slider. Confirm no overlapping loops or stuck wind and compare pitch changes and gain transitions with the supplied Fabric profile.

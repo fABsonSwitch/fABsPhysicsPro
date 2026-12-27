@@ -51,6 +51,28 @@ class WindPackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs"):
             wind.pack_bytes(fixture())
 
+    def test_local_pcm(self):
+        if not JARS:
+            self.skipTest("No supplied v190b archive passed")
+        try:
+            import soundfile
+        except ImportError:
+            self.skipTest("Install soundfile to test native pitch export")
+        with TemporaryDirectory() as folder:
+            baseline = None
+            for index, source in enumerate(JARS):
+                path = Path(folder) / str(index) / "wind.pcm"
+                digest = wind.export_pcm(source, path)
+                data = path.read_bytes()
+                self.assertEqual(data[:8], b"FPPWIND1")
+                self.assertEqual(len(data), 8 + 2776095 * 2)
+                self.assertEqual(sha256(data).hexdigest(), digest)
+                if baseline is not None:
+                    self.assertEqual(digest, baseline)
+                baseline = digest
+                with self.assertRaises(FileExistsError):
+                    wind.export_pcm(source, path)
+
     def test_loader_inputs(self):
         if not JARS:
             self.skipTest("No supplied v190b archive passed")

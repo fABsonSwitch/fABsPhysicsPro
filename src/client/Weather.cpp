@@ -1,7 +1,6 @@
 #include "client/Effects.h"
-#ifdef FPP_TEST_WEATHER
 #include "ll/api/mod/NativeMod.h"
-#endif
+#include "client/LocalWind.h"
 #include "WeatherField.h"
 #include "WeatherScene.h"
 #include "WindAudio.h"
@@ -39,8 +38,8 @@ struct WindSink {
     bool playing(uint64_t handle) const {return engine.isPlayingSound(handle);}
 };
 WindAudio windAudio;
-uintptr_t audioOwner=0;
-
+uintptr_t audioOwner{},loopWorld{};
+LocalWind localWind;
 void updateWindAudio(uintptr_t world,Vector eye,FppCameraWindV1 const& sample,float volume) {
     if(!(volume>0.f) || !std::isfinite(volume)) {
         stopWindAudio();
@@ -49,11 +48,14 @@ void updateWindAudio(uintptr_t world,Vector eye,FppCameraWindV1 const& sample,fl
     if(auto client=ll::service::getClientInstance()) {
         auto engine=client->getSoundEngine();
         auto const key=reinterpret_cast<uintptr_t>(&*engine);
-        // Local handles are valid only on the engine which created them.
+        if(loopWorld && loopWorld!=world) stopWindAudio();
         if(audioOwner!=key) {
             audioOwner=key;
+            loopWorld=world;
+            localWind.reset();
             windAudio={};
         }
+        if(localWind.update(client->getOptions(),windCue(sample,volume),sample.tick)) return;
         WindSink sink{*engine,{float(eye.x),float(eye.y),float(eye.z)}};
         windAudio.update(world,sample,volume,sink);
     }
@@ -118,6 +120,8 @@ void stopWindAudio() {
             windAudio.reset(sink);
         }
     }
+    localWind.reset();
+    loopWorld=0;
     audioOwner=0;
     windAudio={};
 }
@@ -163,15 +167,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     });
     auto const sample=field.camera(x,y,z,exposure,strength);
     publishWind(sample);
-#ifdef FPP_TEST_WEATHER
-    if(sample.tick%20==0) {
-        auto const& w=sample.wind;
-        ll::mod::NativeMod::current()->getLogger().info(
-            "Wind sample {} xyz {} {} {} field {} {} {} angle {} rain {} thunder {} strength {} exposure {} volume {} pitch {}",
-            sample.tick,x,y,z,w.x,w.y,w.z,w.heading_degrees,float(weather->mRainLevel),float(weather->mLightningLevel),
-            w.strength,sample.exposure,sample.volume,sample.pitch);
-    }
-#endif
+
     updateWindAudio(reinterpret_cast<uintptr_t>(&dimension),eye,sample,settings.windVolume);
     if(!config.weatherParticles || config.extraParticlesPerTick==0) {scene.clearParticles();budget={};return;}
     WeatherHeights heights{x,z};
