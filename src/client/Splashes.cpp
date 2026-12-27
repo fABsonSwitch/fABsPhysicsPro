@@ -1,6 +1,6 @@
 #include "BoatRegistry.h"
 #include "BoatWater.h"
-#include "OceanQuadProbe.h"
+#include "OceanTessellator.h"
 #include "SnowTracks.h"
 #include "WeatherScene.h"
 #include "RippleBridge.h"
@@ -61,6 +61,7 @@ float unit() {
 }
 
 uint64_t markerSequence{},sentMarkers{};
+uint64_t droplets{},collisions{},unavailablePaths{};
 void emitRippleSignals(Level& level,Actor& camera) {
     ++markerSequence;
     auto const& events=weatherScene.ripples();
@@ -184,6 +185,9 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     advanceSplashAudio(reinterpret_cast<std::uintptr_t>(dimensionHere));
     if(weatherScene.begin(reinterpret_cast<uintptr_t>(dimensionHere))) weatherBudget={};
     Vector const eye = camera ? vector(camera->getEyePos()) : Vector{};
+    updateOceanSubdivision(dimensionHere,eye,
+        settings.pack.tickClock && settings.oceanPhysics && settings.oceanTessellation,
+        settings.oceanTessellationDistance);
     auto* snowDimension = snowEnabled && camera ? &camera->getDimension() : nullptr;
     bool const sampleSnow=snowEnabled && tracks.begin(reinterpret_cast<uintptr_t>(snowDimension),eye,settings.snow);
     if (snowEnabled && !sampleSnow && tracks.collect(snowFrame)) publishSnow(snowFrame);
@@ -265,11 +269,14 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         auto const* effect=textured ? &sprites[slot] : &spray;
         if (batch && query) {
             auto const path=batch->forecast(splash,style,*query);
+            if (!path) ++unavailablePaths;
             if (path && path->changed) {
+                ++collisions;
                 spray::bind(*path,style,set);
                 effect=&contactSprites[slot];
             }
         }
+        ++droplets;
         level.addParticleEffect(*effect,native(splash.position),vars);
     };
     contacts.begin(reinterpret_cast<std::uintptr_t>(&level));
@@ -392,13 +399,16 @@ void resetScene() {
             s.seen,s.replaced,s.layoutSkipped,s.shapeSkipped,s.dataSkipped,s.regions,
             s.mode,s.positions,s.count,s.indices,s.metadata);
     }
-    if(settings.pack.tickClock) {
-        auto const q=oceanQuadStats();
+    updateOceanSubdivision(nullptr,{},false);
+    if(settings.oceanTessellation && settings.pack.tickClock) {
+        auto const q=oceanSubdivisionStats();
         ll::mod::NativeMod::current()->getLogger().info(
-            "Ocean geometry samples {} supported {} faces {} up {} down {} mode {} begin {} positions {} count {} limit {} indices {} metadata {} channels {} flags {} lastFace {} order {} facing {} twoSided {}",
-            q.samples,q.supported,q.faces,q.up,q.down,q.mode,q.begin,q.positions,q.count,q.limit,q.indices,
-            q.metadata,q.channels,q.flags,q.lastFace,q.order,q.facing,q.twoSided);
+            "Ocean mesh eligible {} replaced {} added {} skipped {} dirty {}",
+            q.eligible,q.replaced,q.added,q.skipped,q.dirty);
     }
+    if(droplets) ll::mod::NativeMod::current()->getLogger().info(
+        "Custom droplets {} collisions {} unavailable paths {}",droplets,collisions,unavailablePaths);
+    droplets=collisions=unavailablePaths=0;
     if(settings.pack.fftSide) ll::mod::NativeMod::current()->getLogger().info(
         "FFT contacts side {} active {} serial {}",settings.pack.fftSide,ocean.spectrum().active,ocean.spectrum().serial);
     if(sentMarkers) ll::mod::NativeMod::current()->getLogger().info("Ripple signals issued {}",sentMarkers);

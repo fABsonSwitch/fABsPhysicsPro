@@ -25,7 +25,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.31");
+        ll::mod::NativeMod::current()->getLogger().info("fABs’ Physics Pro | Boat API v1 | 0.1.0-dev.32");
         return true;
     }
     bool enable() {
@@ -35,6 +35,11 @@ public:
             bool oceanPhysics = true;
             bool oceanParticles = true;
         } config;
+        struct Detail {
+            int version = 1;
+            bool oceanTessellation = false;
+            int oceanTessellationDistance = 64;
+        } detail;
         struct Targeting {
             int version = 1;
             bool oceanAdjustHitbox = false;
@@ -66,6 +71,11 @@ public:
             std::filesystem::create_directories(path.parent_path());
             if (!ll::config::loadConfig(config, path)) {
                 mod.getLogger().error("Cannot read version 1 boat settings. File left unchanged.");
+                return false;
+            }
+            if (!ll::config::loadConfig(detail, mod.getConfigDir() / "ocean-detail.json") ||
+                detail.oceanTessellationDistance<16 || detail.oceanTessellationDistance>512) {
+                mod.getLogger().error("Ocean detail distance must be between 16 and 512 blocks. File left unchanged.");
                 return false;
             }
             if (!ll::config::loadConfig(targeting, mod.getConfigDir() / "targeting.json")) {
@@ -127,7 +137,7 @@ public:
         }
         if ((config.oceanPhysics || debris.sprintingPhysicsParticles || weather.weatherParticles || weather.windPhysics || wind.windVolume>0.f ||
              (snow.snowPhysics && (snow.snowTracks || display.renderSnow))) &&
-            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow})) {
+            !startEffects({config.oceanPhysics, config.oceanParticles, debris, weather, snow, surface,pack,targeting.oceanAdjustHitbox, buoyancy.oceanStickyEntities,water,wind.windVolume,overlay.replaceStockPrecipitation,display.renderSnow,detail.oceanTessellation,detail.oceanTessellationDistance})) {
             disableBoatRender();
             disableWaterCamera();
             disableOceanTerrain();

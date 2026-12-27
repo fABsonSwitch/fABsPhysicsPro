@@ -111,6 +111,16 @@ def adapt(src, n, heading, waves=False, foam_jar=None):
     def render(name, row=0):
         return expand(name, n, heading, row)
     changed = {"shaders/world0/deferred4.fsh": render("clock.fsh")}
+    if waves:
+        # FFT stores the eased amplitude numerator (2.5 + .35*weather) in Z.
+        # Recover the wave-height factor used by the native layer predicate.
+        deposit = "shaders/world0/deferred5.csh"
+        text = sub(src.read(deposit).decode(), "sea.w==127.0", "sea.w==619.0", 1)
+        changed[deposit] = sub(text, "6.5*sea.z",
+            "6.5*(0.7+0.4*clamp((sea.z-2.5)/0.35,0.0,1.0))", 1)
+        helper = "shaders/lib/fpp_ripple_water.glsl"
+        changed[helper] = sub(src.read(helper).decode(),
+            "return h*smoothstep(0.0,0.035,edge);", "return h;", 1)
     def add(path, content):
         if path in names or path in changed:
             raise ValueError(f"Conflicting FFT shader resource {path}")

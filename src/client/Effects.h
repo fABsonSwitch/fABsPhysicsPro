@@ -26,6 +26,8 @@ struct ClientEffects {
     float windVolume=0.f;
     bool replaceStockPrecipitation=false;
     bool renderSnow=false;
+    bool oceanTessellation=false;
+    int oceanTessellationDistance=64;
 };
 bool startEffects(ClientEffects config);
 bool stopEffects();

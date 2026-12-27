@@ -73,6 +73,11 @@ def check(source, jars, gpu):
                 assert props.count("image.fppFft") == 4
                 assert f"false false {size+2} {4*(size+2)}" in props
                 assert ("image.fppRippleA" in props) == bool(i)
+                if i:
+                    deposit = z.read("shaders/world0/deferred5.csh")
+                    assert b"sea.w==619.0" in deposit and b"sea.w==127.0" not in deposit
+                    assert b"clamp((sea.z-2.5)/0.35" in deposit
+                    assert b"return h;" in z.read("shaders/lib/fpp_ripple_water.glsl")
                 first = 12 if i else 5
                 for k in range(first, first+3):
                     assert b"@" not in z.read(f"shaders/world0/deferred{k}.csh")

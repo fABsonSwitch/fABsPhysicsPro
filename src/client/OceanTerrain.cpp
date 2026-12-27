@@ -1,5 +1,5 @@
 #include "OceanTile.h"
-#include "OceanQuadProbe.h"
+#include "OceanTessellator.h"
 #include "OceanTag.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/renderer/block/BlockTessellator.h"
@@ -66,6 +66,7 @@ LL_TYPE_INSTANCE_HOOK(
         return origin(tess,block,pos,cached);
     auto& data=tess.mMeshData.get();
     auto const count=data.mPositions->size();
+    size_t const beforeCount=tess.mCount,beforeInfo=tess.mQuadInfoList->size();
     bool const result=origin(tess,block,pos,cached);
     auto const end=data.mPositions->size();
     if (end<=count || data.mColors->size()!=end || !mRegion) return result;
@@ -93,7 +94,7 @@ LL_TYPE_INSTANCE_HOOK(
         auto& color=(*data.mColors)[i];
         color=(color&0x00ffffffu)|((128u+unsigned(depth))<<24);
     }
-    observeOceanQuads(tess,count,pos);
+    if(result) subdivideOceanQuads(tess,count,pos,*mRegion,beforeCount,beforeInfo);
     return result;
 }
 }
