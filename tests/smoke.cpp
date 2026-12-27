@@ -13,7 +13,41 @@ struct Scene {
     template<class Visit> bool visit(Bounds,Visit) const {return true;}
 };
 
+static void pixelSources() {
+    Scene room;
+    for(auto kind:{Kind::Fire,Kind::SoulFire,Kind::Campfire,Kind::SoulCampfire,Kind::Blaze,Kind::Other}) {
+        Source source[]{{kind,{0,1,0}}};
+        Domain sim;
+        auto& s=sim.settings;
+        s.smokeFire=s.smokeCampfire=s.smokeBlaze=s.smokeOther=0;
+        s.particleLifetimeSmoke=4;
+        s.particleLifetimeVarianceSmoke=0;
+        assert(sim.tick(.05,{},false,source,room)==0);
+        if(fire(kind)) s.smokeFire=3;
+        else if(camp(kind)) s.smokeCampfire=1;
+        else if(kind==Kind::Blaze) s.smokeBlaze=1;
+        else s.smokeOther=1;
+        assert(sim.tick(.05,{},false,source,room)==1);
+        auto p=sim.particles().front();
+        assert(std::abs(p.life+p.age-2.2)<1e-5);
+        p.age=.55f;p.average=1;
+        s.smokeColorGreen=1;s.smokeDenseColorGreen=.6f;
+        s.smokeDensity=1;
+        auto normal=appearance(p,s,0);
+        assert(normal.alpha>0 && normal.color.y==1);
+        s.smokeDensity=.5f;
+        assert(appearance(p,s,0).alpha==normal.alpha*.5f);
+        p.average=20;
+        assert(std::abs(appearance(p,s,0).color.y-.6)<1e-6);
+        int ticks=1;
+        while(ticks<85 && sim.tick(.05,{},false,{},room)) ++ticks;
+        assert(ticks>=78 && ticks<=81);
+    }
+    std::cout<<"Six pixel smoke sources, colour, density and four-second expiry passed\n";
+}
+
 int main() {
+    pixelSources();
     Settings cfg;
     assert(cfg.valid() && cfg.limit()==4096 && cfg.enabled(false) && !cfg.enabled(true));
     cfg.smokeInNether=true;assert(cfg.enabled(true));
