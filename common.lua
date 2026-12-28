@@ -1,4 +1,4 @@
-local version = "0.1.0-dev.220"
+local version = "0.1.0-dev.222"
 set_version(version)
 add_rules("mode.debug", "mode.release")
 set_runtimes("MD")
@@ -40,6 +40,8 @@ target("fABsPhysicsPro")
             {tools = {"clang_cl"}}
         )
         set_toolchains("clang-cl")
+        -- Keep the PDB, but store only its name in the DLL.
+        add_shflags("/PDBALTPATH:fABsPhysicsPro.pdb", {force = true})
     end
 
     set_kind("shared")

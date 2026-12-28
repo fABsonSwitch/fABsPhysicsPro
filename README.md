@@ -30,6 +30,10 @@ python tools/export_effects.py "PhysicsPro-Local.mcpack" --local-jar "path/to/yo
 
 For the optional [splash audio pack](reference/WATER-AUDIO.md), enable the separate pack and set `localSplashPack` to `true` in `water-effects.json`. The volume multiplier is `oceanSplashVolumeNew`. Audio can play with spray turned off.
 
+### Updating a local installation
+
+Back up your settings and any custom effects before updating. The bundled effects replace matching files inside `resource_packs/PhysicsPro/`. If you use a locally generated effects pack, rebuild it against the new version and replace the whole effects folder to avoid mixing versions. Keep the original shader ZIPs in Arke. Rebuild the Advanced water library after a version change. Until the library matches, Physics Pro switches back to the original shader.
+
 ## Wearables
 
 With a cloth library installed, open **F8 → fABsPhysicsPro → Config → Wearables** in ModMenuBE. Scroll down the left column to find the tab. Choose **My player**, select an item for a slot, then press **Done**. Press **F5** to see your outfit. Select **None** to remove a piece. An elytra must be equipped for wing replacements to appear.

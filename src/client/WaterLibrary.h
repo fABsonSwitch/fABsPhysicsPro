@@ -4,6 +4,7 @@
 #include <bcrypt.h>
 #include <nlohmann/json.hpp>
 #include <array>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -57,8 +58,27 @@ inline fs::path zipName(std::string const& name) {
 // Publish with a same-directory rename. Only replace the exact bytes read
 // in this selection transaction. Never open an original pack for writing.
 inline void publish(fs::path const& path,std::string const& data,std::string const& expected={}) {
+    // Keep concurrent updates serialized, but never reuse or delete a file
+    // left by a previous run. Windows releases the lock even on process exit.
+    auto const leaf=fs::weakly_canonical(path).u8string();
+    auto const suffix=digest(std::string(leaf.begin(),leaf.end()));
+    auto const name=L"Local\\fABsPhysicsPro-water-"+std::wstring(suffix.begin(),suffix.end());
+    struct Lock {
+        HANDLE handle;
+        bool owned{};
+        ~Lock(){
+            if(owned) ReleaseMutex(handle);
+            if(handle) CloseHandle(handle);
+        }
+    } lock{CreateMutexW(nullptr,FALSE,name.c_str())};
+    check(lock.handle!=nullptr,"Cannot lock shader selection");
+    auto const result=WaitForSingleObject(lock.handle,0);
+    lock.owned=result==WAIT_OBJECT_0 || result==WAIT_ABANDONED;
+    check(lock.owned,"Shader selection is being updated");
+    static std::atomic_uint64_t sequence{0};
     auto tmp=path;
-    tmp+=L".fpp-staging";
+    tmp+=L".fpp-staging-"+std::to_wstring(GetCurrentProcessId())+L"-"+
+        std::to_wstring(GetTickCount64())+L"-"+std::to_wstring(sequence.fetch_add(1,std::memory_order_relaxed));
     auto h=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     check(h!=INVALID_HANDLE_VALUE,"Cannot stage selection");
     DWORD sent{};
