@@ -1,5 +1,7 @@
 // Windows only, isolated offscreen OpenGL check. No Minecraft or Arke calls.
 #include <vector>
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <Windows.h>
 #include <gl/GL.h>
@@ -49,7 +51,8 @@ static std::string read(std::filesystem::path const& dir,char const* file) {
     return text.str();
 }
 int main(int argc,char** argv) try {
-    ensure(argc==2 || (argc==3 && std::string(argv[2])=="--water"),"Usage liquid-gpu ROOT [--water]");
+    bool const bench=argc==3 && std::string(argv[2])=="--filter-bench";
+    ensure(argc==2 || bench || (argc==3 && std::string(argv[2])=="--water"),"Usage liquid-gpu ROOT [--water|--filter-bench]");
     std::filesystem::path root=argv[1];
     Context context;
 #pragma warning(push)
@@ -119,6 +122,66 @@ int main(int argc,char** argv) try {
     auto pair=[&](char const* vs,char const* fs) {
         return program({compile(vs,0x8b31),compile(fs,0x8b30)});
     };
+    if(bench) {
+        // Separate output for the second pass keeps repeated inputs identical.
+        constexpr int w=1920,h=1080;
+        GLuint images[3]{},stages[2]{};
+        glGenTextures(3,images);
+        std::vector<float> field(w*h),zero(w*h);
+        for(int i=0;i<3;++i) {
+            glBindTexture(GL_TEXTURE_2D,images[i]);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            glTexImage2D(GL_TEXTURE_2D,0,0x8235,w,h,0,0x8d94,GL_INT,zero.data());
+            glBindImageTexture(i,images[i],0,GL_FALSE,0,0x88ba,0x8235);
+        }
+        float const camera[]={1,0,0,0,0,1.7f,0,0,0,0,1,0,0,0,0,1};
+        for(int i=0;i<2;++i) {
+            auto p=stages[i]=program({compile(i?"horizontal.csh":"vertical.csh",0x91b9)});
+            glUseProgram(p);
+            glUniform1i(glGetUniformLocation(p,"fppLiquidDepth"),i?2:0);
+            glUniform1i(glGetUniformLocation(p,"fppLiquidTemp"),1);
+            glUniformMatrix4fv(glGetUniformLocation(p,"gbufferProjection"),1,GL_FALSE,camera);
+        }
+        auto run=[&]{
+            for(auto p:stages) {
+                glUseProgram(p);
+                glDispatchCompute((w+15)/16,(h+15)/16,1);
+                glMemoryBarrier(0xffffffffu);
+            }
+        };
+        for(int span:{0,96,640}) {
+            for(int y=0;y<h;++y)for(int x=0;x<w;++x) {
+                bool const wet=std::abs(x-w/2)<span/2 && (x+y*13)%19 && y>50;
+                field[y*w+x]=wet?1.f/(1.25f+.001f*(x%199)+.08f*(y%61)):0.f;
+            }
+            for(int i=0;i<3;++i) {
+                glBindTexture(GL_TEXTURE_2D,images[i]);
+                glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,0x8d94,GL_INT,i?zero.data():field.data());
+            }
+            for(int i=0;i<12;++i)run();
+            glFinish();
+            std::vector<double> ms;
+            for(int i=0;i<15;++i) {
+                auto start=std::chrono::steady_clock::now();
+                for(int j=0;j<8;++j)run();
+                glFinish();
+                ms.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/8);
+            }
+            glBindTexture(GL_TEXTURE_2D,images[2]);
+            glGetTexImage(GL_TEXTURE_2D,0,0x8d94,GL_INT,field.data());
+            ensure(!glGetError(),"filter benchmark");
+            size_t live=0;
+            for(auto d:field){ensure(std::isfinite(d) && d>=0 && d<1,"filter range");live+=d>0;}
+            ensure(span?live>size_t(span*900):!live,"filter coverage");
+            std::sort(ms.begin(),ms.end());
+            std::cout<<"1920x1080 span "<<span<<" pixels "<<live<<" median "<<ms[7]<<" ms\n";
+            std::ofstream out(root/("depth-"+std::to_string(span)+".bin"),std::ios::binary);
+            out.write(reinterpret_cast<char const*>(field.data()),field.size()*sizeof(float));
+            ensure(out.good(),"benchmark output");
+        }
+        return 0;
+    }
     if(argc==3) {
         pair("clock.vsh","clock.fsh");
         pair("water.vsh","water.fsh");
