@@ -96,6 +96,26 @@ int main() {
     // Bounded memory and one entry per campfire.
     {SeekClaim c;for(int i=0;i<1000;++i) {c.skip(level,{i+.5,64.5,.5});c.skip(level,{i+.2,64.4,.7});}
      assert(c.origins().size()==256);}
+    // A missing campfire must not turn into a generic smoke emitter.
+    // The hint from a rising puff also checks one block below it.
+    {struct Hint {Vec p;bool other;};
+     SeekClaim c;
+     std::vector<Hint> pending{{puff,true}};
+     c.skip(level,{10.1,65.1,10.5});
+     c.skip(level,{10.7,65.7,10.1});
+     c.seed(pending);
+     assert(pending.size()==3 && pending.front().other);
+     assert(!pending[1].other && !pending[2].other);
+     assert((pending[1].p-site-Vec{0,1,0}).sq()==0 && (pending[2].p-site).sq()==0);
+     c.clear();pending.assign(256,{puff,true});
+     for(int i=0;i<300;++i) {
+         Source s{Kind::Campfire,{double(i),64,5}};
+         c.hold(level,dim,{&s,1},true);
+         c.skip(level,{double(i),65,5});
+     }
+     c.seed(pending);
+     assert(pending.size()==1024 && pending[255].other);
+     for(size_t i=256;i<pending.size();++i)assert(!pending[i].other);}
     // Only a seek inside one replay carries ownership.
     {replay::Timeline t;PlaybackState s{};
      auto step=[&](unsigned f,unsigned g){s.flags=f;s.seekGeneration=g;return t.advance(s);};

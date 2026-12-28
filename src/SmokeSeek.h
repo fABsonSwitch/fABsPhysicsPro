@@ -68,5 +68,14 @@ public:
     }
     std::span<Vec const> sources() const {return camps;}
     std::span<Vec const> origins() const {return heard;}
+    // Remembered puffs are block lookup hints, never live particle events.
+    // Keep the 256 live hints, then at most 256 camps and 512 puff cells.
+    template<class Queue> void seed(Queue& pending) const {
+        for(auto p:camps) pending.push_back({p,false});
+        for(auto p:heard) {
+            pending.push_back({p,false});
+            pending.push_back({p-Vec{0,1,0},false});
+        }
+    }
 };
 }

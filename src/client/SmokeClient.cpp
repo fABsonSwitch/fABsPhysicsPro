@@ -395,8 +395,7 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
             if(claim.tick(lastReady!=0)) {
                 // Rebuild known campfires now instead of waiting for a scan
                 // or for another stock puff. Removed ones fail inspection.
-                for(auto p:claim.sources()) if(pending.size()<256) pending.push_back({p,false});
-                for(auto p:claim.origins()) if(pending.size()<256) pending.push_back({p,true});
+                claim.seed(pending);
             }
         }
         auto& blocks=dim->getBlockSourceFromMainChunkSource();
