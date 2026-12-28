@@ -132,6 +132,19 @@ int main() {
         auto const changed=live;
         CHECK(!edit.restore(rest,live) && live==changed && rest==glm::vec3(1));
     }
+    {
+        std::vector<std::string> rig{"body","leftArm","rightArm","leftLeg","rightLeg","rightShin"};
+        auto identity=[](auto const& s){return s;};
+        auto posed=[](std::string const& s){return glm::vec3(s=="rightLeg"?-1.9f:1.9f,12.f,0.f);};
+        CHECK(!m::playerRig(rig,identity,posed));
+        rig.push_back("head");
+        CHECK(!m::playerRig(rig,identity,[](auto const&){return glm::vec3{};}));
+        CHECK(m::playerRig(rig,identity,posed)==1);
+        rig.push_back("rightforearm");
+        CHECK(m::playerRig(rig,identity,posed)==2);
+        rig[4]="rightPants";
+        CHECK(!m::playerRig(rig,identity,posed));
+    }
     // Armour: head 1, chest 2, legs 4, feet 8.
     for(unsigned worn=0;worn<16;++worn)for(unsigned off=0;off<16;++off)
         CHECK(m::legHideable(worn,off)==(!((worn&4)&&!(off&4)) && !((worn&8)&&!(off&8))));

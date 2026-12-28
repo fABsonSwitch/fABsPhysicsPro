@@ -355,7 +355,19 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
             break;
         }
     }
+    std::optional<SkeletalHierarchyIndex> active;
+    int best=0;
+    for(auto const& [id,rig]:rigs) {
+        if(rig.size()<6)continue;
+        int const score=masking::playerRig(rig,
+            [](auto const& b)->decltype(auto){return b.mName->getString();},
+            [](auto const& b){return glm::vec3((*b.mMatrix->_m)[3]);});
+        if(score>best) {active=id;best=score;}
+        if(best==2)break;
+    }
+    if(!active)return out;
     for(auto const& [index,bones]:rigs) {
+        if(index!=*active)continue;
         for(auto const& b:bones) {
             auto const& rawName=b.mName->getString();
             auto const name=a::playerPart(rawName);

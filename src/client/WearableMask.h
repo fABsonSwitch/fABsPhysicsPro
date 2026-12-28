@@ -9,6 +9,27 @@ namespace a=cloth::assignments;
 template<class Rigs,class Key> auto findRig(Rigs& rigs,Key key) {
     return std::find_if(rigs.begin(),rigs.end(),[key](auto const& rig){return rig.first==key;});
 }
+// Equipment and unused model variants can expose the same joint names as
+// the player. Ignore identity matrices with coincident hip pivots. Do not
+// use the knee for this check: a replacement leg collapses it onto the hip.
+template<class Rig,class Name,class Origin> int playerRig(Rig const& bones,Name name,Origin origin) {
+    unsigned seen=0;
+    glm::vec3 left{},right{};
+    bool split=false;
+    for(auto const& b:bones) {
+        auto const& raw=name(b);
+        auto const part=a::playerPart(raw);
+        if(part=="head")seen|=1;
+        if(part=="body")seen|=2;
+        if(part=="left_leg"){seen|=4;left=origin(b);}
+        if(part=="right_leg"){seen|=8;right=origin(b);}
+        if(raw=="rightForearm" || raw=="rightforearm")split=true;
+        if(part=="left_arm")seen|=16;
+        if(part=="right_arm")seen|=32;
+    }
+    auto const d=left-right;
+    return seen==63 && glm::dot(d,d)>.01f ? (split?2:1) : 0;
+}
 // The articulated resource pack also uses secondary joints. Only normalize
 // their names for visibility. A peg still pins to the original upper leg.
 inline std::string_view part(std::string_view name) {
