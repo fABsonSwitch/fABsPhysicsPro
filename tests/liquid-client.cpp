@@ -148,7 +148,36 @@ static void renderBudget() {
     assert(stats.ready && stats.seen==count && stats.sent==1024 && stats.overBudget==2048);
 }
 
+static void outletChanges() {
+    Sources s;
+    BlockKey const left{-128,64,0},right{128,64,0},center{0,64,0};
+    for(auto p:{left,center,right}) assert(s.add(p,Outlet::Up));
+    std::vector<BlockKey> removed;
+    auto retire=[&](BlockKey k){removed.push_back(k);};
+    auto sample=[&](Vector camera,std::optional<SourceCell> cell){
+        s.reconcile(camera,[&](BlockKey p)->std::optional<SourceCell>{
+            if(p==center) return cell;
+            return SourceCell{0,true};
+        },retire);
+    };
+    // Exact inclusive radius, pre-existing occupied outlet, absent chunks.
+    sample({0,64,0},SourceCell{1,false});
+    sample({0,64,0},{});
+    sample({0,64,0},SourceCell{1,false});
+    sample({0,64,0},SourceCell{0,true});
+    sample({0,64,0},SourceCell{2,true});
+    assert(removed.empty());
+    sample({.01,64,0},SourceCell{3,false});
+    assert(removed.size()==2 && removed[0]==left && removed[1]==center);
+    assert(s.active().size()==1 && s.active()[0].key==right);
+    sample({-.01,64,0},{});
+    assert(s.active().empty() && removed.back()==right);
+    assert(s.add(center,Outlet::Down));
+    sample({0,64,0},SourceCell{4,false});
+    assert(s.active().size()==1);
+}
+
 int main() {
-    input();water();motion();renderBudget();
+    input();water();motion();renderBudget();outletChanges();
     std::cout<<"Liquid client acquisition, wet boundaries and two-step interpolation passed.\n";
 }

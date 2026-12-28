@@ -173,6 +173,21 @@ public:
                 ++result.changes;
             }
         }
+        if(!sources.active().empty()) {
+            auto& region=dim.getBlockSourceFromMainChunkSource();
+            sources.reconcile(listener,[&](BlockKey k)->std::optional<SourceCell> {
+                if(k.y<region.getMinHeight() || k.y>=region.getMaxHeight()) return {};
+                BlockPos const pos{k.x,k.y,k.z};
+                if(!region.hasChunksAt(pos,0,false)) return {};
+                auto const& block=region.getBlock(pos);
+                using Mat=SharedTypes::v1_26_20::MaterialType;
+                return SourceCell{block.mNetworkId,block.isAir() || block.getMaterial().mType==Mat::Water};
+            },[&](BlockKey p) {
+                if(audio.flow.remove(p)) range.retire(p);
+                result.toggle=Change::Removed;
+                ++result.changes;
+            });
+        }
         result.sources=sources.active().size();
         if(!result.sources && solver.data().empty()) {
             range.drained();

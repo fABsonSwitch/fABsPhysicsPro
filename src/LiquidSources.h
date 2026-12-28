@@ -3,7 +3,8 @@
 #include <span>
 
 namespace physics_pro::liquid {
-struct Source {BlockKey key;Outlet outlet;bool fresh;};
+struct SourceCell {uint32_t state;bool airOrWater;};
+struct Source {BlockKey key;Outlet outlet;bool fresh;std::optional<uint32_t> lastState{};};
 struct Hit {BlockKey block;Outlet face;};
 enum class Change { None,Added,Removed };
 struct Toggle {Change change{};BlockKey key{};};
@@ -45,6 +46,30 @@ class Sources {
 public:
     std::span<Source const> active() const {return {values.data(),count};}
     void clear(){count=0;held=false;}
+    // PhysicsWorld uses the camera and integer source position, not the
+    // centre of the supporting block. An unloaded cell isn't a block update.
+    template<class Read,class Retire>
+    void reconcile(Vector camera,Read&& read,Retire&& retire) {
+        size_t kept=0;
+        for(size_t i=0;i<count;++i) {
+            auto& source=values[i];
+            auto const p=source.key;
+            double const x=camera.x-p.x,y=camera.y-p.y,z=camera.z-p.z;
+            bool stop=x*x+y*y+z*z>16384.;
+            if(!stop) {
+                if(auto cell=read(p)) {
+                    stop=source.lastState && *source.lastState!=cell->state && !cell->airOrWater;
+                    source.lastState=cell->state;
+                }
+            }
+            if(stop) retire(p);
+            else {
+                if(kept!=i) values[kept]=source;
+                ++kept;
+            }
+        }
+        count=kept;
+    }
     bool remove(BlockKey key) {
         size_t index=find(key);
         if(index==count) return false;
