@@ -1,6 +1,7 @@
 """Validate both lip placements against the local archives without contacting GitHub."""
 from hashlib import sha256
 import json
+import re
 from pathlib import Path
 import sys
 import tomllib
@@ -15,6 +16,13 @@ DEST = f"mods/{MOD}/"
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def check_binary(data):
+    require(data[:2] == b"MZ", "native entry")
+    require(not re.search(rb"\bQA[0-9]{3,}\s", data), "test instrumentation in archived DLL")
+    require(not re.search(rb"Q\x00A\x00(?:[0-9]\x00){3,}\s\x00", data),
+            "wide test instrumentation in archived DLL")
 
 
 def check(version, root=ROOT):
@@ -58,7 +66,7 @@ def check(version, root=ROOT):
             require((manifest["name"], manifest["platform"], manifest["version"], manifest["entry"]) ==
                     (MOD, side, version, MOD + ".dll"), "manifest mismatch")
             require(archive.read(files[DEST + "icon.png"]) == (root / "icon.png").read_bytes(), "icon")
-            require(archive.read(files[DEST + manifest["entry"]])[:2] == b"MZ", "native entry")
+            check_binary(archive.read(files[DEST + manifest["entry"]]))
             pack = DEST + "resource_packs/PhysicsPro/"
             require((pack + "manifest.json" in files) == client, "pack location")
             allowed = {DEST + file for file in ("manifest.json", "icon.png", MOD + ".dll")}
