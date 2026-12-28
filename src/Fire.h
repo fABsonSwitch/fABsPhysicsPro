@@ -79,13 +79,13 @@ struct Particle {
     Type type{};
     uint32_t seed{};
     float speed{},width{},height{},phase{},noise{},fuel{},life{},age{},priorAge{};
-    bool soul{},actor{};
+    bool soul{},actor{},occluded{};
     double convPhase{};
 };
 struct Emitter {
     std::array<float,4> carry{};
     std::array<unsigned,4> count{};
-    float fuel=.8f;
+    float fuel=.8f,coverage=1.f;
     unsigned last{};
     uint32_t next{}; // round robin over the cubes of a mob
 };
@@ -245,7 +245,20 @@ inline double tone(double x) {
 inline double actorCoverage(uint32_t seed) {
     return random(seed,71)<.2f?.8:.05;
 }
+// Java composites a separate HDR fire buffer. Bedrock blends every layer
+// over the scene. Limit projected overlap in a dense pile, but retain
+// independent sparks, lifetimes, motion and the full set of heat sources.
+inline float fragmentCoverage(Vec center,std::span<Source const> pile) {
+    double overlap=0;
+    for(auto const& s:pile) {
+        if(s.kind!=Kind::BurningBody) continue;
+        double const d=(s.p-center).sq();
+        if(d<2.25) overlap+=(1.-d/2.25)*std::clamp(s.burnIntensity,0.f,1.f);
+    }
+    return float(4./std::max(4.,overlap));
+}
 inline FrameSprite appearance(Particle const& p,Settings const& cfg,double partial) {
+    if(p.occluded) return {};
     partial=std::clamp(partial,0.,1.);
     double const age=p.priorAge+(p.age-p.priorAge)*partial;
     double const ratio=age/p.life;
@@ -297,7 +310,11 @@ class Domain {
         Particle p;
         p.type=type;p.seed=serial++;p.soul=src.kind==Kind::SoulFire;
         p.actor=src.kind==Kind::BurningActor || src.kind==Kind::BurningBody;
-        if(src.kind==Kind::BurningBody) p.soul=src.soul;
+        if(src.kind==Kind::BurningBody) {
+            p.soul=src.soul;
+            // Decide once per particle so the pattern never flashes on camera movement.
+            p.occluded=flame(type) && owner.coverage<1.f && random(p.seed,131)>=owner.coverage;
+        }
         p.owner=key(src,p.actor?src.emitterId:0);
         p.fuel=fuel;p.convPhase=phase;
         auto r=[&](unsigned lane){return random(p.seed,lane);};
@@ -435,6 +452,7 @@ public:
                 if(++admitted>256) break;
                 auto const id=key(s,actor?s.emitterId:0);
                 auto& e=active[id];
+                if(body && !j) e.coverage=fragmentCoverage(s.p,sources.first(std::min<size_t>(sources.size(),256)));
                 double const phase=s.p.x*.73+s.p.y*1.17+s.p.z*.43+1.91*s.fireNormal;
                 bool const fresh=!e.last || ticks-e.last>1;
                 if(!actor && (fresh || (j==0 && ticks%3==0))) {

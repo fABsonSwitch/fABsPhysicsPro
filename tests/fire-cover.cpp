@@ -48,6 +48,38 @@ static double measure(char const* name,flames::Body const& body,double scale,boo
         name,live/size_t(frames),100*through[through.size()/2],100*through[through.size()*9/10],top,2*side);
     return through[through.size()/2];
 }
+static bool pileCoverage() {
+    smoke::Settings quiet;quiet.smokeMode="OFF";
+    flames::Domain d;
+    std::vector<smoke::Source> pile;
+    for(int i=0;i<64;++i)
+        pile.push_back({smoke::Kind::BurningBody,{(i%8-3.5)*.15,70.1,(i/8-3.5)*.15},{},uint64_t(i+1),{.08,.08,.08}});
+    if(flames::fragmentCoverage({12,70,0},pile)!=1.f || flames::fragmentCoverage(pile[0].p,{pile.data(),1})!=1.f) return false;
+    size_t shown=0,all=0;
+    double oldLight=0,newLight=0;
+    for(int tick=0;tick<60;++tick) {
+        d.tick({0,71,4},pile,quiet,false,[](debris::Vec){return false;});
+        if(tick<25 || tick%3) continue;
+        double a=1,b=1;
+        for(auto p:d.particles()) {
+            if(!flames::flame(p.type)) {if(p.occluded) return false;continue;}
+            ++all;
+            bool const visible=!p.occluded;
+            if(visible) ++shown;
+            else if(flames::appearance(p,d.settings,.5).alpha!=0) return false;
+            p.occluded=false;
+            auto const image=flames::appearance(p,d.settings,1);
+            double const u=-2*image.center.x/image.width,v=2*(image.center.y-70.4)/image.height;
+            if(std::abs(u)>1 || std::abs(v)>1) continue;
+            double const transmission=1.-image.alpha*mask(image.tile,u,v);
+            a*=transmission;
+            if(visible) b*=transmission;
+        }
+        oldLight+=a;newLight+=b;
+    }
+    std::printf("pile: %zu / %zu flames drawn, mean centre transmission %.3f -> %.3f\n",shown,all,oldLight/11,newLight/11);
+    return all>8000 && shown>300 && shown<all/4 && newLight>oldLight+1 && newLight<10;
+}
 int main() {
     auto const jointed=husk::jointed(false),plain=husk::plain();
     double const before=measure("jointed adult, before",husk::body(jointed,false),1,false);
@@ -55,7 +87,7 @@ int main() {
     double const after=measure("jointed adult, after",husk::body(jointed,true),1);
     double const adult=measure("plain adult, after",husk::body(plain,true),1);
     double const small=measure("jointed half size, after",husk::body(jointed,true,.5),.5);
-    bool const ok=before<.01 && joined<.02 && after>.2 && std::abs(after-adult)<.05 && small>.08;
+    bool const ok=pileCoverage() && before<.01 && joined<.02 && after>.2 && std::abs(after-adult)<.05 && small>.08;
     std::printf("fire cover: %s\n",ok?"passed":"FAILED");
     return ok?0:1;
 }

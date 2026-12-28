@@ -327,7 +327,8 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
         frame->level=reinterpret_cast<uintptr_t>(&player.getLevel());
         frame->client=unsigned(client->getClientSubId());
         frame->settings=w.domain.settings;frame->model=model;frame->sequence=sequence;
-        frame->rows.assign(rows.begin(),rows.end());
+        frame->rows.reserve(rows.size());
+        for(auto const& row:rows) if(!row.occluded) frame->rows.push_back(row);
         std::sort(frame->rows.begin(),frame->rows.end(),[&](Particle const& a,Particle const& b){
             return (a.p-eye).sq()>(b.p-eye).sq();
         });
