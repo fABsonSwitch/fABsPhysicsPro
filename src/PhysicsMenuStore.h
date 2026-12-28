@@ -5,6 +5,7 @@
 #include "ClothEditor.h"
 #include "BlockDebrisConfig.h"
 #include "MobRules.h"
+#include <chrono>
 #include <map>
 #include <string>
 #include <vector>
@@ -84,8 +85,8 @@ inline double fieldValue(Option const& option,Json const& data) {
         return control.decode(data.value("breakable",false) ? 6 : 0);
     if(!data.contains(path)) {
         auto file=std::string_view(option.file);
-        require((file=="ocean-detail.json" && option.path=="/enhancedSeafoam"sv) ||
-                (file=="cloth.json" && option.path=="/capePhysics"sv) || file=="mobs.json" || file=="projectiles.json" || file=="item-depths.json" || effectFile(file) ||
+        // The client fills missing keys in these files with the same defaults.
+        require(file=="ocean-detail.json" || file=="cloth.json" || file=="mobs.json" || file=="projectiles.json" || file=="item-depths.json" || effectFile(file) ||
                 file=="physics_cloth_config.json" || file==dynamic_blocks::config::nativeFile || option.path=="/client/soundVolume"sv,
                 "missing required field");
         return control.initial;
@@ -114,12 +115,29 @@ inline void edit(Json& data,Option const& option,double value) {
     else field=int64_t(control.encode(value));
 }
 
+// A write finishes in milliseconds. A folder left by a crash would otherwise
+// block every later save. Recover it only when it is old and holds nothing else.
+inline constexpr auto abandonedWrite=std::chrono::seconds(60);
+inline bool claimFolder(fs::path const& folder) {
+    if(fs::create_directory(folder)) return true;
+    std::error_code ec;
+    if(!fs::is_directory(fs::symlink_status(folder,ec)) || ec) return false;
+    auto const touched=fs::last_write_time(folder,ec);
+    if(ec || fs::file_time_type::clock::now()-touched<abandonedWrite) return false;
+    for(fs::directory_iterator it(folder,ec),end;!ec && it!=end;it.increment(ec))
+        if(it->path().filename()!="settings" || !fs::is_regular_file(it->symlink_status(ec))) return false;
+    if(ec) return false;
+    fs::remove(folder/"settings",ec);
+    if(ec || !fs::remove(folder,ec) || ec) return false;
+    return fs::create_directory(folder);
+}
+
 // Keep the original bytes until commit. A concurrently edited or removed file wins.
 inline void replaceFile(fs::path const& path,std::string const& original,std::string const& updated) {
     require(updated.size()<=menuFileLimit(path),"settings exceed size limit");
     auto folder=path;
     folder+=".menu-tmp";
-    require(fs::create_directory(folder),"settings write already in progress");
+    require(claimFolder(folder),"settings write already in progress");
     auto temp=folder/"settings";
     try {
         std::ofstream out(temp,std::ios::binary);

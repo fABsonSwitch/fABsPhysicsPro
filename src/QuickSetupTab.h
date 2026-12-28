@@ -41,7 +41,7 @@ struct Completion {
             auto folder=file;
             folder+=".menu-tmp";
             auto temp=folder/"settings";
-            require(fs::create_directory(folder),"setup save already in progress");
+            require(claimFolder(folder),"setup save already in progress");
             std::error_code ec;
             try {
                 std::ofstream out(temp,std::ios::binary);

@@ -93,7 +93,7 @@ struct Profile {
                     auto folder=file;
                     folder+=".menu-tmp";
                     auto temp=folder/"settings";
-                    require(fs::create_directory(folder),"another settings write is in progress");
+                    require(menu::claimFolder(folder),"another settings write is in progress");
                     std::error_code ec;
                     try {
                         std::ofstream out(temp,std::ios::binary);
