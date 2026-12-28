@@ -367,7 +367,14 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     bool const exportingNow=step.replay && (state.flags&PLAYBACK_STATE_EXPORTING);
     if(exporting && !exportingNow) debris::resetExportView();
     exporting=exportingNow;
-    if(step.hold) return;
+    if(step.hold) {
+        // A paused replay can go straight into an export. Look while the
+        // editor still draws the viewer.
+        if(auto client=ll::service::getClientInstance())
+            if(auto* viewer=client->getLocalPlayer();viewer && &viewer->getLevel()==&event.level())
+                debris::keepDefinition(*viewer);
+        return;
+    }
     bool const wasPaused=controls::paused();
     bool const gameplay=!step.replay && controls::poll(event.level());
     controls::Tick timings;
@@ -947,6 +954,7 @@ void clearSceneLocked() {
     clearTransientLocked();
 }
 void clearTransientLocked(bool seek) {
+    if(!seek) debris::forgetDefinition();
     debris::resetExportView();
     exporting=false;
     exportTicks=0;

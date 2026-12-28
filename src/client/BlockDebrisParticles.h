@@ -36,11 +36,18 @@ inline Resource otherDefinition(Actor const& viewer,std::span<Actor* const> acto
     }
     return {};
 }
+// Last definition found in this scene, kept across replay seeks. A seek or an
+// export clears every effect, and an export may then have no actor to ask.
+// Client tick only. Weak, so an unloaded resource is never reused.
+inline std::weak_ptr<::ActorResourceDefinition> lastDefinition;
 inline Resource definition(Actor const& viewer,std::span<Actor* const> actors,
                            std::weak_ptr<::ActorResourceDefinition> const& held={}) {
-    if(auto own=definition(viewer)) return own;
-    if(auto kept=held.lock()) return kept;
-    return otherDefinition(viewer,actors);
+    auto found=definition(viewer);
+    if(!found) found=held.lock();
+    if(!found) found=lastDefinition.lock();
+    if(!found) found=otherDefinition(viewer,actors);
+    if(found) lastDefinition=found;
+    return found;
 }
 
 // The pinned SDK does not expose both auxiliary PBR texture types. Ask the

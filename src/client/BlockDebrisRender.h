@@ -16,6 +16,9 @@ void clearRender();
 bool disableRender();
 RenderStats renderStats();
 std::string renderDiagnostics();
+// Remember a particle definition while effects are held, or drop it.
+void keepDefinition(LocalPlayer& player);
+void forgetDefinition();
 void resetExportView();
 // Request a camera sample for this level and consume the preceding world pass.
 std::optional<Vec> renderedView(uintptr_t level);

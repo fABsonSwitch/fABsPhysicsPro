@@ -521,6 +521,12 @@ std::string renderDiagnostics() {
     }
     return out.str();
 }
+void keepDefinition(LocalPlayer& player) {
+    if(auto own=particles::definition(player)) particles::lastDefinition=own;
+    else if(particles::lastDefinition.expired())
+        particles::lastDefinition=particles::otherDefinition(player,player.getLevel().getRuntimeActorList());
+}
+void forgetDefinition() {particles::lastDefinition.reset();}
 void resetExportView() {
     exportLevel.store(0);
     drawnView.reset();
@@ -544,8 +550,10 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
     auto definition=particles::definition(player);
     bool const fromPlayer=bool(definition);
     if(!definition && old && old->level==frame->level) definition=old->resources.lock();
+    if(!definition) definition=particles::lastDefinition.lock();
     if(!definition) definition=particles::otherDefinition(player,player.getLevel().getRuntimeActorList());
     if(definition) {
+        particles::lastDefinition=definition;
         std::lock_guard lock(diagnosticLock);
         if(fromPlayer) ++spritePlayer;else ++spriteOther;
         frame->resources=definition;
