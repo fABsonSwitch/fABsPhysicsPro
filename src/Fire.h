@@ -235,6 +235,14 @@ struct FrameSprite {
     unsigned tile;
     // Sample only the two central texels of the ember tile for a square silhouette.
     double inset() const {return tile==65 ? 15.5 : .5;}
+    // Every flame tile has an empty border of at least 6 by 3 texels. Leave
+    // most of it out of the quad, so nearby flames blend fewer empty pixels.
+    // The crop is centred: position, order and texel size do not change.
+    bool cropped() const {return tile<64;}
+    double insetX() const {return cropped() ? 5. : inset();}
+    double insetY() const {return cropped() ? 2. : inset();}
+    double drawnWidth() const {return cropped() ? width*(22./31.) : width;}
+    double drawnHeight() const {return cropped() ? height*(28./31.) : height;}
 };
 inline double tone(double x) {
     return std::clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.);

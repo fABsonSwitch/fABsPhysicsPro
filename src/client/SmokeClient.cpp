@@ -2,6 +2,7 @@
 #include "client/SmokeClient.h"
 #include "client/FireClient.h"
 #include "SmokeSeek.h"
+#include "SmokeDiscovery.h"
 #include "client/PlaybackClient.h"
 #include "BurningDebris.h"
 #include "client/PhysicsBurnClient.h"
@@ -191,6 +192,7 @@ struct World {
     std::vector<BlockPos> known;
     std::vector<Hint> hints;
     std::vector<Source> sources;
+    NearbySources nearby;
     unsigned cursor{},sequence{};
     std::weak_ptr<::ActorResourceDefinition> model;
     uint64_t fires{},camps{},blazes{},other{},burning{},maxLive{},missing{},noGroup{},noModel{};
@@ -249,16 +251,11 @@ struct World {
             }
         }
         auto const managed=sources.size();
-        for(auto h:hints) if(h.other) {
-            bool nearby=false;
-            for(size_t i=0;i<managed;++i) {
-                auto const& s=sources[i];
-                Vec center=s.p;
-                if(fire(s.kind) || camp(s.kind)) center=center+Vec{.5,.75,.5};
-                if((center-h.p).sq()<=2.25) {nearby=true;break;}
-            }
-            if(!nearby) {sources.push_back({Kind::Other,h.p});++other;}
-        }
+        if(hints.empty()) return;
+        // Room for every hint first, so the span below stays valid.
+        sources.reserve(managed+hints.size());
+        nearby.begin(std::span<Source const>(sources).first(managed),hints.size());
+        for(auto h:hints) if(h.other && !nearby.contains(h.p)) {sources.push_back({Kind::Other,h.p});++other;}
     }
 };
 std::unique_ptr<World> world;

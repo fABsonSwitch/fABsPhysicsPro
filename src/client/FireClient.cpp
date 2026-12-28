@@ -364,9 +364,9 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
         right=right.unit();
         auto up=normal.cross(right);
         double const x=32.*(image.tile%8),y=32.*(image.tile/8);
-        double const inset=image.inset();
-        particles::Sprite sprite{image.center,right,up,normal,image.color,image.width*.5,image.height*.5,image.alpha,
-            {(x+inset)/256.,(y+inset)/288.},{(x+32.-inset)/256.,(y+32.-inset)/288.},{},15,15};
+        double const insetX=image.insetX(),insetY=image.insetY();
+        particles::Sprite sprite{image.center,right,up,normal,image.color,image.drawnWidth()*.5,image.drawnHeight()*.5,image.alpha,
+            {(x+insetX)/256.,(y+insetY)/288.},{(x+32.-insetX)/256.,(y+32.-insetY)/288.},{},15,15};
         if(!particles::valid(sprite)) continue;
         batch.faces.push_back(sprite);
         if(collect && p.owner.kind==Kind::BurningActor && p.owner.id && flame(p.type))
