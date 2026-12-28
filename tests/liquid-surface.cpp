@@ -60,6 +60,21 @@ int main() {
     frame.particles.clear();
     s=filter.submit(frame,eye,{},send);
     assert(s.ready && !s.seen && !s.sent);
+    for(unsigned i=0;i<12;++i) {
+        Vector p{.11+.25*(i%4),.1,.1};
+        frame.particles.push_back({p,p,i<4?.05f:.075f*1.62f,i});
+    }
+    for(unsigned quota=0;quota<=12;++quota) {
+        unsigned cells=0,ids=0;
+        auto stats=filter.submit(frame,eye,{quota},[&](Billboard b){
+            assert(b.id<12 && !(ids&(1u<<b.id)));
+            ids|=1u<<b.id;
+            cells|=1u<<(b.id%4);
+            if(quota<=4)assert(b.id>=4);
+        });
+        assert(stats.sent==quota && stats.overBudget==12-quota);
+        if(quota>=4)assert(cells==15);
+    }
     Solver solver;
     assert(solver.enqueue({{},Outlet::North,64})==64);
     solver.advance([](BlockKey){return Voxel::Empty;},[](Contact,Vector){});

@@ -51,7 +51,7 @@ struct RadiusWrites {
 
 class SurfaceFilter {
     static constexpr uint32_t hardLimit=maxCpuDroplets;
-    struct Entry {Instance instance; BlockKey key; int next; bool interior=false;};
+    struct Entry {Instance instance; BlockKey key; int next; bool interior=false,first=false; unsigned char rank=0;};
     std::vector<Entry> entries;
     std::vector<int> buckets;
     std::vector<uint64_t> words;
@@ -118,7 +118,8 @@ public:
             hi={std::max(k.x,hi.x),std::max(k.y,hi.y),std::max(k.z,hi.z)};
         });
         if(entries.empty()) return stats;
-        if(!classifyCompact(lo,hi,stats)) {
+        bool const compact=classifyCompact(lo,hi,stats);
+        if(!compact) {
             size_t n=64;
             while(n<entries.size()*4) n*=2;
             buckets.assign(n,-1);
@@ -148,14 +149,50 @@ public:
             auto const quota=std::min(count,std::min(options.budget,maxParticleDraws)-stats.sent);
             stats.overBudget+=count-quota;
             if(!quota) continue;
-            // Midpoint stratification over the full pass, independent of frame
-            // number. At 3072 -> 1024 take the middle element of every triple.
+            // Cover distinct surface cells before spending more markers on
+            // overlapping caps. The occupancy map is dead after classification.
+            uint32_t cells=0;
+            if(compact && pass==0 && quota<count) {
+                float const fullRadius=options.particleRadius*1.62f;
+                for(bool shrinking:{false,true})for(auto& item:entries) {
+                    if(item.interior || (item.instance.radius<fullRadius)!=shrinking)continue;
+                    auto& word=words[size_t(item.next)>>6];
+                    auto bit=uint64_t(1)<<(item.next&63);
+                    if(!(word&bit))continue;
+                    word&=~bit;
+                    ++cells;
+                    item.first=true;
+                }
+            }
+            // Select by stable cell or particle identity. Inserting a new
+            // particle must not shift every subsequent marker in the stream.
+            bool const uniqueOnly=cells>=quota;
+            uint32_t remaining=uniqueOnly?quota:quota-cells,cut=0;
+            if(cells>1) {
+                uint32_t bins[256]{};
+                for(auto& item:entries) {
+                    if(item.interior || item.first!=uniqueOnly)continue;
+                    auto const key=uniqueOnly?spatialHash(item.key):item.instance.id;
+                    item.rank=static_cast<unsigned char>(mixBits(key)>>24);
+                    ++bins[item.rank];
+                }
+                while(cut<255 && bins[cut]<remaining)remaining-=bins[cut++];
+            }
             uint32_t phase=count/2;
             for(auto const& item:entries) {
                 if(int(item.interior)!=pass || !eligible(item)) continue;
-                phase+=quota;
-                if(phase<count) continue;
-                phase-=count;
+                if(cells>1) {
+                    if(item.first!=uniqueOnly) {
+                        if(uniqueOnly)continue;
+                    } else {
+                        if(item.rank>cut || (item.rank==cut && !remaining))continue;
+                        if(item.rank==cut)--remaining;
+                    }
+                } else {
+                    phase+=quota;
+                    if(phase<count)continue;
+                    phase-=count;
+                }
                 emit(billboard(history(item.instance)));
                 ++stats.sent;
             }
