@@ -16,7 +16,8 @@ namespace debris {struct Body;}
 namespace smoke {
 bool start(std::filesystem::path const&);
 bool stop();
-void reset();
+// A replay seek keeps known campfires until their plume draws again.
+void reset(bool seek=false);
 bool active();
 uintptr_t levelKey();
 void tick(LocalPlayer&,Dimension*,WeatherConfig const&,WindDomain&,std::span<Actor* const>,std::span<debris::Body>,

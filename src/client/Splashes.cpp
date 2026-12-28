@@ -1,5 +1,5 @@
 #include "BoatRegistry.h"
-#include "PlaybackState.h"
+#include "client/PlaybackClient.h"
 #include <bit>
 #include "client/OceanCell.h"
 #include <chrono>
@@ -348,25 +348,16 @@ void movementRipples(Actor& actor, bool boat, bool airborne, Vector const* recov
 }
 
 void clearSceneLocked();
-void clearTransientLocked();
+void clearTransientLocked(bool seek=false);
 replay::Timeline timeline;
-
-PlaybackState playbackSnapshot() {
-    HMODULE module{};
-    if(!GetModuleHandleExW(0,L"playback.dll",&module)) return {};
-    auto acquire=std::bit_cast<decltype(&playback_acquire_api)>(GetProcAddress(module,"playback_acquire_api"));
-    auto state=replay::snapshot(acquire?acquire(PLAYBACK_API_VERSION):nullptr);
-    FreeLibrary(module);
-    return state;
-}
 
 void onTick(ll::event::ClientLevelTickEvent& event) {
     std::lock_guard lock(sceneGuard);
-    auto const state=playbackSnapshot();
+    auto const state=replay::current();
     auto const step=timeline.advance(state);
     if(step.clear) {
         controls::reset();
-        clearTransientLocked();
+        clearTransientLocked(step.seek);
         if(logViews) ll::mod::NativeMod::current()->getLogger().info(
             "Playback transition flags {} generation {} tick {}",state.flags,state.seekGeneration,state.currentTick);
     }
@@ -932,7 +923,7 @@ void clearSceneLocked() {
     weatherPeak=0;
     clearTransientLocked();
 }
-void clearTransientLocked() {
+void clearTransientLocked(bool seek) {
     viewSample={};
     fishing::reset();
     leads::reset();
@@ -951,7 +942,7 @@ void clearTransientLocked() {
     blockEffects.reset();
     blocksClient.reset();
     liquid::reset();
-    smoke::reset();
+    smoke::reset(seek);
     relay.reset();
     sentMarkers=markerSequence=0;
     pickAttempted=false;
@@ -978,6 +969,15 @@ void resetScene() {
     controls::reset();
     clearSceneLocked();
 }
+}
+
+PlaybackState replay::current() {
+    HMODULE module{};
+    if(!GetModuleHandleExW(0,L"playback.dll",&module)) return {};
+    auto acquire=std::bit_cast<decltype(&playback_acquire_api)>(GetProcAddress(module,"playback_acquire_api"));
+    auto state=snapshot(acquire?acquire(PLAYBACK_API_VERSION):nullptr);
+    FreeLibrary(module);
+    return state;
 }
 
 bool startEffects(ClientEffects config) {

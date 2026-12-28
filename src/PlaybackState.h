@@ -22,8 +22,14 @@ inline bool freeView(PlaybackState const& state,double x,double y,double z) {
            std::abs(x)<=30000000 && std::abs(z)<=30000000 && std::abs(y)<65536;
 }
 
+inline bool editorPaused(uint32_t flags) {
+    return (flags&PLAYBACK_STATE_REPLAY_ACTIVE) && (flags&PLAYBACK_STATE_REPLAY_PAUSED) &&
+           !(flags&PLAYBACK_STATE_EXPORTING);
+}
+
 struct Step {
     bool replay, clear, hold;
+    bool seek; // the same replay continues after this clear
 };
 
 class Timeline {
@@ -33,16 +39,16 @@ public:
     Step advance(PlaybackState const& state) {
         bool const now=(state.flags&PLAYBACK_STATE_REPLAY_ACTIVE)!=0;
         bool const fast=now && (state.flags&PLAYBACK_STATE_CATCHING_UP);
-        bool const paused=now && (state.flags&PLAYBACK_STATE_REPLAY_PAUSED) &&
-                          !(state.flags&PLAYBACK_STATE_EXPORTING);
+        bool const paused=editorPaused(state.flags);
         // Clear once on entering catch-up, and flush queued world edits at
         // its end. Never infer a rewind from daylight or camera movement.
         bool const clear=now!=active || fast!=catchingUp ||
                          (now && !fast && generation!=state.seekGeneration);
+        bool const seek=clear && now && active;
         active=now;
         catchingUp=fast;
         generation=state.seekGeneration;
-        return {now,clear,fast || paused};
+        return {now,clear,fast || paused,seek};
     }
 };
 }

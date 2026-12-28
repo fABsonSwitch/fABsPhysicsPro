@@ -1,7 +1,8 @@
 #include "client/ClientPhysics.h"
 #include "client/SmokeClient.h"
 #include "client/FireClient.h"
-#include "Smoke.h"
+#include "SmokeSeek.h"
+#include "client/PlaybackClient.h"
 #include "BurningDebris.h"
 #include "client/PhysicsBurnClient.h"
 #include "client/BlockDebrisAudio.h"
@@ -59,6 +60,26 @@ struct Hint {Vec p;bool other;};
 std::mutex pendingLock;
 std::vector<Hint> pending;
 std::vector<Vec> mutedFireBlocks;
+SeekClaim claim;
+bool replaysCampfires{};
+std::atomic_uint64_t seekHeld{},seekSkipped{},campPassed{};
+bool heldBySeek(uintptr_t key,Vec point,bool client) {
+    if(!replaysCampfires || !key || !client || !valid(point)) return false;
+    auto const flags=replay::current().flags;
+    if(!(flags&PLAYBACK_STATE_REPLAY_ACTIVE)) return false;
+    std::lock_guard lock(pendingLock);
+    if(flags&PLAYBACK_STATE_CATCHING_UP) {claim.skip(key,point);++seekSkipped;return true;}
+    // Between the initial seek and first live tick Bedrock still emits
+    // particles. Remember their cells without accumulating a paused plume.
+    if(!accepting && replay::editorPaused(flags)) {
+        claim.skip(key,point);
+        ++seekHeld;
+        return true;
+    }
+    if(!claim.owns(key,point)) return false;
+    ++seekHeld;
+    return true;
+}
 bool remember(uintptr_t key,Vec pos,bool other,bool localLargeSmoke=false) {
     if(!key || accepting.load()!=key || !valid(pos)) return false;
     std::lock_guard lock(pendingLock);
@@ -119,6 +140,10 @@ LL_TYPE_INSTANCE_HOOK(SmokeNotice,ll::memory::HookPriority::Low,Level,&Level::$a
                     break;
                 }
             }
+        }
+        if(isCamp && !global && !tag) {
+            if(heldBySeek(key,point,isClientSide())) return nullptr;
+            ++campPassed;
         }
     }
     return origin(id,pos,dir,data,tag,global);
@@ -256,8 +281,17 @@ bool ready(mce::TexturePtr const& t) {
 }
 bool active() {return enabled;}
 uintptr_t levelKey() {auto f=latest.load();return f?f->level:0;}
-void reset() {
+void reset(bool seek) {
     flames::reset();
+    {
+        // Take only campfires the last frame owned, inside the smoke range.
+        std::vector<Source> owned;
+        if(auto const frame=latest.load();seek && frame) for(auto const& src:frame->managed)
+            if(ownsCampfire(src.kind,src.p,frame->eye,frame->settings,frame->nether)) owned.push_back(src);
+        std::lock_guard lock(pendingLock);
+        if(!seek || !world) claim.clear();
+        else claim.hold(accepting,currentDim,owned,lastReady!=0);
+    }
     accepting=0;currentDim=0;latest.store({});lastReady=0;lastShown=0;
     {std::lock_guard lock(pendingLock);pending.clear();mutedFireBlocks.clear();}
     if(!world) return;
@@ -272,6 +306,9 @@ void reset() {
         "Campfire replacements {}",count);
     if(auto count=notices.exchange(0)) ll::mod::NativeMod::current()->getLogger().info(
         "Stock smoke candidates {} ready {} matched {} replaced {} sparse {}",count,eligible.exchange(0),matched.exchange(0),suppressed.exchange(0),retained.exchange(0));
+    auto const held=seekHeld.exchange(0),skipped=seekSkipped.exchange(0),passed=campPassed.exchange(0);
+    if(held || skipped || passed) ll::mod::NativeMod::current()->getLogger().info(
+        "Campfire puffs held after seek {} skipped in catch-up {} left to stock {}",held,skipped,passed);
     if(w.volumeTicks) ll::mod::NativeMod::current()->getLogger().info(
         "Volumetric smoke ticks {} peak cells {} peak spacing {} retries {} compact ticks {}",
         w.volumeTicks,w.peakCells,w.maxCellSize,w.volumeRetries,w.volumeCompacts);
@@ -304,6 +341,7 @@ bool start(std::filesystem::path const& path) {
         if(!settings.runs(false) && !flames::active()) return true;
         world=std::make_unique<World>();
         world->domain.settings=settings;
+        replaysCampfires=settings.smokeCampfire>0 && settings.runs(false);
         linearBlend=shaderPack(ll::mod::NativeMod::current()->getModDir().parent_path());
         pending.reserve(256);world->hints.reserve(256);
         edits=ll::event::EventBus::getInstance().emplaceListener<ll::event::BlockChangedEvent>(
@@ -334,7 +372,11 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
     try {
         auto const level=reinterpret_cast<uintptr_t>(&local.getLevel());
         auto const dimension=reinterpret_cast<uintptr_t>(dim);
-        if(currentDim!=dimension || accepting!=level) reset();
+        if(currentDim!=dimension || accepting!=level) {
+            bool keep;
+            {std::lock_guard lock(pendingLock);keep=!accepting && claim.matches(level,dimension);}
+            reset(keep);
+        }
         if(!dim || dim!=&local.getDimension() || !local.getLevel().isClientSide() ||
            (!flames::active() && world->domain.settings.smokeMode=="OFF")) return;
         auto client=ll::service::getClientInstance();
@@ -347,6 +389,16 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         if(!valid(from)) {reset();return;}
         currentDim=dimension;accepting=level;
         auto& w=*world;
+        {
+            std::lock_guard lock(pendingLock);
+            if(!w.domain.settings.runs(int(local.getDimensionId())==1)) claim.clear();
+            if(claim.tick(lastReady!=0)) {
+                // Rebuild known campfires now instead of waiting for a scan
+                // or for another stock puff. Removed ones fail inspection.
+                for(auto p:claim.sources()) if(pending.size()<256) pending.push_back({p,false});
+                for(auto p:claim.origins()) if(pending.size()<256) pending.push_back({p,true});
+            }
+        }
         auto& blocks=dim->getBlockSourceFromMainChunkSource();
         w.discover(blocks,from,actors,dim,(from-Vec{eye.x,eye.y,eye.z}).sq()>4.?nullptr:&local);
         bool const nether=int(local.getDimensionId())==1;
