@@ -45,7 +45,7 @@ struct World {
     std::vector<Body> models;
     std::vector<ragdoll::native::FireBox> boxes;
     std::weak_ptr<::ActorResourceDefinition> model;
-    uint64_t mapped{},cubeTicks{};
+    uint64_t mapped{},cubeTicks{},limbTicks{};
     uint64_t wallFaces{},ceilingFaces{};
 };
 std::unique_ptr<World> world;
@@ -159,8 +159,8 @@ void reset() {
     }
     draws=0;quads=0;failures=0;
     if(w.mapped) ll::mod::NativeMod::current()->getLogger().info(
-        "Living fire mapped {} actor ticks, {} cube ticks",w.mapped,w.cubeTicks);
-    w.mapped=w.cubeTicks=0;
+        "Living fire mapped {} actor ticks, {} cube ticks, {} limb ticks",w.mapped,w.cubeTicks,w.limbTicks);
+    w.mapped=w.cubeTicks=w.limbTicks=0;
     if(w.wallFaces || w.ceilingFaces)
         ll::mod::NativeMod::current()->getLogger().info("Attached fire face ticks wall {} ceiling {}",w.wallFaces,w.ceilingFaces);
     w.emitters.clear();
@@ -260,12 +260,17 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
                 auto& model=w.models[models++];
                 model.emitter=s.emitterId;
                 model.parts.clear();
+                model.limbs.clear();
+                unsigned last=~0u;
                 auto const feet=s.p-Vec{0,s.halfExtents.y,0};
                 for(auto const& box:w.boxes) {
-                    Part part{feet+box.center,box.x,box.y,box.z};
-                    if(part.valid()) model.parts.push_back(part);
+                    Part part{feet+box.center,box.x,box.y,box.z,box.half};
+                    if(!part.valid()) continue;
+                    model.parts.push_back(part);
+                    if(box.limb!=last) {model.limbs.push_back(0);last=box.limb;}
+                    ++model.limbs.back();
                 }
-                if(!model.parts.empty()) {++w.mapped;w.cubeTicks+=model.parts.size();}
+                if(!model.parts.empty()) {++w.mapped;w.cubeTicks+=model.parts.size();w.limbTicks+=model.limbs.size();}
             }
             if(s.kind!=Kind::Fire || !native::position(s.p)) {w.emitters.push_back(s);continue;}
             Vec const floor=s.p-Vec{0,1,0};

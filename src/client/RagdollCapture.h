@@ -7,7 +7,8 @@ class ActorResourceDefinition;
 namespace mce {class TexturePtr;}
 
 namespace physics_pro::ragdoll::native {
-struct FireBox {debris::Vec center,x,y,z;};
+// Boxes of one limb follow each other. half is set when a limb has a joint.
+struct FireBox {debris::Vec center,x,y,z;unsigned limb{};double half{};};
 bool fireBoxes(uint64_t id,std::vector<FireBox>& out);
 struct Batch {
     std::shared_ptr<::ActorResourceDefinition> definition;

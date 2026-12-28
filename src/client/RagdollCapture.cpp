@@ -1,5 +1,6 @@
 #include "client/ClientPhysics.h"
 #include "RagdollCapture.h"
+#include "FireParts.h"
 #include "RemovalPolicy.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/IClientInstance.h"
@@ -190,6 +191,27 @@ bool collect(Actor& actor,Pose& pose,float alpha,std::vector<FireBox>* fire=null
     }
     if(!pose.position.valid() || !axes.valid() || !(scale>0 && scale<128)) return false;
     auto const unit=scale*double(actor.mScale)/16.;
+    std::vector<flames::Rest> rest;
+    auto finish=[&] {
+        static thread_local flames::LimbPlans plans;
+        auto const& plan=plans.lookup(rest);
+        if(plan.half.size()==rest.size()) {
+            for(size_t i=0;i<fire->size();++i) (*fire)[i].limb=unsigned(i);
+            return !fire->empty();
+        }
+        std::vector<FireBox> boxes;
+        boxes.reserve(rest.size());
+        for(size_t id=0;id<plan.half.size();++id) for(size_t i=0;i<rest.size();++i) {
+            if(plan.limb[i]!=int(id)) continue;
+            auto b=(*fire)[i];
+            b.limb=unsigned(id);
+            if(auto const own=rest[i].half();own>0 && plan.half[id]>own*1.0001)
+                b.half=(std::sqrt(b.x.sq())+std::sqrt(b.y.sq())+std::sqrt(b.z.sq()))*plan.half[id]/own;
+            boxes.push_back(b);
+        }
+        *fire=std::move(boxes);
+        return !fire->empty();
+    };
     for(auto const& [rc,condition]:*model->mRenderControllers) {
         if(!rc || number(condition,params)==0) continue;
         auto geometry=rc->getGeometry(params);
@@ -245,9 +267,12 @@ bool collect(Actor& actor,Pose& pose,float alpha,std::vector<FireBox>* fire=null
                 }
                 if(fire) {
                     auto const x=(points[1]-points[0])*.5,y=(points[2]-points[0])*.5,z=(points[4]-points[0])*.5;
-                    if(x.sq()>1.e-10 && y.sq()>1.e-10 && z.sq()>1.e-10)
+                    if(x.sq()>1.e-10 && y.sq()>1.e-10 && z.sq()>1.e-10) {
                         fire->push_back({(points[0]+points[7])*.5,x,y,z});
-                    if(fire->size()>=128) return true;
+                        rest.push_back({{o.x,o.y,o.z},{o.x+size.x,o.y+size.y,o.z+size.z},
+                                        std::abs(r.x)+std::abs(r.y)+std::abs(r.z)>1.e-3});
+                    }
+                    if(fire->size()>=128) return finish();
                     continue;
                 }
                 constexpr int corners[6][3]={{6,7,2},{0,1,4},{0,1,2},{5,4,7},{4,0,6},{1,5,3}};
@@ -267,8 +292,10 @@ bool collect(Actor& actor,Pose& pose,float alpha,std::vector<FireBox>* fire=null
             }
             if(!segment.faces.empty()) pose.parts.push_back(std::move(segment));
         }
+        // v190b captures the first model drawn for a mob, not its layers.
+        if(fire && !fire->empty()) break;
     }
-    return fire?!fire->empty():!pose.parts.empty();
+    return fire?finish():!pose.parts.empty();
 }
 struct Body {
     uint64_t id{};

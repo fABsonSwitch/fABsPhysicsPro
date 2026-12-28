@@ -1,6 +1,7 @@
 #pragma once
 #include "Smoke.h"
 #include <map>
+#include <numeric>
 
 namespace physics_pro::flames {
 using debris::Vec;
@@ -101,6 +102,7 @@ inline Vec halfSize(Source const& s) {
 // length of each edge, so they carry both rotation and size.
 struct Part {
     Vec center,x,y,z;
+    double limb{}; // half edges of the whole limb when this is only a piece of it
     bool valid() const {
         return smoke::valid(center) && x.valid() && y.valid() && z.valid() &&
             x.sq()>0 && y.sq()>0 && z.sq()>0 && x.sq()+y.sq()+z.sq()<256.;
@@ -110,7 +112,26 @@ struct Part {
 struct Body {
     uint64_t emitter{}; // Source::emitterId of the BurningActor
     std::vector<Part> parts; // every visible cube, at most 128
+    // Pieces per limb, in the order of the parts. Empty when each is its own.
+    std::vector<uint8_t> limbs{};
+    bool grouped() const {
+        size_t sum=0;
+        for(auto n:limbs) {if(!n) return false;sum+=n;}
+        return sum && sum==parts.size();
+    }
 };
+// Choose among the pieces of one limb by their surface.
+inline size_t piece(std::span<Part const> pieces,double unit) {
+    auto area=[](Part const& p) {
+        double const a=std::sqrt(p.x.sq()),b=std::sqrt(p.y.sq()),c=std::sqrt(p.z.sq());
+        return p.valid()?b*c+a*c+a*b:0.;
+    };
+    double total=0;
+    for(auto const& p:pieces) total+=area(p);
+    double left=unit*total;
+    for(size_t i=0;i+1<pieces.size();++i) if((left-=area(pieces[i]))<0) return i;
+    return pieces.size()-1;
+}
 struct PartPoint {Vec p,normal;};
 // Pick a side by its area, then a point on it.
 inline PartPoint partPoint(Part const& part,uint32_t seed,double offset) {
@@ -218,6 +239,12 @@ struct FrameSprite {
 inline double tone(double x) {
     return std::clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.);
 }
+// Bedrock uses alpha blending for particle sprites. Keep a stable subset
+// of bright cores above shader cutoffs instead of fading every layer to
+// nearly transparent. The expected coverage factor is 0.2.
+inline double actorCoverage(uint32_t seed) {
+    return random(seed,71)<.2f?.8:.05;
+}
 inline FrameSprite appearance(Particle const& p,Settings const& cfg,double partial) {
     partial=std::clamp(partial,0.,1.);
     double const age=p.priorAge+(p.age-p.priorAge)*partial;
@@ -233,6 +260,7 @@ inline FrameSprite appearance(Particle const& p,Settings const& cfg,double parti
     if(isFlame) {
         alpha=std::clamp(alpha*(.78+.27*p.fuel),0.,1.);
         alpha=std::pow(1.-std::pow(1.-alpha*.135,12.),double(cfg.fireOpacityPower))*.31;
+        if(p.owner.kind==Kind::BurningActor) alpha*=actorCoverage(p.seed);
     }
     // v190b scales mob dimensions by 1.31 but uploads pivotY unchanged.
     if(p.type==Type::Long) point.y+=.375*cfg.fireParticleScale;
@@ -280,7 +308,7 @@ class Domain {
             if(part) {
                 auto const at=partPoint(*part,p.seed,.12);
                 p.p=at.p;normal=at.normal;p.fuel=.82f;
-                size=float(std::clamp(part->extent()*(2./3.)*1.25,.5,1.));
+                size=float(std::clamp((part->limb>0?part->limb:part->extent())*(2./3.)*1.25,.5,1.));
                 motion={std::clamp(motion.x,-8.,8.),0,std::clamp(motion.z,-8.,8.)};
             }
         } else {
@@ -424,11 +452,13 @@ public:
                 constexpr float actorRates[]={4,3,.8f,.25f};
                 // Without captured cubes a mob keeps one emitter around its bounds.
                 std::span<Part const> parts;
+                std::span<uint8_t const> limbs;
                 if(actor && !body && s.emitterId) for(auto const& b:bodies) if(b.emitter==s.emitterId) {
                     parts=std::span(b.parts).first(std::min<size_t>(b.parts.size(),128));
+                    if(b.parts.size()<=128 && b.grouped()) limbs=b.limbs;
                     break;
                 }
-                float const crowd=parts.empty()?1.f:float(std::min<size_t>(parts.size(),32));
+                float const crowd=parts.empty()?1.f:float(std::min<size_t>(limbs.empty()?parts.size():limbs.size(),32));
                 for(unsigned k=0;k<4;++k) {
                     float const amount=actor?settings.mobFireParticleAmount*(body?s.burnIntensity:crowd):settings.fireParticleAmount;
                     if(fresh && !actor)
@@ -439,7 +469,14 @@ public:
                     constexpr unsigned caps[]={43,43,12,6};
                     for(unsigned n=0;n<count && (actor || e.count[k]<caps[k]);++n) {
                         if(parts.empty()) {spawn(Type(k));continue;}
-                        auto const& part=parts[e.next++%parts.size()];
+                        size_t pick;
+                        if(limbs.empty()) pick=e.next++%parts.size();
+                        else {
+                            size_t const at=e.next++%limbs.size();
+                            size_t const first=std::accumulate(limbs.begin(),limbs.begin()+ptrdiff_t(at),size_t{});
+                            pick=first+piece(parts.subspan(first,limbs[at]),random(serial,12));
+                        }
+                        auto const& part=parts[pick];
                         if(part.valid()) emit(Type(k),s,e.fuel,phase,e,&part);
                     }
                 }
