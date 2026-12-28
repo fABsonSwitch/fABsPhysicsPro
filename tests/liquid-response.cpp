@@ -4,8 +4,10 @@
 #include "LiquidSolver.h"
 #include "client/LiquidClient.h"
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <map>
+#include <optional>
 #include <unordered_map>
 
 using namespace physics_pro::liquid;
@@ -218,6 +220,193 @@ static void step(std::vector<Drop>& drops,Settings const& c,Scene const& scene) 
 }
 }
 
+// Single precision reference in the operation order of pbf_integrate.comp and
+// pbf_apply.comp. Every contact is resolved relative to the middle of its box,
+// and the voxel grid may lie anywhere in the simulation's own frame. Both
+// decide on which side of a cell boundary a resting droplet is rounded.
+namespace glsl {
+struct Drop {V at,before,speed;float life;};
+struct Hit {float time;int axis;float side;};
+static float inverseRoot(float x) {return 1.f/std::sqrt(x);}
+
+static std::optional<Hit> swept(V start,V end,V lo,V hi,float r) {
+    V const way=end-start;
+    float in=0,out=1;
+    Hit hit{0,-1,0};
+    for(int i=0;i<3;++i) {
+        float const least=lo[i]-r,most=hi[i]+r;
+        if(std::abs(way[i])<1e-8f) {
+            if(start[i]<least || start[i]>most) return {};
+            continue;
+        }
+        float const inverse=1.f/way[i];
+        float first=(least-start[i])*inverse,second=(most-start[i])*inverse;
+        if(first>second) std::swap(first,second);
+        if(first>in) {in=first;hit={first,i,way[i]>0?-1.f:1.f};}
+        out=std::min(out,second);
+        if(in>out) return {};
+    }
+    if(hit.axis<0) return {};
+    return hit;
+}
+static V local(V p,V guide,V half,float r) {
+    V const lo=half*-1.f,hi=half;
+    V near=p;
+    for(int i=0;i<3;++i) near[i]=std::min(std::max(p[i],lo[i]),hi[i]);
+    V const gap=p-near;
+    float const d2=gap.dot(gap);
+    if(d2>=r*r) {
+        auto const hit=swept(guide,p,lo,hi,r);
+        if(!hit) return p;
+        V n;n[hit->axis]=hit->side;
+        V const contact=guide+(p-guide)*std::max(hit->time-1e-4f,0.f);
+        V rest=p-contact;
+        float const into=rest.dot(n);
+        if(into<0) rest=rest-n*into;
+        return contact+rest+n*1e-4f;
+    }
+    if(d2>1e-12f) return near+gap*(r*inverseRoot(d2));
+    for(int i=0;i<3;++i) {
+        if(guide[i]<=lo[i]-r) {p[i]=lo[i]-r;return p;}
+        if(guide[i]>=hi[i]+r) {p[i]=hi[i]+r;return p;}
+    }
+    int axis=0;float side=-1,best=p.x-lo.x;
+    for(int i=0;i<3;++i) for(float s:{-1.f,1.f}) {
+        float const d=s<0?p[i]-lo[i]:hi[i]-p[i];
+        if(d<best) {best=d;axis=i;side=s;}
+    }
+    p[axis]=side<0?lo[axis]-r:hi[axis]+r;
+    return p;
+}
+static V sphereBox(V p,V guide,V lo,V hi,float r) {
+    V const middle=(lo+hi)*.5f;
+    return middle+local(p-middle,guide-middle,(hi-lo)*.5f,r);
+}
+// `grid` is uVoxelOrigin, the place of cell 0 in the frame of the positions.
+template<class Solid>
+V voxels(V p,V guide,float r,bool expand,V grid,Solid const& solid) {
+    int low[3],high[3];
+    for(int i=0;i<3;++i) {
+        low[i]=int(std::floor(std::min(p[i],guide[i])-r-grid[i]));
+        high[i]=std::min(low[i]+2,int(std::floor(std::max(p[i],guide[i])+r-grid[i])));
+    }
+    for(int z=low[2];z<=high[2];++z) for(int y=low[1];y<=high[1];++y) for(int x=low[0];x<=high[0];++x) {
+        BlockKey const k{x,y,z};
+        if(!solid(k)) continue;
+        V lo=grid+V{float(x),float(y),float(z)},hi=lo+V{1,1,1};
+        if(expand) for(int i=0;i<3;++i) {
+            if(solid(plus(k,offsets[2*i]))) lo[i]-=1;
+            if(solid(plus(k,offsets[2*i+1]))) hi[i]+=1;
+        }
+        p=sphereBox(p,guide,lo,hi,r);
+    }
+    return p;
+}
+template<class Solid>
+void step(std::vector<Drop>& drops,Config const& c,V grid,Solid const& solid) {
+    constexpr float dt=.025f;
+    constexpr double pi=std::numbers::pi;
+    float const size=c.radius,h=size*2.689655f,h2=h*h,d3=size*1.4137931f,mass=1000.f*d3*d3*d3;
+    float const scale=(size/.145f)*(size/.145f);
+    float const polyK=float(315/(64*pi*std::pow(double(h),9))),spikyK=float(-45/(pi*std::pow(double(h),6)));
+    auto radius=[&](Drop const& d) {return .72f*size*std::clamp(d.life/c.shrink,0.f,1.f);};
+    auto poly=[&](float r2) {float const x=h2-r2;return r2>=h2?0.f:polyK*x*x*x;};
+    auto slope=[&](V r,float r2) {
+        if(r2<=1e-12f || r2>=h2) return V{};
+        float const x=h-std::sqrt(r2);
+        return r*(spikyK*x*x*inverseRoot(r2));
+    };
+    float const inverseQ=1.f/poly(.3f*h*(.3f*h));
+    for(auto& d:drops) {
+        d.life-=dt;
+        if(d.life<=0) continue;
+        d.before=d.at;
+        d.speed=d.speed+c.gravity*dt;
+        d.at=voxels(d.at+d.speed*dt,d.before,radius(d),true,grid,solid);
+    }
+    std::erase_if(drops,[](Drop const& d){return d.life<=0;});
+    auto home=[&](V p) {return cell({p.x/h,p.y/h,p.z/h});};
+    std::vector<BlockKey> member;
+    for(auto const& d:drops) member.push_back(home(d.at));
+    std::vector<std::vector<int>> near(drops.size());
+    std::vector<float> lambda(drops.size());
+    std::vector<V> move(drops.size());
+    for(int pass=0;pass<2;++pass) {
+        for(size_t i=0;i<drops.size();++i) {
+            auto const p=drops[i].at;
+            auto const mine=home(p);
+            near[i].clear();
+            float density=mass*poly(0),squares=0;
+            V sum;
+            for(size_t j=0;j<drops.size();++j) {
+                auto const& m=member[j];
+                if(i==j || std::abs(m.x-mine.x)>1 || std::abs(m.y-mine.y)>1 || std::abs(m.z-mine.z)>1) continue;
+                V const r=p-drops[j].at;
+                float const r2=r.dot(r);
+                if(r2>=h2) continue;
+                near[i].push_back(int(j));
+                density+=mass*poly(r2);
+                V const g=slope(r,r2)*(mass/1000.f);
+                squares+=g.dot(g);
+                sum=sum+g;
+            }
+            squares+=sum.dot(sum);
+            lambda[i]=std::clamp((1.f-density/1000.f)/(squares+120.f/scale),-.1f*scale,.1f*scale);
+        }
+        for(size_t i=0;i<drops.size();++i) {
+            V all;
+            for(int j:near[i]) {
+                V const r=drops[i].at-drops[size_t(j)].at;
+                float const r2=r.dot(r),ratio=poly(r2)*inverseQ,twice=ratio*ratio;
+                all=all+slope(r,r2)*(lambda[i]+lambda[size_t(j)]-.0025f*scale*twice*twice);
+            }
+            move[i]=(all*(mass/1000.f)).limited(.12f*h);
+        }
+        for(size_t i=0;i<drops.size();++i)
+            drops[i].at=voxels(drops[i].at+move[i],drops[i].at,radius(drops[i]),false,grid,solid);
+    }
+    float const blend=std::clamp(c.viscosity,0.f,.35f),damping=std::clamp(.9985f-c.viscosity*.012f,.9f,.9999f);
+    float const tangent=std::clamp(.6f-c.friction,0.f,1.f);
+    for(auto& d:drops) {
+        float const reach=radius(d)+1.2413794f*size;
+        std::vector<V> normals;
+        int low[3],high[3];
+        for(int i=0;i<3;++i) {
+            low[i]=int(std::floor(d.at[i]-reach-grid[i]));
+            high[i]=std::min(low[i]+1,int(std::floor(d.at[i]+reach-grid[i])));
+        }
+        for(int z=low[2];z<=high[2];++z) for(int y=low[1];y<=high[1];++y) for(int x=low[0];x<=high[0];++x) {
+            BlockKey const k{x,y,z};
+            if(!solid(k)) continue;
+            V lo=grid+V{float(x),float(y),float(z)},hi=lo+V{1,1,1},n,at=d.at;
+            for(int i=0;i<3;++i) {
+                if(solid(plus(k,offsets[2*i]))) lo[i]-=1;
+                if(solid(plus(k,offsets[2*i+1]))) hi[i]+=1;
+                at[i]=std::min(std::max(at[i],lo[i]),hi[i]);
+            }
+            n=d.at-at;
+            float const d2=n.dot(n);
+            if(d2>reach*reach) continue;
+            if(d2>1e-12f) n=n*inverseRoot(d2);
+            else {
+                float best=1e20f;
+                for(int i=0;i<3;++i) for(float s:{-1.f,1.f}) {
+                    float const e=s<0?d.at[i]-lo[i]:hi[i]-d.at[i];
+                    if(e<best) {best=e;n={};n[i]=s;}
+                }
+            }
+            if(normals.size()<8 && std::none_of(normals.begin(),normals.end(),[&](V q){return q.dot(n)>.999f;}))
+                normals.push_back(n);
+        }
+        V change=((d.at-d.before)*(1.f/dt)-d.speed).limited(2.4f);
+        for(V n:normals) {V const part=n*change.dot(n);change=part+(change-part)*tangent;}
+        V speed=(d.speed+change*(1.f-blend))*damping;
+        for(V n:normals) {float const s=speed.dot(n);speed=speed+n*(std::clamp(s,0.f,2.f)-s);}
+        d.speed=speed.limited(24.f);
+    }
+}
+}
+
 static java::D3 wide(V v) {return {{v.x,v.y,v.z}};}
 static V along(int outlet,float amount) {
     auto const& a=axes[outlet];
@@ -233,9 +422,11 @@ static bool apart(java::Drop const& a,java::Drop const& b) {
 // Contacts end exactly on a surface, so the last float bit can pick another
 // branch there. A difference is only a tie when the reference itself changes
 // its answer for the same droplet once contacts carry float sized rounding.
+// Some do so in only 2% of the trials, so a few dozen can miss them. The port
+// must also agree with the single precision reference, see parity().
 static bool tie(std::vector<java::Drop> const& start,java::Settings const& c,java::Scene const& scene,
                 java::Drop const& want,size_t index) {
-    for(unsigned trial=1;trial<=32;++trial) {
+    for(unsigned trial=1;trial<=512;++trial) {
         auto moved=start;
         java::rounding=trial*1000003u;
         for(auto& d:moved) d.at=java::stored(d.at);
@@ -280,13 +471,24 @@ static void parity() {
                     port.advance(world,ignore);
                     auto const got=port.data();
                     CHECK(got.size()==want.size());
+                    std::vector<glsl::Drop> single;
+                    auto confirmed=[&](size_t i) {
+                        if(single.empty()) {
+                            auto narrow=[](java::D3 const& v){return V{float(v[0]),float(v[1]),float(v[2])};};
+                            for(auto const& d:start) single.push_back({narrow(d.at),narrow(d.before),narrow(d.speed),float(d.life)});
+                            auto const o=port.origin();
+                            glsl::step(single,port.settings(),{},[&](BlockKey k){return world(plus(k,o))==Voxel::Solid;});
+                        }
+                        return i<single.size() && !apart({wide(got[i].position),{},wide(got[i].velocity),0},
+                                                        {wide(single[i].at),{},wide(single[i].speed),0});
+                    };
                     for(size_t i=0;i<std::min(got.size(),want.size());++i) {
                         auto const m=wide(got[i].position)-want[i].at,v=wide(got[i].velocity)-want[i].speed;
                         double const move=std::sqrt(java::dot(m,m)),speed=std::sqrt(java::dot(v,v));
                         if(which>1 && forward(outlet,cell(got[i].position))==1) ++touching;
                         ++compared;
                         if(apart({wide(got[i].position),{},wide(got[i].velocity),0},want[i])) {
-                            if(ties<1000 && off<50 && tie(start,settings,{world,port.origin()},want[i],i)) {++ties;continue;}
+                            if(ties<1000 && off<50 && confirmed(i) && tie(start,settings,{world,port.origin()},want[i],i)) {++ties;continue;}
                             ++off;
                         }
                         worstMove=std::max(worstMove,move);worstSpeed=std::max(worstSpeed,speed);
@@ -295,7 +497,7 @@ static void parity() {
             }
         }
     }
-    std::printf("v190b parity: %zu droplet steps, %zu mismatches, %zu rounding ties, worst other %.2g blocks and %.2g blocks/s\n",
+    std::printf("v190b parity: %zu droplet steps, %zu mismatches, %zu rounding ties the float reference confirms, worst other %.2g blocks and %.2g blocks/s\n",
                 compared,off,ties,worstMove,worstSpeed);
     CHECK(compared>50000 && touching>5000);
     CHECK(off==0 && ties*200<compared);
@@ -422,6 +624,100 @@ static void single() {
     std::puts("\nSingle droplet damping, resting distance, shrink, expiry and slide checked on six axes");
 }
 
+// The same droplet, guide and box must give the same bits as the shader's
+// operation order. A last-bit difference on a face selects other cells next.
+static void contacts() {
+    uint32_t seed=1;
+    auto r01=[&]{return unitFloat(seed++);};
+    size_t moved=0,off=0,cells=0;
+    for(int t=0;t<400000;++t) {
+        Box b;
+        for(int i=0;i<3;++i) {
+            b.lo[i]=std::floor(r01()*32-16);b.hi[i]=b.lo[i]+1;
+            if(t%5==0) {b.lo[i]+=.0625f*std::floor(r01()*8);b.hi[i]-=.0625f*std::floor(r01()*8);} // slabs, posts
+            else {if(r01()<.3f) b.lo[i]-=1;if(r01()<.3f) b.hi[i]+=1;}
+        }
+        float const r=t%2?.054f:.02f+.1f*r01();
+        V guide,p;
+        for(int i=0;i<3;++i) {
+            guide[i]=b.lo[i]-.3f+(b.hi[i]-b.lo[i]+.6f)*r01();
+            p[i]=guide[i]+(r01()-.5f)*.3f;
+        }
+        if(t%3==0) { // resting on a face
+            int const a=int(r01()*3)%3;
+            guide[a]=r01()<.5f?b.lo[a]-r:b.hi[a]+r;
+            p[a]=guide[a]+(r01()-.5f)*.05f;
+        }
+        V const want=glsl::sphereBox(p,guide,b.lo,b.hi,r),got=collision::correct(p,guide,b,r);
+        moved+=std::memcmp(&want,&p,sizeof p)!=0;
+        off+=std::memcmp(&want,&got,sizeof p)!=0;
+        bool other=false;
+        for(int i=0;i<3;++i) for(float s:{-r,r}) other=other || std::floor(got[i]+s)!=std::floor(want[i]+s);
+        cells+=other;
+    }
+    std::printf("\nSame-input contacts: %zu resolved, %zu differ from the shader order, %zu select other cells\n",moved,off,cells);
+    CHECK(moved>100000 && off==0 && cells==0);
+}
+
+// Free pours beside each wall. Two streams that differ by one rounding step
+// soon part, so single jumps cannot be compared, only their rate over many
+// pours. The source is the grid origin, as in the game.
+static void walls() {
+    constexpr int runs=16;
+    constexpr char const* label[]{"floor only","wall east","wall west","wall south","wall north"};
+    std::printf("\n%d pours beside a wall     port jumps each   float reference   standard error\n",runs);
+    for(int wall=0;wall<5;++wall) {
+        auto solid=[=](BlockKey k) {
+            int const side=wall<3?k.x:k.z;
+            return k.y<=-2 || (wall && (wall%2?side>=1:side<=-1));
+        };
+        World const world=[=](BlockKey k){return solid(k)?Voxel::Solid:Voxel::Empty;};
+        double sum[2]{},squares[2]{};
+        size_t compared=0,off=0;
+        for(int run=0;run<runs;++run) {
+            Config c;
+            c.capacity=20000;
+            Solver port(c);
+            port.enqueue({{},Outlet::Down,1});
+            // Distant droplets only advance the random sequence.
+            port.enqueue({{wall==2?40:-40,3,wall==4?40:-40},Outlet::Up,uint32_t(1+run*3)});
+            std::vector<glsl::Drop> reference;
+            int jumps[2]{};
+            for(int i=0;i<60;++i) {
+                auto const old=i?port.data().size():0;
+                port.enqueue({{},Outlet::Down,13});
+                for(auto const& p:port.data().subspan(old)) reference.push_back({p.position,p.previous,p.velocity,p.life});
+                for(auto const& p:port.data()) {
+                    float const r=.72f*c.radius;
+                    V const next=p.position+(p.velocity+c.gravity*.025f)*.025f;
+                    V moving=next,pushed=next;
+                    collision::process<collision::Stage::Integrate>(moving,p.position,r,{},world);
+                    collision::process<collision::Stage::Apply>(pushed,p.position,r,{},world);
+                    V const a=glsl::voxels(next,p.position,r,true,{},solid),b=glsl::voxels(next,p.position,r,false,{},solid);
+                    compared+=std::memcmp(&a,&next,sizeof a)!=0;
+                    off+=std::memcmp(&a,&moving,sizeof a)!=0 || std::memcmp(&b,&pushed,sizeof b)!=0;
+                }
+                port.advance(world,ignore);
+                glsl::step(reference,c,{},solid);
+                for(auto const& p:port.data()) jumps[0]+=(p.position-p.previous).square()>=.36f;
+                for(auto const& p:reference) jumps[1]+=(p.at-p.before).square()>=.36f;
+            }
+            for(int k=0;k<2;++k) {sum[k]+=jumps[k];squares[k]+=double(jumps[k])*jumps[k];}
+        }
+        double mean[2],error=0;
+        for(int k=0;k<2;++k) {
+            mean[k]=sum[k]/runs;
+            error+=std::max(0.,squares[k]/runs-mean[k]*mean[k])/(runs-1);
+        }
+        error=std::sqrt(error);
+        std::printf("%-26s %15.2f  %16.2f  %15.2f   %zu contacts, %zu differ\n",label[wall],mean[0],mean[1],error,compared,off);
+        CHECK(compared>50000 && off==0);
+        CHECK(std::abs(mean[0]-mean[1])<=4*error);
+        // Only faces on the low side round into the neighbouring cell.
+        CHECK(wall%2?mean[0]>0 && mean[1]>0:mean[0]==0 && mean[1]==0);
+    }
+}
+
 // expandSolidVoxelBox grows an inner corner's diagonal block over the open
 // cell beside it (pbf_integrate.comp 241-260). A droplet touching both
 // surfaces is then inside that box and leaves it a whole block away. No
@@ -434,7 +730,7 @@ static void corners() {
         c.up+=way[1]>.5;
         if(wall) c.off+=way[wall<3?0:2]*(wall%2?1:-1)<-.5;
     };
-    std::printf("\nPour beside a wall, 1.5 s     steps  port jumps (up, off the wall)  v190b jumps (up, off the wall)\n");
+    std::printf("\nPour beside a wall, 1.5 s     steps  port jumps (up, off the wall)  double jumps (up, off the wall)\n");
     for(int wall=0;wall<5;++wall) {
         World const world=[=](BlockKey k) {
             int const side=wall<3?k.x:k.z;
@@ -460,7 +756,10 @@ static void corners() {
         }
         constexpr char const* label[]{"floor only","wall east","wall west","wall south","wall north"};
         std::printf("%-26s %6zu  %10d (%d, %d)  %20d (%d, %d)\n",label[wall],steps,a.jumps,a.up,a.off,b.jumps,b.up,b.off);
-        CHECK(wall?a.jumps>0 && b.jumps>0:a.jumps==0 && b.jumps==0);
+        // The double precision stream cannot show which faces round outwards.
+        // walls() compares the port with a single precision reference instead.
+        CHECK(wall?b.jumps>0:b.jumps==0);
+        CHECK(wall%2?a.jumps>0:a.jumps==0);
     }
 }
 
@@ -554,6 +853,8 @@ int main() {
     directions();
     single();
     corners();
+    contacts();
+    walls();
     settings();
     budget();
     if(failures) {std::printf("%d liquid response checks failed\n",failures);return 1;}

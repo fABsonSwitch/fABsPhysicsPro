@@ -56,7 +56,8 @@ inline bool sweep(V start,V end,Box b,float r,float& entry,V& normal) {
             if(a>0 || c<0) return false;
             continue;
         }
-        a/=delta;c/=delta;
+        float const inverse=1.f/delta;
+        a*=inverse;c*=inverse;
         if(a>c) std::swap(a,c);
         if(a>entry) {entry=a;normal={};normal[i]=delta>0?-1.f:1.f;}
         exit=std::min(exit,c);
@@ -64,16 +65,18 @@ inline bool sweep(V start,V end,Box b,float r,float& entry,V& normal) {
     }
     return true;
 }
-inline V correct(V p,V guide,Box b,float r) {
+inline V correctLocal(V p,V guide,Box b,float r) {
     auto nearPoint=nearest(p,b),diff=p-nearPoint;
     float const d=diff.square();
     if(d>=r*r) {
         V normal;float t;
         if(!sweep(guide,p,b,r,t,normal) || normal.square()==0.f) return p;
         auto hit=guide+(p-guide)*std::max(0.f,t-.0001f);
-        return p+normal*(.0001f-std::min(0.f,(p-hit).dot(normal)));
+        auto rest=p-hit;
+        rest=rest-normal*std::min(0.f,rest.dot(normal));
+        return hit+rest+normal*.0001f;
     }
-    if(d>1.e-12f) return nearPoint+diff*(r/std::sqrt(d));
+    if(d>1.e-12f) return nearPoint+diff*(r*(1.f/std::sqrt(d)));
     for(int i=0;i<3;++i) {
         if(guide[i]<=b.lo[i]-r) {p[i]=b.lo[i]-r;return p;}
         if(guide[i]>=b.hi[i]+r) {p[i]=b.hi[i]+r;return p;}
@@ -84,6 +87,12 @@ inline V correct(V p,V guide,Box b,float r) {
         if(normal[i]>0) p[i]=b.hi[i]+r;
     }
     return p;
+}
+// The reference resolves every contact relative to the middle of its box. The
+// rounding this leaves on a face decides which cells the next query visits.
+inline V correct(V p,V guide,Box b,float r) {
+    V const middle=(b.lo+b.hi)*.5f,half=(b.hi-b.lo)*.5f;
+    return middle+correctLocal(p-middle,guide-middle,{half*-1.f,half},r);
 }
 inline bool touch(V p,Box b,float band,V& n) {
     n=p-nearest(p,b);
