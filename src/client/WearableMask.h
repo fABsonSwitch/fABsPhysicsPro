@@ -4,6 +4,11 @@
 
 namespace physics_pro::wearables::masking {
 namespace a=cloth::assignments;
+// The client owns these maps. Walk the few active rigs by key so restoration
+// does not depend on the client's bucket layout or keep a stale iterator.
+template<class Rigs,class Key> auto findRig(Rigs& rigs,Key key) {
+    return std::find_if(rigs.begin(),rigs.end(),[key](auto const& rig){return rig.first==key;});
+}
 // The articulated resource pack also uses secondary joints. Only normalize
 // their names for visibility. A peg still pins to the original upper leg.
 inline std::string_view part(std::string_view name) {
@@ -57,4 +62,64 @@ struct DrawScale {
         return live;
     }
 };
+
+// Every frame the animator first resets each bone's transform from the rest
+// transform kept in the same player's rig. A scale written only to the live
+// transform is lost there, so hide both. The factor is a power of two and
+// comes back out of an animated scale without rounding.
+struct RestScale {
+    static constexpr float factor=1.f/4096.f;
+    glm::vec3 rest{};
+    bool active{};
+    template<class V> static bool usable(V const& v) {
+        for(float x:{v.x,v.y,v.z})if(!(std::abs(x)>=.01f && std::abs(x)<=32.f))return false;
+        return true;
+    }
+    template<class V> static void times(V& v,float by) {v.x*=by;v.y*=by;v.z*=by;}
+    static bool hidden(glm::mat4 const& m) {
+        float const size=DrawScale::basis(m);
+        return size>0.f && size<=factor*32.f;
+    }
+    template<class V> bool hide(V& stored,V& live) {
+        if(!usable(stored) || !usable(live))return false;
+        rest={stored.x,stored.y,stored.z};
+        times(stored,factor);times(live,factor);
+        return active=true;
+    }
+    // False when the rig was rebuilt meanwhile and already holds fresh values.
+    template<class V> bool restore(V& stored,V& live) const {
+        if(!active)return false;
+        glm::vec3 const small=rest*factor;
+        if(stored.x!=small.x || stored.y!=small.y || stored.z!=small.z)return false;
+        float const size=std::max({std::abs(live.x),std::abs(live.y),std::abs(live.z)});
+        if(size>0.f && size<=factor*32.f)times(live,1.f/factor);
+        stored.x=rest.x;stored.y=rest.y;stored.z=rest.z;
+        return true;
+    }
+    // Bone matrices are relative to the bone's own pivot, so scaling the
+    // topmost hidden bone leaves its position alone.
+    static glm::mat4 pin(glm::mat4 m) {
+        if(hidden(m))for(int i=0;i<3;++i)m[i]*=1.f/factor;
+        return m;
+    }
+    // Bones below it inherit the scale and collapse towards it.
+    static glm::mat4 follow(glm::mat4 const& root,glm::mat4 const& child) {
+        if(!hidden(root) || !hidden(child))return child;
+        glm::dmat4 const from(root);
+        return glm::mat4(glm::dmat4(pin(root))*glm::inverse(from)*glm::dmat4(child));
+    }
+};
+// The topmost masked bone at or above index, or -1. Scaling a bone and its
+// parent would multiply, so only this one is changed.
+template<class Parent,class Masked> int hiddenRoot(int index,int count,Parent&& parent,Masked&& masked) {
+    int root=-1;
+    for(int i=index,steps=0;i>=0 && i<count && steps<count;i=parent(i),++steps)
+        if(masked(i))root=i;
+    return root;
+}
+// Armour is posed by the wearer's own leg bones and would shrink with them.
+// Bits follow head, chest, legs, feet.
+inline bool legHideable(unsigned worn,unsigned hiddenArmor) {
+    return !(worn & ~hiddenArmor & 0b1100u);
+}
 }
