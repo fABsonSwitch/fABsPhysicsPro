@@ -92,6 +92,8 @@ def _tools():
     modules = [export_fft.foam_mips, advanced_water, export_makeup, export_spooklementary, export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
                export_ripples, export_sky, export_photon, export_particle_fog, shader_profile]
     paths = [Path(__file__), *(Path(m.__file__) for m in modules)]
+    # The foam level atlas is decoded through these helpers.
+    paths += [Path(__file__).with_name(n) for n in ("export_item_depths.py", "export_item_masks.py")]
     paths += [p for p in (ROOT/"shaders").iterdir() if p.suffix in shader_profile.TEXT]
     tree = {p.resolve().relative_to(ROOT).as_posix(): sha256(p.read_bytes()).hexdigest() for p in paths}
     return sha256(_json(tree)).hexdigest()

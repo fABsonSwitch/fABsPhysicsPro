@@ -6,7 +6,7 @@ The pinned LeviLamina client exposes `MouseInputEvent` with `actionButtonId` and
 
 `LiquidUse` captures physical presses after the first valid gameplay tick. It verifies the local player, dimension and UI gate again at consumption. The client checks crouch and stick on the current tick. A matching release rearms immediately, including between two adjacent sampled down ticks. Repeated down reports and cancelled presses produce no additional edges. A held action or GameMode callback in the same tick supplies no extra toggle. Up to eight distinct taps per tick use a single current hit and do not advance simulation time more than once. The adapter cannot recover events never delivered by the platform, items switched away or crouch already released before the next tick.
 
-The dev.48 report saw two recorded presses and two toggles during five short attempts. It cannot establish which stage missed the others. The new aggregate counters compare accepted edges, current-tick crouch, stick eligibility, duplicate reports, cancelled presses, overflow and native actions. No key values or mouse coordinates are recorded.
+The r48 report saw two recorded presses and two toggles during five short attempts. It cannot establish which stage missed the others. The new aggregate counters compare accepted edges, current-tick crouch, stick eligibility, duplicate reports, cancelled presses, overflow and native actions. No key values or mouse coordinates are recorded.
 
 ## Toggle crouch
 

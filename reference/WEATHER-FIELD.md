@@ -26,10 +26,10 @@ Standalone tests/weather-field.cpp checks 404 ramp samples, altitude and clock v
 
 The opt-in weather overlay also filters local RainSplash requests while the active player camera submits stock rain. The hook runs only after the selected view has accepted the replacement pack. It leaves global requests and calls outside the camera rain update untouched. An initial attempt to clear rain positions missed the particle submissions. A test using a contrasting streak colour still showed the blue splash groups on both snow and water.
 
-In the dev.35 test 1,279 views used replacement weather. The log recorded 75,124 filtered stock splash calls with no missing effect ticks. The blue groups were absent in the storm samples on the snow platform and from the boat. This check does not establish rain sound balance, third-party weather pack behaviour or complete coverage in every biome.
+In the r35 test 1,279 views used replacement weather. The log recorded 75,124 filtered stock splash calls with no missing effect ticks. The blue groups were absent in the storm samples on the snow platform and from the boat. This check does not establish rain sound balance, third-party weather pack behaviour or complete coverage in every biome.
 
 ## Storm measurements
 
-A local dev.49 diagnostic sampled the camera field at 20-tick intervals during clear weather, rain, thunder and clearing. The first 258 complete samples included 20 ramp readings, 30 fully sheltered readings and camera heights 67, 89 and 161. Strength at the three plateaus was 0.1, 0.4333 and 0.89992005. Recomputing from the raw rain and lightning levels using the v190b formula gave maximum absolute error below 0.000000061. The heading agreed with the measured vector within 0.000025°.
+A local r49 diagnostic sampled the camera field at 20-tick intervals during clear weather, rain, thunder and clearing. The first 258 complete samples included 20 ramp readings, 30 fully sheltered readings and camera heights 67, 89 and 161. Strength at the three plateaus was 0.1, 0.4333 and 0.89992005. Recomputing from the raw rain and lightning levels using the v190b formula gave maximum absolute error below 0.000000061. The heading agreed with the measured vector within 0.000025°.
 
 With both weather levels fixed at one, a 13 × 13 solid roof reduced exposure from 1 to 0. Gain fell below 0.001 and recovered on removal. System audio recorded an audible reduction and recovery. This tests the camera field. It does not show that every object uses local shelter or that the pitch is identical in both editions.

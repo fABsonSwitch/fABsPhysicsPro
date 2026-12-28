@@ -1,12 +1,12 @@
 # Private 3LR triangle prototype
 
-This is an opt-in extension for the dev.50 client. It targets the Overworld textured and textured-lit particle pairs in generated Physics Pro 3LR packs. Existing shaders and untagged client frames continue to use regular particle rectangles.
+This is an opt-in extension for the r50 client. It targets the Overworld textured and textured-lit particle pairs in generated Physics Pro 3LR packs. Existing shaders and untagged client frames continue to use regular particle rectangles.
 
 ## Geometry
 
 [BlockDebrisTriangles.h](../src/BlockDebrisTriangles.h) uses the interpolated vertex transform from the direct mesh path. It splits each source triangle at the perpendicular from the opposite vertex to the longest edge. Each half fits an oriented particle rectangle. A fragment is inside the half when its interpolated corner coordinates add to at most one, allowing a small tolerance on the edge. The two clipped halves have the original vertices and normal. CPU directional light and dissolve opacity use the same inputs as the regular particle batch.
 
-## Transport in dev.50
+## Transport in r50
 
 The vertex shader decodes the atlas UV at all four corners. Let A be the right angle at the upper left, B the upper right and C the lower left. Reconstruct D as B + C − A. This preserves affine interpolation with either native diagonal. Each normalized UV coordinate occupies the 1/2048 grid, with ten bits for a 1/1024 atlas cell and one bit for corner selection. The atlas coordinate is restored to the cell center. Each retained corner is within one pixel per axis on a 2048-wide atlas.
 
@@ -16,7 +16,7 @@ The encoder chooses ordinary box faces for non-gray tints to preserve color, unr
 
 ## Live diagnostic history
 
-Dev.47 passed 803 eligible callbacks and submitted 1,169,720 tagged faces. Gold appeared gray despite correct ordinary dirt textures. The v1 pack had stored payloads in exact float32 mantissas outside the normalized UV range. Dev.49 used two annotated normalized endpoints and an exact color marker on real fragments. Gold with particles_alpha and stone with particles_blend both appeared magenta, which identified the lit textured pair and UV precision loss. This observation cannot distinguish the exact native vertex storage format. Dev.50 uses the smaller normalized payload and a separate v2 pack identifier. Its delivery pack contains no diagnostic code.
+r47 passed 803 eligible callbacks and submitted 1,169,720 tagged faces. Gold appeared gray despite correct ordinary dirt textures. The v1 pack had stored payloads in exact float32 mantissas outside the normalized UV range. r49 used two annotated normalized endpoints and an exact color marker on real fragments. Gold with particles_alpha and stone with particles_blend both appeared magenta, which identified the lit textured pair and UV precision loss. This observation cannot distinguish the exact native vertex storage format. r50 uses the smaller normalized payload and a separate v2 pack identifier. Its delivery pack contains no diagnostic code.
 
 ## Private export and trial
 
@@ -45,4 +45,4 @@ cl.exe /nologo /std:c++20 /MD /O2 /fp:strict /W4 /WX /EHsc /utf-8 /DNOMINMAX /DU
 python -B tests/test_block_debris_export.py build/FPP-Hull-47r.zip build/FPP-FFT-46.zip build/FPP-Foam-46c.zip build/FPP-Layers-46.zip --gpu build/block-debris-gpu-test.exe
 ```
 
-The first live dev.47 test showed grey fragments from a gold block twice under Arke. Keep this optional step disabled for play until texture coordinates are verified. The regular export omits it.
+The first live r47 test showed grey fragments from a gold block twice under Arke. Keep this optional step disabled for play until texture coordinates are verified. The regular export omits it.

@@ -28,18 +28,18 @@ The supplied Fabric and Forge 26.4 v190b archives match byte for byte for Physic
 
 [block-debris.cpp](../tests/block-debris.cpp) passed MSVC C++20 /O2 /fp:strict /W4 /WX. Across 32 variants all 890 original pieces closed and each partition summed to volume one. Other checks covered rule inheritance, range, chance, particle grids, UV crops, scale, lifetime, per-dimension gravity, playback, force and damping, pair momentum, water entry, rotating terrain separation and support removal. One synthetic run generated and inspected every pattern in 41.27 ms. The 343-body case averaged 0.097 ms per 25 ms step over 80 synthetic steps with a single plane and a water threshold. This excludes native terrain lookup, events and rendering. A separate adapter consumer compiled with clang-cl, prelinked and linked as a local check DLL using the pinned LeviLamina 26.60.14 SDK and v26.60.5-client.22 data. It was never loaded into a game.
 
-## Dimension and current checks in dev.62 and dev.63
+## Dimension and current checks in r62 and r63
 
 In the isolated Bedrock client, two suspended blocks were removed over a temporary platform in the Overworld, Nether and End. Dirt used the whole-block test override and stone used fracture. The platform was removed after the drop. The totals include debris from cleanup.
 
-| dev.63 dimension | Ticks with activity | Solver steps | Contacts | Sleeping body observations |
+| r63 dimension | Ticks with activity | Solver steps | Contacts | Sleeping body observations |
 | --- | ---: | ---: | ---: | ---: |
 | Overworld | 833 | 1,666 | 137,965 | 114 |
 | Nether | 170 | 340 | 5,230 | 2,061 |
 | End | 215 | 430 | 4,535 | 1,612 |
 
-Each active tick took two 25 ms solver steps. Separate tests exercised 0.5×, 1× and 2× playback, per-dimension overrides, damping and flow. In the Overworld the glass channel recorded 5,804 nonzero flow samples and 1,750 wet body observations. Samples can repeat across steps. Flow is measured before immersion gating. An open-water run in dev.62 recorded 5,776 wave samples.
+Each active tick took two 25 ms solver steps. Separate tests exercised 0.5×, 1× and 2× playback, per-dimension overrides, damping and flow. In the Overworld the glass channel recorded 5,804 nonzero flow samples and 1,750 wet body observations. Samples can repeat across steps. Flow is measured before immersion gating. An open-water run in r62 recorded 5,776 wave samples.
 
 The local water mask supplies wave forces within eight blocks of the camera when the supported surface clock is active. Classic uses the wave API and FFT uses four half-block height samples. Away from this layer, debris uses the local fluid and neighboring levels. The Bedrock motion-blocking property approximates Java's fluid obstruction tag. Bubble column direction and falling flow have portable tests, without a live bubble-column comparison.
 
-In dev.63 the Nether and End particle path used local light levels with the adapted shader. Fragments showed their stone texture in both dimensions. In the End the source platform sometimes remained visible after its blocks were air. The platform also remained visible with the mod DLL disabled, Arke 0.1.9, the same adapted shader and LLLayerRidge. The cause remains open.
+In r63 the Nether and End particle path used local light levels with the adapted shader. Fragments showed their stone texture in both dimensions. In the End the source platform sometimes remained visible after its blocks were air. The platform also remained visible with the mod DLL disabled, Arke 0.1.9, the same adapted shader and LLLayerRidge. The cause remains open.

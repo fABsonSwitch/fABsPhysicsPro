@@ -8,7 +8,7 @@ The supplied Fabric and Forge v190b disassemblies agree for ConfigSnow, SnowConf
 - Rounded leaves average edge zero crossings. Cube mode uses cell centers. Smooth normals use signed-density gradients. The existing mesh builder falls back to the face normal on degenerate gradients. Java samples a wider gradient and ultimately falls back to up.
 - Smooth, rounded meshes offset the vertex along its normal by snowThickness × 0.5 blocks at both qualities. Java doubles thickness in the 4× grid before scaling back to block units. Flat shading and cube mode omit this displacement.
 - The level selector uses 130, 190 and 300 voxel distances to the section center multiplied by snowLOD2. At the profile value 4.0 the section transitions are 260, 380 and 600 blocks for quality 0, and 130, 190 and 300 blocks for quality 1. Bedrock uses those distances to simplify eligible flat snow, keeping the full boundary samples. Steep edges, tracks and noisy offset surfaces keep their detail. This preserves shared edges between different resolutions. It differs from Java’s octree and seam builder.
-- The Java light sampler averages nonzero bytes in a 3³ block neighborhood, separately for the two light nibbles. The native adapter reuses stock terrain vertex colors and secondary UVs. Java's third-person camera clamp uses a backwards ray limited to six blocks. The portable limit is min(original, hitDistance × (0.9 − margin)). Rounded smooth geometry uses margin 0.75 × thickness at low quality, 0.5 × thickness at high. The local third-person camera tests snow along the backward path. In dev.57 it shortened 3,480 of 24,808 eligible rays.
+- The Java light sampler averages nonzero bytes in a 3³ block neighborhood, separately for the two light nibbles. The native adapter reuses stock terrain vertex colors and secondary UVs. Java's third-person camera clamp uses a backwards ray limited to six blocks. The portable limit is min(original, hitDistance × (0.9 − margin)). Rounded smooth geometry uses margin 0.75 × thickness at low quality, 0.5 × thickness at high. The local third-person camera tests snow along the backward path. In r57 it shortened 3,480 of 24,808 eligible rays.
 
 ## Entity tracks and edits
 
@@ -30,11 +30,11 @@ MSVC C++20 /W4 /WX /fp:strict passed tests/snow-terrain.cpp with 64 paired bound
 
 ## First client check
 
-In dev.28 the opt-in renderer processed 53,330 snow calls and replaced 52,067. The view hook changed 2,712 of 8,744 frames with all precipitation definitions available. A one-layer strip deformed on contact, but there were holes next to the support, a dark band and sharp full blocks in both stock graphics and the local Bliss adapter. Keep snow rendering disabled by default pending further checks.
+In r28 the opt-in renderer processed 53,330 snow calls and replaced 52,067. The view hook changed 2,712 of 8,744 frames with all precipitation definitions available. A one-layer strip deformed on contact, but there were holes next to the support, a dark band and sharp full blocks in both stock graphics and the local Bliss adapter. Keep snow rendering disabled by default pending further checks.
 
-In dev.29 the direct cube path changed a full snow block from 20 to 64 vertices. A neighboring layer went from 12 to 32. The support gap and the original black stripe disappeared after correcting the block path and side projection. A fully compressed layer can still leave a thin exposed edge. The renderer remains opt-in.
+In r29 the direct cube path changed a full snow block from 20 to 64 vertices. A neighboring layer went from 12 to 32. The support gap and the original black stripe disappeared after correcting the block path and side projection. A fully compressed layer can still leave a thin exposed edge. The renderer remains opt-in.
 
-## Terrain checks through dev.61
+## Terrain checks through r61
 
 Tests ran in Bedrock with a locally adapted Bliss 3LR shader. The snow renderer is optional.
 

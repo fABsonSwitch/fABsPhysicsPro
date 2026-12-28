@@ -1,8 +1,52 @@
 # fABs’ Physics Pro
 
-A physics mod for Minecraft Bedrock on Windows. Break a block into tumbling fragments, leave tracks in snow and watch mobs fall on impact. The dedicated server exposes boat registration, wave sampling and wind data to other mods.
+A physics mod for Minecraft Bedrock on Windows. Break a block into tumbling fragments, leave tracks in snow and watch mobs fall on impact. The dedicated server supports opt-in block collapse and exposes boat registration, wave sampling and wind data to other mods.
 
-**Development branch** · LeviLamina 26.60.14 · Windows x64
+**v0.9.0 pre-release** · LeviLamina 26.60.14 · Windows x64
+
+[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/fABsPhysicsPro-0.9.0-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/fABsPhysicsPro-0.9.0-server-windows-x64.zip) · [Release notes and checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v0.9.0)
+
+Both DLLs are unsigned and may be blocked by Windows policy. Back up worlds before testing. Two-player synchronisation, PvP and replay exports still need verification. Performance varies with resolution, shaders and scene complexity.
+
+## Shader support
+
+**[Download Bliss 2.1.2 3LR for Physics Pro (Chocapic13' Shaders edit)](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Bliss-2.1.2-3LR-PhysicsPro-0.9.0-Chocapic13-Shaders-edit.zip)**
+This is the exact shader ZIP used for the v0.9.0 benchmark. Install Arke and LLLayerRidge first. Keep the ZIP intact in `mods/arke/shaderpacks/`, select it in Arke, enable Ocean Physics and restart Minecraft. The tested setup used Arke 0.1.9 and LLLayerRidge 0.1.3-beta.1. No exporter or Java installation is needed for this download.
+
+**Why doesn't Advanced water work with every shader?** Physics Pro calculates wave motion, but each shader decides where to draw the surface and how to light it. Packs use different water passes, coordinate systems and texture slots. The adapter must move the surface and line up the lighting, foam and reflections with that motion. Even an update to a supported shader can change those details. Physics Pro leaves unrecognised packs alone so you can keep their original water.
+
+| Shader | Advanced water support |
+| --- | --- |
+| Bliss 2.1.2 3LR | Ready-to-use download above. Most extensively tested in-game, including seafoam and rain ripples. |
+| Bliss 2.1.2 | Local adapter. GPU checks passed. |
+| Photon 1.4 and Photon 1.4 3LR | Local adapters. GPU checks passed for both. |
+| Complementary Reimagined and Unbound r5.10.1 | Local adapters. Both loaded in-game. Waves and reflections observed in Reimagined. |
+| MakeUp Ultra Fast 9.6b | Local adapter. Loaded in-game. Close-up foam needs more testing. |
+| Spooklementary 2.0.4 | Local adapter. GPU checks passed. |
+
+For the other packs, follow the [local setup guide](https://github.com/fABsonSwitch/fABsPhysicsPro/blob/v0.9.0/README.md#enable-advanced-water). The checks cover specific pack versions. Foam, underwater lighting, rain rings and other effects can vary by pack.
+
+Shader credits go to [X0nk for Bliss](https://github.com/X0nk/Bliss-Shader), [Chocapic13 for the original shaders](https://www.curseforge.com/minecraft/customization/chocapic13-shaders) and the contributors in `CREDITS.txt`. The shader ZIP retains its original credits and licence.
+
+Advanced water uses a [locally prepared library](tools/prepare_water.py) for matching Arke shader packs. Adapters cover selected versions of Bliss and Photon with and without 3LR, Complementary Reimagined, Complementary Unbound, MakeUp Ultra Fast and Spooklementary. Bliss 3LR has the most in-game testing. Other packs may differ in foam, lighting and underwater effects. The ready-to-use shader is a separate download. An unmatched pack keeps its own water.
+
+### Enable Advanced water
+
+For the ready-to-use Bliss download, follow the instructions above. To prepare your own supported shader packs instead, follow these steps.
+
+1. Install Arke, select a supported original shader ZIP and close Minecraft.
+2. Download and extract the [matching source archive](https://github.com/fABsonSwitch/fABsPhysicsPro/archive/refs/tags/v0.9.0.zip). In PowerShell, open the extracted folder containing `common.lua`. Set the path below to your instance's `mods` folder. Move any existing `water-library` to a backup location first.
+3. Run the following with Python 3.13. The tool scans your originals and writes a new library.
+
+```powershell
+$mods = "C:\Path\To\YourInstance\mods"
+python tools/prepare_water.py "$mods\arke\shaderpacks" "$mods\fABsPhysicsPro\water-library"
+```
+
+4. For the optional seafoam texture, append `--foam-jar "C:\Path\To\your-v190b.jar"` to the Python command using your own copy of Physics Mod Pro. Keep the generated library private. The texture is absent from both downloads.
+5. Launch Minecraft with Ocean Physics enabled. After switching shaders, restart Minecraft for automatic selection. Check the Water library entry in the LeviLamina log.
+
+### Classic water
 
 The [experimental ocean exporter](reference/BLISS-OCEAN.md) adds moving waves to a separate local copy of Bliss 2.1.2 3LR. The client supplies sea-level water depth and overhead clearance to the selected pack. The DLL alone still uses the original water surface. The tick-clock export also moves boats and their passengers and adjusts the underwater view. Use `--hull` to keep nearby boat interiors visible in the water pass. This option has been checked with regular and chest oak boats.
 
@@ -14,11 +58,11 @@ Minecraft keeps its usual gravity rules by default. Sand and gravel still fall. 
 
 [Experimental collapse](reference/BlockDebrisBlastCollapse.md) requires the host to opt in for a specific world, dimension and region. Neither download includes an enabled collapse profile.
 
-## Trying the development build
+## Installation
 
 Choose **client** for LeviLauncher, including when you host a world from the game. Choose **server** for a Windows dedicated server. Each player needs the client mod for visual effects. Installing the server build alone cannot add those visuals to connected players.
 
-Use an isolated instance. Build the target you need, close Minecraft and extract the matching archive under `mods`. The installed folder should be `mods/fABsPhysicsPro`. Client and server DLLs have different targets. Use only one per installation. On the client, open ModMenuBE with F8 to change settings, or edit the JSON files under `mods/fABsPhysicsPro/config/` while the game is closed. Keep that directory when updating. The client works without ModMenuBE.
+Close the game or server and extract the matching ZIP into its `mods` folder. The installed folder should be `mods/fABsPhysicsPro`. Client and server DLLs have different targets. Use only one per installation. On the client, open ModMenuBE with F8 to change settings, or edit the JSON files under `mods/fABsPhysicsPro/config/` while the game is closed. Keep that directory when updating. **ModMenuBE is required to customise settings in-game.** Physics Pro can run with the default settings without it.
 
 LeviLamina loads spray, rain, snow and dust automatically from `mods/fABsPhysicsPro/resource_packs/PhysicsPro/`. If you previously activated the effects pack manually, deactivate that copy to avoid duplicate definitions. The DLL falls back to built-in effects when a definition is missing. Set `oceanParticleAlpha` in `water-effects.json` to control spray opacity. The default is 0.5.
 
@@ -112,7 +156,7 @@ foreach ($side in "client", "server") {
 
 For the verified offline build, dot-source `./tools/LocalSdk.ps1 <tool-root> $side` inside the loop before Push-Location in a fresh VS shell. The tool root contains xmake, llvm and xg/.xmake/packages. This reads installed package metadata, headers, libraries and tools, and stages xmake rules and local paths in this project's ignored build folder. Leave FPP_LOCAL_SDK unset for normal xmake dependency resolution.
 
-The packager validates the architecture, expected DLL exports, imports, manifest and ZIP entries. It writes separate client and server ZIPs to `dist/` along with SHA256SUMS.txt. Both archives contain the manifest, icon and DLL under `fABsPhysicsPro/`. Only the client ZIP includes `resource_packs/PhysicsPro/`. Neither ZIP ships a world, shader pack or user config.
+The packager validates the architecture, expected DLL exports, imports, manifest and ZIP entries. It writes separate client and server ZIPs to `dist/` along with a versioned checksum file such as `SHA256SUMS-0.9.0.txt`. Both archives contain the manifest, icon and DLL under `fABsPhysicsPro/`. Only the client ZIP includes `resource_packs/PhysicsPro/`. Neither ZIP ships a world, shader pack or user config.
 
 ## Integrating a future boat mod
 

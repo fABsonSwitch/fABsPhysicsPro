@@ -4,7 +4,7 @@ The supplied v190b Fabric and Forge logic is documented in [TESSELLATION.md](TES
 
 ## Diagnostic evidence
 
-The dev.31q integration reported 744,122 supported samples and 731,550 marked horizontal faces, all upward. The captured mesh was mode 1, begin 1020, positions and count 1024, limit 4294967295, no indices, 256 face metadata records, channels 69, flags 5, last face 0, order 1342, facing 6, two-sided 1. This confirms a candidate layout for the adapter. It does not establish successful subdivision or drawing.
+The r31q integration reported 744,122 supported samples and 731,550 marked horizontal faces, all upward. The captured mesh was mode 1, begin 1020, positions and count 1024, limit 4294967295, no indices, 256 face metadata records, channels 69, flags 5, last face 0, order 1342, facing 6, two-sided 1. This confirms a candidate layout for the adapter. It does not establish successful subdivision or drawing.
 
 [OceanQuadProbe.h](../src/OceanQuadProbe.h) contains the optional read-only observer and the layout and winding predicates. Call `observeOceanQuads(tess,count,pos)` after the clearance loop to record samples. Retrieve a snapshot via `oceanQuadStats()`. Concurrent writers skip contended diagnostic samples. Channel coding uses two bits per stream in order UV0, UV1, UV2, colors, normals, tangents, bone IDs, geometry, PBR texture indices and MERS. A value of 1 indicates one value per vertex and 2 indicates a nonempty mismatch. Flags encode face metadata, index phase, then active tessellation. Winding digits are 1+X+2Z.
 
@@ -31,8 +31,8 @@ MSVC C++20 /O2 /W4 /WX /fp:strict passed [ocean-subdivision.cpp](../tests/ocean-
 
 ## Client measurements
 
-In dev.32 set `oceanTessellation` in `config/ocean-detail.json` and restart with a tagged shader export selected. The default is false and the distance defaults to 64 blocks (16–512). Without a supported export the option is inactive.
+In r32 set `oceanTessellation` in `config/ocean-detail.json` and restart with a tagged shader export selected. The default is false and the distance defaults to 64 blocks (16–512). Without a supported export the option is inactive.
 
 At 3440×1440 with Bliss 3LR and the 128 FFT export, a trip from the origin to 71 blocks away, back across the distance threshold and underwater produced 1,198,369 eligible faces, 91,789 replacements and 5,137,312 additional vertices across successive rebuilds. The adapter skipped zero stream layouts and requested 598 section refreshes. A narrow strip of scenery and a stale glass wall appeared after editing and removing a 33-block wall. Both disappeared on shader reload. Repeating the edit cleared the wall normally. The cause remains open. These totals are cumulative. They do not measure simultaneous vertex count or frame cost.
 
-At the 64-block setting, dev.46 recorded 835,944 eligible faces, 37,154 replacements and no skipped layouts. Dev.47 with subdivision disabled visited the same three positions at 39, 64 and 71 blocks from the test platform. The surface remained visible and animated in both runs. A short-lived strip of scenery at the edge of the water was visible even with subdivision off. These were separate sessions with different wind and fog. They cannot establish pixel identity or isolate the cause of the strip.
+At the 64-block setting, r46 recorded 835,944 eligible faces, 37,154 replacements and no skipped layouts. r47 with subdivision disabled visited the same three positions at 39, 64 and 71 blocks from the test platform. The surface remained visible and animated in both runs. A short-lived strip of scenery at the edge of the water was visible even with subdivision off. These were separate sessions with different wind and fog. They cannot establish pixel identity or isolate the cause of the strip.

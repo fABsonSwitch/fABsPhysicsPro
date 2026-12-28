@@ -42,10 +42,28 @@ int main(int argc,char** argv) {
         choose(original);
         assert(selectPack(mod,"new-build")=="Incompatible water library. Rebuild the library for new-build");
         assert(get()==original && read(packs/original,zipLimit)==raw);
+        auto record=mod/"water-selection.json";
+        auto hash=index.at("profiles").at(key).get<std::string>();
+        auto pending=[&](std::string const& old){
+            return Json{{"original",original},{"sha256",hash},{"previous",old}}.dump();
+        };
+        if(count==0) {
+            publish(record,pending(""));
+            assert(!fs::exists(packs/slot));
+        }
         assert(run().starts_with("Advanced water for") && get()==slot);
         auto result=read(packs/slot,zipLimit);
         assert(digest(result)==index.at("profiles").at(key).get<std::string>());
         assert(run()=="Advanced water already selected");
+        auto settled=read(record);
+        auto obsolete=result+"old";
+        // Simulate interruption either side of replacing the managed shader.
+        publish(record,pending(digest(obsolete)),settled);
+        publish(packs/slot,obsolete,result);
+        assert(run().starts_with("Advanced water for"));
+        assert(read(packs/slot,zipLimit)==result && read(record)==settled);
+        publish(record,pending(digest(obsolete)),settled);
+        assert(run()=="Advanced water already selected" && read(record)==settled);
         assert(selectPack(mod,"obsolete")=="Restored original shader" && get()==original);
         assert(run().starts_with("Advanced water for"));
         auto config=mod/"config"/"config.json";

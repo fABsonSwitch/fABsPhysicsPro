@@ -14,11 +14,11 @@ Java cancels the original crack only after creating a replacement. It cancels a 
 
 ## Live observations
 
-The dev.63 observer admitted one directed mining chip. In a separate Creative test, two completed breaks generated two block changes and 93 fragments without dropped events. The dev.64 diagnostic client saw a destroy event and visible stone debris. Probes scoped to the event found no manual emitter, new engine particle or Level terrain submission. This does not establish that the stock effect is absent. A global filter would also affect unrelated effects, so stock particle suppression remains open.
+The r63 observer admitted one directed mining chip. In a separate Creative test, two completed breaks generated two block changes and 93 fragments without dropped events. The r64 diagnostic client saw a destroy event and visible stone debris. Probes scoped to the event found no manual emitter, new engine particle or Level terrain submission. This does not establish that the stock effect is absent. A global filter would also affect unrelated effects, so stock particle suppression remains open.
 
 The Bedrock 26.60.14 client looks up destruction UVs within a typed destroy event. In five observed events no matching Level particle submission ran inside that window. The adapter now runs the original texture query and, when the active block settings require it, substitutes a private transparent terrain tile on the first lookup in that window. This hides the stock sprite while leaving sound, drops, progress and the shared atlas alone. It still costs a stock particle submission. The resource pack supplies the tile. If its path or UVs fail validation the client keeps the original. Other events and unbalanced windows pass through.
 
-On dev.136 the isolated client recorded six destroy events. Five requested masking and found the tile. The remaining event was the stock-particle comparison. The dirt break showed square chips with Minecraft break particles on and only rigid debris with it off. A Survival shovel break also produced a dirt item. No directed crack event was captured during that short check.
+On r136 the isolated client recorded six destroy events. Five requested masking and found the tile. The remaining event was the stock-particle comparison. The dirt break showed square chips with Minecraft break particles on and only rigid debris with it off. A Survival shovel break also produced a dirt item. No directed crack event was captured during that short check.
 
 ## Debris water entry
 

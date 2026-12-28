@@ -29,7 +29,7 @@ Like the Java VineSetting, mixed columns use the vegetation solver and its per-t
 
 Test a hanging lantern under three Y-axis chains, a free vertical chain, a standing lantern and a horizontal chain together within eight blocks. Push the bottom, change a copper variant, remove the middle link and replace the support. Check intact UVs, no duplicate or missing faces, opposite-face visibility and nighttime brightness under stock and Bliss. At shutdown `Suspended blocks` reports selected chains and lanterns, matching terrain calls, accepted captures, hidden ranges, submitted parts, contacts, cuts and side rechecks. The last counter includes ordinary side-connected vines. A selected block with zero calls indicates that its terrain path was never captured.
 
-The ID 52 source passed a standalone 26.60.14 client clang-cl syntax check and isolated MSVC /W4 /WX /O2 /fp:strict runs of tests/vegetation.cpp and tests/hardware.cpp. The dev.115 client linked and ran with both normal and soul lanterns.
+The ID 52 source passed a standalone 26.60.14 client clang-cl syntax check and isolated MSVC /W4 /WX /O2 /fp:strict runs of tests/vegetation.cpp and tests/hardware.cpp. The r115 client linked and ran with both normal and soul lanterns.
 
 ## ID 53 client adapter
 
@@ -41,7 +41,7 @@ Doors acquire both actual terrain halves. A single solver binds to their combine
 
 Ceiling signs use HangingSignRenderer::$render. The scoped world matrix rotates the complete original draw around the simulated pivot, retaining native board materials, straps and text. No sign data or text is copied. Wall signs, ambiguous chain states, non-identity stacks, mismatched camera positions, map, offscreen and item passes keep the stock transform. Sign assemblies are bounded at 16 parts. Support changes reacquire the column. A removed sign loses its native renderer, so a detached falling sign with text is not implemented.
 
-The isolated client syntax checks covered HardwareSigns.cpp and a temporary patched copy of Vegetation.cpp against the pinned 26.60.14 SDK. MSVC /W4 /WX /fp:strict tests cover 32 initial orientations and transitions, measured bounds, missing or mismatched halves, the bind correction, hinge consistency, and a sign glyph offset at large world coordinates. The dev.115 client linked and rendered these blocks on Bedrock 26.60.14. Test left and right doors, initially open leaves, rapid reversal, top and bottom trapdoors, mixed ceiling sign stacks with text on both sides, and a wall sign control. Check the shutdown lines beginning `Hardware doors` and `Hanging sign calls`, especially rejected shapes and skipped view or stack counts. Verify movement, glyph alignment and vanilla recovery with stock and Bliss.
+The isolated client syntax checks covered HardwareSigns.cpp and a temporary patched copy of Vegetation.cpp against the pinned 26.60.14 SDK. MSVC /W4 /WX /fp:strict tests cover 32 initial orientations and transitions, measured bounds, missing or mismatched halves, the bind correction, hinge consistency, and a sign glyph offset at large world coordinates. The r115 client linked and rendered these blocks on Bedrock 26.60.14. Test left and right doors, initially open leaves, rapid reversal, top and bottom trapdoors, mixed ceiling sign stacks with text on both sides, and a wall sign control. Check the shutdown lines beginning `Hardware doors` and `Hanging sign calls`, especially rejected shapes and skipped view or stack counts. Verify movement, glyph alignment and vanilla recovery with stock and Bliss.
 
 ## Bedrock checks and limits
 
@@ -55,4 +55,4 @@ In the 1080p Arke and Bliss test, a stationary strip showed through swinging cha
 
 With Minecraft closed, back up `mods/LLLayerRidge/config/config.json`. On 3LR 0.1.3-beta.1, the tested workaround is to change only `lodNear` from `1.0` to `48.0` and relaunch. Restore the saved value to undo. Bedrock used 10 chunks and 3LR used 128 with micro-detail on. Other versions and distances need separate checks. Physics Pro leaves this file alone.
 
-In dev.115 the oak door and trapdoor each showed a single panel during motion and at rest. Fourteen toggles used two capture requests with no state or shape rejections. The two lamps showed individual links with 83 registered contacts. Two lines of text followed the tilted hanging sign. Of 18,794 sign renders, one view was skipped and 18,793 received the transform.
+In r115 the oak door and trapdoor each showed a single panel during motion and at rest. Fourteen toggles used two capture requests with no state or shape rejections. The two lamps showed individual links with 83 registered contacts. Two lines of text followed the tilted hanging sign. Of 18,794 sign renders, one view was skipped and 18,793 received the transform.

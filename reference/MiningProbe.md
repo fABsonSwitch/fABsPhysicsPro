@@ -2,7 +2,7 @@
 
 In both supplied v190b 26.4 loaders, `MixinClientLevel` queues the crack body before cancelling the original particle call. It cancels the destroy effect for a non-air particle-mode block or when Minecraft block break particles are disabled. Bedrock's directed level event reaches the mod before its chip is validated and admitted on a client tick. Cancelling a level event could also remove the sound, and a failed admission could leave no feedback.
 
-The 26.60.14 client SDK marks `LevelRendererPlayer::_crack`, `_addTerrainEffect`, `$addTerrainParticleEffect`, `$levelEvent` and `ParticleEngine::instance` as MCNAPI. The exported `getDestructionParticlesTexture` provides UVs and takes no block position, face or action. It cannot identify a safe cancellation point by itself. The dev.64 event-scoped checks saw no matching manual emitter, new-engine or Level terrain particle call during one destroy event.
+The 26.60.14 client SDK marks `LevelRendererPlayer::_crack`, `_addTerrainEffect`, `$addTerrainParticleEffect`, `$levelEvent` and `ParticleEngine::instance` as MCNAPI. The exported `getDestructionParticlesTexture` provides UVs and takes no block position, face or action. It cannot identify a safe cancellation point by itself. The r64 event-scoped checks saw no matching manual emitter, new-engine or Level terrain particle call during one destroy event.
 
 ## Isolated client check
 

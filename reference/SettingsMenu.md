@@ -39,6 +39,6 @@ Only files with changed values are written. The menu checks the original file ag
 
 In a local 26.60.14 client with ModMenuBE 0.3.0, 83 controls appeared across ten tabs. A line length of 5.5 and smooth banner shading persisted through a restart. Resetting Cloth during a cast applied the default length of 12 and disabled smooth shading. The snow track distance changed from 48 to 95 and back without a world reload. All 19 backed-up files matched their initial JSON values afterward. Other controls still need individual gameplay checks.
 
-With the installed test profiles, dev.122 registered 88 settings across 12 tabs including the separate block mapping editor. The schema then covered 97 possible settings. Liquid amount supports 1–256, particle radius 0.020–0.250 blocks in steps of 0.005 and shrink time 0–10 seconds in steps of 0.1.
+With the installed test profiles, r122 registered 88 settings across 12 tabs including the separate block mapping editor. The schema then covered 97 possible settings. Liquid amount supports 1–256, particle radius 0.020–0.250 blocks in steps of 0.005 and shrink time 0–10 seconds in steps of 0.1.
 
 The menu defines 146 settings across 16 categories, plus separate editors. Automated tests cover JSON encoding, reloading and reset values for every setting. The standard test profile exposed 140 controls. Imported mob rules replaced three of those and added six, bringing that profile to 143. These checks cover storage and validation. Visual and gameplay effects need separate testing.

@@ -1,6 +1,6 @@
 # ID 59 · Volumetric smoke trial
 
-Select Volumetric under Smoke in ModMenuBE and restart Minecraft. Pixelated is the default. In a dev.126 Bliss 3LR session with a campfire and open flame, the client reported 2,438 simulation ticks, 3,099 peak cells and no coarsening retries. Stock campfire puffs remained visible.
+Select Volumetric under Smoke in ModMenuBE and restart Minecraft. Pixelated is the default. In a r126 Bliss 3LR session with a campfire and open flame, the client reported 2,438 simulation ticks, 3,099 peak cells and no coarsening retries. Stock campfire puffs remained visible.
 
 ## Reference and choices
 

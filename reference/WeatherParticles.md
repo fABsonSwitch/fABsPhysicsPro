@@ -1,6 +1,6 @@
 # Native precipitation batch
 
-The dev.50 experiment uses the existing modern particle callback. [WeatherParticles.h](../src/client/WeatherParticles.h) does not install a hook. The adapter draws the current CPU simulation and leaves stock weather suppression and fallback policy to the caller.
+The r50 experiment uses the existing modern particle callback. [WeatherParticles.h](../src/client/WeatherParticles.h) does not install a hook. The adapter draws the current CPU simulation and leaves stock weather suppression and fallback policy to the caller.
 
 ## Source measurements
 
@@ -26,6 +26,6 @@ For rain, the five source streaks span 15, 7, 5, 9 and 10 texels. Mean alpha cov
 
 ## Live observations
 
-Dev.50, 3440 × 1440, Arke and the local Bliss 3LR adapter with the 0.1.50 effects pack. Rain changed angle in storms, cleared beneath a 13 × 13 roof and resumed on removal. Snow fell near the boundary between a frozen river and snowy plains at two altitudes. A second roof stopped flakes around the camera. Dust crossed the desert during rain and thunder and disappeared when clear. Looking up during precipitation exposed a rounded discontinuity in the clouds at an angle of about 55 degrees. This remains unresolved.
+r50, 3440 × 1440, Arke and the local Bliss 3LR adapter with the 0.1.50 effects pack. Rain changed angle in storms, cleared beneath a 13 × 13 roof and resumed on removal. Snow fell near the boundary between a frozen river and snowy plains at two altitudes. A second roof stopped flakes around the camera. Dust crossed the desert during rain and thunder and disappeared when clear. Looking up during precipitation exposed a rounded discontinuity in the clouds at an angle of about 55 degrees. This remains unresolved.
 
 Across 7,831 active ticks the simulation and preparation averaged 1,546 µs and peaked at 13,678 µs. The peak population was 9,492. The rendering hook reported 12,305 calls and 26,053 batches. There was one pending texture lookup and no rejected draws. These counters exclude GPU time. Surface API v1 continues to expose at most 512 particles, evenly sampled across the live list.

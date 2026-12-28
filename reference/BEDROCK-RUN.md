@@ -1,4 +1,4 @@
-# Bedrock client test · 0.1.0-dev.11
+# Bedrock client test · early test archive
 
 26 December 2026, 23:30–23:34 UTC · Minecraft 1.26.60.05 · LeviLamina 26.60.14 · Windows x64 · 3440 × 1440
 

@@ -15,7 +15,7 @@ def shared(text):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", type=Path, help="Unmodified dev.131 LiquidSolver.h")
+    parser.add_argument("baseline", type=Path, help="Unmodified baseline LiquidSolver.h")
     parser.add_argument("--candidate", type=Path, default=ROOT / "src/LiquidSolver.h")
     parser.add_argument("--compiler", default="cl.exe", help="MSVC or clang-cl in a VS developer shell")
     args = parser.parse_args()

@@ -18,7 +18,7 @@ Initialize [fft::Clock](../src/FftOcean.h) at normalized `worldTime * 0.0385` se
 
 - The existing depth and hull paths remain active. Deferred4 stores the FFT clock. The subsequent three compute passes are deferred5–7 alone or deferred12–14 after the ripple grid.
 - The horizontal pass rebuilds each mode analytically using the seeded stream, dispersion and directional spectrum documented in [FFT.md](FFT.md). It folds evolution and conjugation into a workgroup-local radix-2 transform. The vertical pass uses the same butterflies and computes signed XYZ displacement. The final pass derives wrapped normals, filtered layer 3 slopes and temporal foam. RGBA32F and RG32F intermediates feed padded RGBA16F atlases. Each patch repeats its opposite border to isolate adjacent layers.
-- The vertex shader applies all three displacement components. The fragment shader keeps the original anchor-relative XZ for the spectrum and uses the shifted location for ripple normals. Optional foam uses the stochastic triangular texture blend and two drifting noise fields. The final color blend is an adaptation to Bliss. The normal and foam lookup uses manually reduced levels since dev.46. The private texture uses the pack sampler's filtering. The renderer relies on the existing terrain mesh unless a separate subdivision path is enabled.
+- The vertex shader applies all three displacement components. The fragment shader keeps the original anchor-relative XZ for the spectrum and uses the shifted location for ripple normals. Optional foam uses the stochastic triangular texture blend and two drifting noise fields. The final color blend is an adaptation to Bliss. The normal and foam lookup uses manually reduced levels since r46. The private texture uses the pack sampler's filtering. The renderer relies on the existing terrain mesh unless a separate subdivision path is enabled.
 
 ## Offline evidence
 
@@ -26,11 +26,11 @@ The [offscreen C++ test](../tests/fft-gpu.cpp) builds with MSVC C++20 /O2 /W4 /W
 
 The local OpenGL 4.6 RTX 2080 Ti executed all three compute stages at 64², 128² and 256² with headings 122°, 322.75° and 0°. The test compares every XYZ, normal and foam texel plus all padded seams at 0, 1.75, 43.25 and 900 seconds. Worst XYZ RMS was below 0.000205 blocks and peak below 0.00227. Normal/foam RMS stayed below 0.000211. The clock compiled and water helpers linked in a small compatibility shader. These checks do not exercise Arke's transpiler, whole Bliss shaders, draw ordering, real water, client contacts, frame rate or game clocks.
 
-## Reduced levels in dev.46
+## Reduced levels in r46
 
 Two more compute passes reduce the four fields into padded levels. The first reduces blocks independently and the second finishes the coarsest levels. The water lookup blends adjacent levels using screen derivatives. Across 12 offscreen comparisons the largest reduced-level error was 0.000815. In a 3440 × 1440 Arke run on Bliss 3LR at 128², a temporary diagnostic showed nonzero data in all 28 reduced layers. Fog limited the distance check. This run used a fixed wind heading.
 
-## Local heading in dev.47
+## Local heading in r47
 
 Use `--wind` with the ripple resource pack and a ripple grid. The client samples the first camera cell per dimension and encodes the same heading for contacts and a single-pixel shader signal. The signal uses 20 bits, sent every tick during startup and twice a second thereafter. Without the resource pack at startup both paths keep the exported heading. The shader falls back after 600 frames without a valid message. If all markers are culled for that long the client and renderer can disagree until the next update. Restart the game after changing exports.
 

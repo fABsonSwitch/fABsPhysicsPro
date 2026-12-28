@@ -28,7 +28,7 @@ Call `simulation.clear()` when disabled or leaving the world. A dimension change
 - The 0.075 default particle radius determines spacing, mass, smoothing radius and pressure coefficients. A hashed 27-cell neighborhood is built after integration. Two position-based fluid iterations evaluate the poly6 density, spiky gradients, constrained lambda, fourth-power artificial pressure and bounded correction. Neighbor acceptance stops at 192. Final velocity uses projection limiting, viscosity history, damping, contact tangential response, normal stabilization and a 24-block/s cap.
 - [LiquidCollision.h](../src/LiquidCollision.h) supports static unit voxels, swept sphere correction, neighbor-expanded collision bounds, independent pressure correction and water/magma sink detection. The client surface check uses six neighbors. Loaded-cell results are cached for one tick. Missing chunks retire intersecting particles without creating sink events. No world objects cross the simulation boundary.
 - Bedrock's adapter uses material-based full voxel occupancy. Partial block boxes, oriented dynamic colliders, rigid-body impulses, worker dispatch and compute-grid compaction order remain outside this implementation. CPU particle ordering can differ from GPU atomic scatter. The adapter outputs all live instances to the caller. See [optional Bliss rendering](LIQUID-RENDER.md).
-- The inspected profile requests 5,242,880 particles, with a Java backend maximum of 4,194,304. The portable solver's default is 4,096. The dev.37 native adapter selects 3,072, about 1.48 seconds at one steady source. It overwrites the oldest particles when full. Staging stays limited to 131,072 requests per step. The CPU path compacts dead entries immediately.
+- The inspected profile requests 5,242,880 particles, with a Java backend maximum of 4,194,304. The portable solver's default is 4,096. The r37 native adapter selects 3,072, about 1.48 seconds at one steady source. It overwrites the oldest particles when full. Staging stays limited to 131,072 requests per step. The CPU path compacts dead entries immediately.
 
 ## ID 56 settings audit
 
@@ -65,7 +65,7 @@ The deterministic tests in `liquid-settings.cpp` cover all six faces at negative
 
 MSVC C++20 /O2 /fp:strict /W4 /WX passed [liquid-solver.cpp](../tests/liquid-solver.cpp) and [liquid-flow-audio.cpp](../tests/liquid-flow-audio.cpp). Cases include deterministic free flight, the two pressure iterations against a direct double-precision pair calculation, dense emission, fixed step source toggles, true staged audio counts, floor contact, swept collision, lifetime, capacity, sink grouping, removal and shrink. A standalone clang-cl object instantiated the complete client tick and position callback against the pinned 26.60.14 client SDK. No game calls were run.
 
-## dev.37 CPU measurements
+## r37 CPU measurements
 
 The pressure loop now checks kernel overlap against the original grid cell in both iterations, as in v190b. It reuses accepted gradients and artificial pressure only within one iteration. A 262,144-entry bound limits the stored terms. Overflow recomputes neighbors in the same order. Voxel type and expanded-face masks share a 2,048-entry memo with a fresh epoch per 25 ms step. A final stationary sphere exactly tangent to water is excluded by Java's strict distance test. The swept integration check still includes the boundary.
 

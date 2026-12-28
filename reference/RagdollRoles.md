@@ -21,7 +21,7 @@ The automatic selector accepts the bare vanilla ID or the same ID under `minecra
 
 The supplied Fabric and Forge v190b archives for 26.4 have byte-identical `VanillaRagdollHook` and `RagdollMapper` classes. Humanoid, ordinary quadruped and creeper branches use named head and limb links to the body. The player branch attaches visible pants, sleeves, jacket and hat to their base parts. The skeleton branch includes a fixed visual hat. Names are compared using ASCII case folding and ignoring underscores. A torso alias maps to body. Additional explicit cube indices on base parts follow the fixed attachment rules in the existing rig loader.
 
-| dev.69 capture | Segment order | Faces | Existing live rig message | Portable fixture |
+| r69 capture | Segment order | Faces | Existing live rig message | Portable fixture |
 | --- | --- | ---: | --- | --- |
 | Husk | body, head, leftarm, leftleg, rightarm, rightleg | 36 | 6 bodies, 72 triangles | 6 bodies, 72 triangles |
 | Pig | body, head, leg0–3 | 48 | 6 bodies, 96 triangles | 6 bodies, 96 triangles |
@@ -44,7 +44,7 @@ The Java hook trims the filtered spider list to eleven and links indices 0 and 5
 | 4 | body0 | 10 | left_front_leg |
 | 5 | body1 | | |
 
-The bridge resolves each endpoint by name before creating the edges. Applying the raw Java indices directly to the dev.69 Bedrock order would make leg1 the root. The portable solver records the collision flags but currently has no limb-to-limb contacts.
+The bridge resolves each endpoint by name before creating the edges. Applying the raw Java indices directly to the r69 Bedrock order would make leg1 the root. The portable solver records the collision flags but currently has no limb-to-limb contacts.
 
 ## Checks
 

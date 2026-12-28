@@ -114,9 +114,19 @@ inline std::string selectPack(fs::path const& mod,std::string const& version) {
         receipt=read(record);
         auto saved=Json::parse(receipt);
         previous=read(target,zipLimit);
-        if(saved.at("sha256")!=digest(previous)) return "Managed shader was modified";
+        // An interrupted update can leave the pack that the receipt replaces.
+        auto const held=digest(previous);
+        if(saved.at("sha256")!=held && saved.value("previous",std::string{})!=held)
+            return "Managed shader was modified";
         if(active) original=saved.at("original").get<std::string>();
-    } else if(active || fs::exists(record)) return "Incomplete shader selection";
+    } else if(active) return "Incomplete shader selection";
+    else if(fs::exists(record)) {
+        receipt=read(record);
+        auto saved=Json::parse(receipt);
+        // Only a pending first install can legitimately have no managed ZIP.
+        if(saved.value("previous",std::string{"missing"})!="" ||
+           saved.at("original")!=original) return "Incomplete shader selection";
+    }
     auto source=packs/zipName(original);
     check(fs::is_regular_file(source) && (!fs::exists(target) || !fs::equivalent(source,target)),
           "Invalid original shader");
@@ -143,14 +153,24 @@ inline std::string selectPack(fs::path const& mod,std::string const& version) {
     auto hash=match->get<std::string>();
     check(hash.size()==64 && hash.find_first_not_of("0123456789abcdef")==std::string::npos,
           "Invalid library entry");
-    if(active && digest(previous)==hash) return "Advanced water already selected";
+    auto note=Json{{"original",original},{"sha256",hash}}.dump(4)+"\n";
+    if(active && digest(previous)==hash) {
+        if(receipt!=note) publish(record,note,receipt);
+        return "Advanced water already selected";
+    }
     auto data=read(library/(hash+".zip"),zipLimit);
     ExportedOcean ocean{};
     std::istringstream stream(data.substr(data.size()>256?data.size()-256:0));
     check(digest(data)==hash && data.starts_with("PK\x03\x04") && readOceanTag(stream,ocean) && ocean.fftSide,
           "Invalid advanced shader");
-    auto note=Json{{"original",original},{"sha256",hash}}.dump(4)+"\n";
-    if(data!=previous) publish(target,data,previous);
+    if(data!=previous) {
+        // Record the change first, so either pack is recognised after a crash.
+        auto pending=Json{{"original",original},{"sha256",hash},
+            {"previous",previous.empty()?std::string{}:digest(previous)}}.dump(4)+"\n";
+        if(pending!=receipt) publish(record,pending,receipt);
+        receipt=std::move(pending);
+        publish(target,data,previous);
+    }
     if(note!=receipt) publish(record,note,receipt);
     if(!active) {
         settings.at("shaderpack")=slot;

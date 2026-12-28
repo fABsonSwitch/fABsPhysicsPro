@@ -20,7 +20,7 @@ The 26.60.14 client reads `mods/fABsPhysicsPro/config/item-depths.json` on start
 
 The tracker keys extraction by runtime ID, age and partial tick so a second pass at the same time does not accelerate the item. It holds up to 512 entries, clears on level or dimension switch and checks for removed actors every 256 eligible groups. Unknown, empty and over-capacity entries retain normal rendering.
 
-In dev.88, a stone platform with adapted Bliss 3LR showed one flat diamond, four layers for 34 iron ingots and distinct landing angles on dirt and stone. An emerald was visible in the water cell. Diamond and emerald pickups appeared in the hotbar and the inventory still rendered. The session recorded 50,816 poses including 1,660 airborne and 1,216 water samples, 100,115 copies and 45 stale entries removed. The rotation rate was checked numerically. The underwater view did not resolve the exact rate. Framed items, modified snow surfaces and all item identifier mappings still need separate checks.
+In r88, a stone platform with adapted Bliss 3LR showed one flat diamond, four layers for 34 iron ingots and distinct landing angles on dirt and stone. An emerald was visible in the water cell. Diamond and emerald pickups appeared in the hotbar and the inventory still rendered. The session recorded 50,816 poses including 1,660 airborne and 1,216 water samples, 100,115 copies and 45 stale entries removed. The rotation rate was checked numerically. The underwater view did not resolve the exact rate. Framed items, modified snow surfaces and all item identifier mappings still need separate checks.
 
 ## Checks
 

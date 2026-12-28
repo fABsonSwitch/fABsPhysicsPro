@@ -26,4 +26,4 @@ ClientLevel.playSound uses the main camera for the delay. ClientSimulation now u
 
 For a live check, isolate one active source and compare flow volume 0, 0.01, 1 and 2 independently of ocean splash volume. Compare first- and third-person camera distance near 10 and 16 blocks. A sustained amount of 40 gives 520 requests per step, enough to reach the saturated gain. Compare the 32-block cutoff at volume 2 and listen for stale delayed cues after changing dimensions. Actual playback and attenuation remain unverified by these tests.
 
-In an isolated dev.122 session with default volume, two source clicks generated 58 flow cues. Running water was audible in the active recording and absent from a follow-up sample after removing the source. Ambient sound remained in both recordings. The comparison does not establish the attenuation curve.
+In an isolated r122 session with default volume, two source clicks generated 58 flow cues. Running water was audible in the active recording and absent from a follow-up sample after removing the source. Ambient sound remained in both recordings. The comparison does not establish the attenuation curve.
