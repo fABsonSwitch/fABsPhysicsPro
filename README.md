@@ -38,7 +38,7 @@ Changing an outfit takes effect in the current world. Changing **Cape physics** 
 
 With the effects pack active, crouch with a stick and use it on the face of a block. Use the same face again to stop the stream. These particles are local to your client and disappear on world exit. They do not place water blocks.
 
-In `config/liquids.json`, `liquidPhysics` enables the simulation and `cpuParticleBudget` limits live droplets. The default of 3,072 supports one short drop into water. Longer falls or several streams may exhaust that budget. Version 2 adds `quickUseMouseButton` for short clicks. Set it to 0 if you remap the default right mouse button. Older settings load without rewriting the file.
+In `config/liquids.json`, `liquidPhysics` enables the simulation and `cpuParticleBudget` limits live droplets. The default of 3,072 supports one short drop into water. Longer falls or several streams may exhaust that budget. For longer pours, raise **Live droplet limit** in ModMenuBE and restart. At the default flow rate, 20,000 allows one continuous stream to finish its full lifetime. Higher limits increase CPU load. The number of droplets drawn per frame is capped separately. Version 2 adds `quickUseMouseButton` for short clicks. Set it to 0 if you remap the default right mouse button. Older settings load without rewriting the file.
 
 The [liquid shader exporter](reference/LIQUID-RENDER.md) adds depth shading to supported local Bliss exports. The ordinary effects pack uses individual droplets.
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "Performance.h"
+#include "LiquidBudget.h"
 #include <array>
 #include <cmath>
 #include <string_view>
@@ -129,7 +130,7 @@ inline constexpr Option options[]={
     {"Ocean","surface.json","/oceanRainDropParticles","Rain splash particles",toggle(true),"Show droplets when rain strikes water. Independent of rain ripple probability."},
 
     {"Liquids","liquids.json","/liquidPhysics","Liquid physics",toggle(true),"Simulate droplets locally on the CPU."},
-    {"Liquids","liquids.json","/cpuParticleBudget","Live droplet limit",integer(3072,1,4096)},
+    {"Liquids","liquids.json","/cpuParticleBudget","Live droplet limit",integer(3072,1,liquid::maxCpuDroplets)},
     {"Liquids","liquids.json","/liquidComputeAmount","Particle amount",integer(4,1,256)},
     {"Liquids","liquids.json","/liquidComputeParticleSize","Radius (blocks)",slider(.075,.02,.25,.005)},
     {"Liquids","liquids.json","/liquidComputeViscosity","Viscosity",slider(.08)},

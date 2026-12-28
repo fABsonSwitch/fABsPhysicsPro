@@ -118,16 +118,15 @@ static void motion() {
     assert(trail.joined(p).previous.x==.1);
     h.samples={{{},{.7,0,0},.1f,2}};trail.capture(h);
     p.previous.x=.7;p.position.x=1.4;assert(trail.joined(p).previous.x==.7);
-    h.samples.resize(4097);trail.capture(h);
+    h.samples.resize(maxCpuDroplets+1);trail.capture(h);
     p.previous.x=.7;p.position.x=1.2;p.radius=.4f;assert(trail.joined(p).previous.x==.7);
     trail.clear();assert(trail.joined(p).previous.x==.7);
 }
 
-static void renderBudget() {
+static void renderBudget(unsigned count) {
     History before,after;
-    constexpr unsigned count=3072;
     for(unsigned i=0;i<count;++i) {
-        Vector const start{.25*(i%64),64.,.25*(i/64)};
+        Vector const start{.125*(i%144),64.,.125*(i/144)};
         Vector const middle{start.x,63.875,start.z},end{start.x,63.75,start.z};
         before.samples.push_back({start,middle,.12f,mixBits(i)});
         after.samples.push_back({middle,end,.12f,mixBits(i)});
@@ -145,7 +144,19 @@ static void renderBudget() {
     auto stats=filter.submit(after,{0,64,0},{1024,32.f,.075f},[](Billboard b){
         assert(b.origin.y==64. && b.delta.y==-.25f);
     });
-    assert(stats.ready && stats.seen==count && stats.sent==1024 && stats.overBudget==2048);
+    assert(stats.ready && stats.seen==count && stats.sent==1024 && stats.overBudget==count-1024);
+    unsigned sent=0;
+    double last=-1;
+    stockParticles(after,[&](Instance const& p){
+        ++sent;
+        last=p.position.z;
+    });
+    assert(sent==std::min(count,maxParticleDraws) && last==0.);
+    unsigned tail=0;
+    filter.submit(after,{0,64,0},{1024,32.f,.075f},[&](Billboard b){
+        tail+=b.origin.z<1;
+    });
+    assert(tail>0);
 }
 
 static void outletChanges() {
@@ -178,6 +189,6 @@ static void outletChanges() {
 }
 
 int main() {
-    input();water();motion();renderBudget();outletChanges();
+    input();water();motion();renderBudget(3072);renderBudget(maxCpuDroplets);outletChanges();
     std::cout<<"Liquid client acquisition, wet boundaries and two-step interpolation passed.\n";
 }

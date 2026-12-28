@@ -804,8 +804,12 @@ static void budget() {
     struct Case {int amount;uint32_t capacity;};
     std::map<std::pair<int,uint32_t>,double> oldest;
     for(Case const test:{Case{4,3072},{4,4096},{1,3072},{1,20000},{4,20000}}) {
-        auto c=base;
-        c.amount=test.amount;c.capacity=test.capacity;
+        auto settings=defaults;
+        settings.liquidComputeAmount=test.amount;
+        settings.cpuParticleBudget=test.capacity;
+        CHECK(settings.valid());
+        auto c=clientConfig(settings);
+        CHECK(c.capacity==test.capacity);
         Solver s(c);
         World const world=[](BlockKey k){return k.y<=-2?Voxel::Solid:Voxel::Empty;};
         // A droplet's previous position is exactly where the last step left it.

@@ -135,7 +135,7 @@ public:
     }
     std::span<Source const> active() const {return sources.active();}
     template<class Draw> void positions(Draw&& draw) const {
-        solver.positions([&](Instance const& p){draw(trail.joined(p));});
+        stockParticles(solver,[&](Instance const& p){draw(trail.joined(p));});
     }
 
     template<class Draw>

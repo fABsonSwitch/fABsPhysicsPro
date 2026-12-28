@@ -109,7 +109,7 @@ class TickTrail {
     struct Link {Vector start,mid;uint32_t id;int next;};
     std::vector<int> heads;
     std::vector<Link> links;
-    static constexpr size_t limit=4096;
+    static constexpr size_t limit=maxCpuDroplets;
     size_t bucket(uint32_t id) const {return id&(heads.size()-1);}
 public:
     void clear() {heads.clear();links.clear();}

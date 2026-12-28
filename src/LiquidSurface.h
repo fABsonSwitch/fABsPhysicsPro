@@ -1,5 +1,6 @@
 #pragma once
 #include "LiquidSolver.h"
+#include "LiquidBudget.h"
 
 namespace physics_pro::liquid {
 struct DrawStats {
@@ -49,7 +50,7 @@ struct RadiusWrites {
 };
 
 class SurfaceFilter {
-    static constexpr uint32_t hardLimit=4096;
+    static constexpr uint32_t hardLimit=maxCpuDroplets;
     struct Entry {Instance instance; BlockKey key; int next; bool interior=false;};
     std::vector<Entry> entries;
     std::vector<int> buckets;
@@ -144,7 +145,7 @@ public:
         if(threshold!=UINT32_MAX) for(auto const& item:entries) stats.thinned+=!eligible(item);
         for(int pass=0;pass<2;++pass) {
             auto const count=pass ? stats.interior-stats.thinned : stats.surface;
-            auto const quota=std::min(count,options.budget-stats.sent);
+            auto const quota=std::min(count,std::min(options.budget,maxParticleDraws)-stats.sent);
             stats.overBudget+=count-quota;
             if(!quota) continue;
             // Midpoint stratification over the full pass, independent of frame

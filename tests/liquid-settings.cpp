@@ -56,7 +56,9 @@ static void bounds() {
         assert(p.life>=100.f && p.life<=130.f);
     }
     assert(minimum<100.1f && maximum>129.9f);
-    s.cpuParticleBudget=4097;assert(!s.valid());
+    s.cpuParticleBudget=20000;
+    assert(s.valid() && clientConfig(s).capacity==20000);
+    s.cpuParticleBudget=20001;assert(!s.valid());
     s.cpuParticleBudget=0;assert(!s.valid());
     s.cpuParticleBudget=1;
     s.liquidComputeSoundVolume=std::numeric_limits<float>::infinity();assert(!s.valid());

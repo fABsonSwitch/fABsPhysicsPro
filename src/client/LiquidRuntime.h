@@ -1,4 +1,5 @@
 #pragma once
+#include "LiquidBudget.h"
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -20,7 +21,7 @@ struct Settings {
     // Optional for existing v1/v2 settings. A missing field uses the Java reset value.
     std::optional<int32_t> liquidComputeMaxParticles=5242880;
     bool valid() const {
-        return quickUseMouseButton>=0 && quickUseMouseButton<=6 && cpuParticleBudget>0 && cpuParticleBudget<=4096 && liquidComputeAmount>=0 &&
+        return quickUseMouseButton>=0 && quickUseMouseButton<=6 && cpuParticleBudget>0 && cpuParticleBudget<=maxCpuDroplets && liquidComputeAmount>=0 &&
             liquidComputeAmount<=256 && liquidComputeParticleSize>=.02f && liquidComputeParticleSize<=.25f &&
             liquidComputeViscosity>=0 && liquidComputeViscosity<=1 &&
             liquidComputeFriction>=0 && liquidComputeFriction<=1 &&
