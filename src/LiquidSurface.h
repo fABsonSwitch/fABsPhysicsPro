@@ -10,7 +10,12 @@ struct DrawStats {
 struct DrawOptions {
     uint32_t budget=1024;
     float range=32.f,particleRadius=.075f;
+    bool adaptive=false;
 };
+// Scale by nearby droplets only. The caller's budget remains a hard ceiling.
+inline uint32_t surfaceBudget(uint32_t nearby) {
+    return std::clamp(nearby/2u,1024u,2048u);
+}
 inline uint32_t interiorThreshold(uint32_t arena) {
     return UINT32_MAX/(arena ? 1u+(arena-1u)/200000u : 1u);
 }
@@ -118,6 +123,7 @@ public:
             hi={std::max(k.x,hi.x),std::max(k.y,hi.y),std::max(k.z,hi.z)};
         });
         if(entries.empty()) return stats;
+        if(options.adaptive) options.budget=std::min(options.budget,surfaceBudget(uint32_t(entries.size())));
         bool const compact=classifyCompact(lo,hi,stats);
         if(!compact) {
             size_t n=64;

@@ -112,8 +112,11 @@ inline std::string selectPack(fs::path const& mod,std::string const& version) {
     auto options=mod/"config"/"config.json";
     if(fs::exists(options) && !Json::parse(read(options)).value("oceanPhysics",true)) return restore();
     auto catalog=Json::parse(read(index));
-    if(catalog.at("version")!=1 || catalog.at("build")!=version || !catalog.at("enabled").get<bool>())
-        return restore();
+    if(catalog.at("version")!=1 || catalog.at("build")!=version) {
+        if(active) return restore();
+        return "Incompatible water library. Rebuild the library for "+version;
+    }
+    if(!catalog.at("enabled").get<bool>()) return restore();
     auto const& profiles=catalog.at("profiles");
     auto match=profiles.find(digest(read(source,zipLimit)));
     if(match==profiles.end()) return restore();

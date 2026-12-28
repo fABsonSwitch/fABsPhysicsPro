@@ -25,7 +25,7 @@ void compare(unsigned capacity,int basin) {
     Config c;c.capacity=capacity;
     Solver solver(c);
     SurfaceFilter filter;
-    std::vector<Billboard> marks;marks.reserve(1024);
+    std::vector<Billboard> marks;marks.reserve(2048);
     size_t expected[2]{},covered[2]{};
     double micros=0.;
     std::vector<unsigned char> previous;
@@ -41,10 +41,10 @@ void compare(unsigned capacity,int basin) {
         if(t<104 || (t&1))continue;
         marks.clear();
         auto start=std::chrono::steady_clock::now();
-        auto s=filter.submit(solver,{2,2,-3},{},[&](Billboard b){marks.push_back(b);});
+        auto s=filter.submit(solver,{2,2,-3},{2048,32.f,.075f,true},[&](Billboard b){marks.push_back(b);});
         micros+=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();
         ++samples;
-        assert(s.sent==1024 && s.sent+s.overBudget==s.seen && marks.size()==s.sent);
+        assert(s.sent==std::clamp(s.seen/2,1024u,2048u) && s.sent+s.overBudget==s.seen && marks.size()==s.sent);
         for(int i=0;i<2;++i) {
             Mask all,subset;
             solver.positions([&](Instance p){all.add(p.position,billboard(p).radiusCode/2048.,i==1);});
@@ -63,9 +63,9 @@ void compare(unsigned capacity,int basin) {
     std::printf("%u limit, %zu live, %d frames, side %.2f%% floor %.2f%% change %.2f%% CPU %.2f us/frame\n",
         capacity,solver.data().size(),samples,100.*covered[0]/expected[0],100.*covered[1]/expected[1],
         100.*change/area,micros/samples);
-    assert(covered[0]*100>=expected[0]*(basin==5?94:86));
-    assert(covered[1]*100>=expected[1]*(basin==5?91:64));
-    assert(change*100<area*(basin==5?18:43));
+    assert(covered[0]*100>=expected[0]*(basin==5?97:95));
+    assert(covered[1]*100>=expected[1]*(basin==5?96:89));
+    assert(change*100<area*(basin==5?13:22));
 }
 }
 int main(){compare(3072,5);compare(20000,5);compare(20000,10);}

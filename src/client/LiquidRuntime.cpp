@@ -81,7 +81,8 @@ void draw(Level& level,LocalPlayer& player,ClientSimulation& active) {
     static HashedString const id("fabsphysicspro:liquid_drop");
     if(!client || !client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(id))
         return;
-    auto& vars=*player.mMolangVariables;
+    EffectVariables variables;
+    auto& vars=variables.forPlayer(player);
     static HashedString const radius("variable.fpp_lr"),dx("variable.fpp_lx"),dy("variable.fpp_ly"),
                               dz("variable.fpp_lz");
     RadiusWrites<float> size;
@@ -206,7 +207,7 @@ void update(Level& level,WeatherScene& scene,bool ripples,bool shading,debris::R
     generated+=result.generated;
     if(result.live) {
         auto const solved=Clock::now();
-        auto stats=surface.draw(*player,*sim,shading && int(player->getDimensionId())==0,{1024,32.f,sim->baseRadius()});
+        auto stats=surface.draw(*player,*sim,shading && int(player->getDimensionId())==0,{2048,32.f,sim->baseRadius(),true});
         if(stats.ready) markers+=stats.sent;
         else draw(level,*player,*sim);
         auto const end=Clock::now();

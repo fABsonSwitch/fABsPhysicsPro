@@ -11,6 +11,20 @@
 #include <optional>
 
 namespace physics_pro::liquid {
+// addParticleEffect copies its whole variable map for each particle.
+// Keep a small, per-draw map for both stock and shader effects.
+class EffectVariables {
+    std::optional<::MolangVariableMap> own;
+public:
+    ::MolangVariableMap& forPlayer(LocalPlayer& player) {
+        auto& shared=*player.mMolangVariables;
+        // The SDK has no linked default constructor and copying a null slot is unsafe.
+        if(!std::ranges::all_of(shared.mVariables.get(),[](auto const& v){return bool(v);})) return shared;
+        own.emplace(shared).clear();
+        return *own;
+    }
+};
+
 class ClientLiquidRender {
     SurfaceFilter filter;
 public:
@@ -24,15 +38,8 @@ public:
         if(!client || !client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(signal))
             return {};
         auto& level=player.getLevel();
-        // Particle calls take the whole map. Pass only this effect's variables,
-        // not everything on the player. The SDK has no default constructor to
-        // link, so copy once per draw and empty the copy with the game's clear.
-        // The local copy ends with this call and leaves the player unchanged.
-        auto& shared=*player.mMolangVariables;
-        std::optional<::MolangVariableMap> own;
-        // The SDK copy dereferences every slot. Keep the shared map if one is empty.
-        if(std::ranges::all_of(shared.mVariables.get(),[](auto const& v){return bool(v);})) own.emplace(shared).clear();
-        auto& vars=own?*own:shared;
+        EffectVariables variables;
+        auto& vars=variables.forPlayer(player);
         static HashedString const dx("variable.fpp_ldx"),dy("variable.fpp_ldy"),dz("variable.fpp_ldz"),
                                   radius("variable.fpp_lcode");
         auto const eye=player.getEyePos();

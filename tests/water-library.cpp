@@ -40,6 +40,8 @@ int main(int argc,char** argv) {
         choose(original,false);
         assert(run().empty() && get()==original);
         choose(original);
+        assert(selectPack(mod,"new-build")=="Incompatible water library. Rebuild the library for new-build");
+        assert(get()==original && read(packs/original,zipLimit)==raw);
         assert(run().starts_with("Advanced water for") && get()==slot);
         auto result=read(packs/slot,zipLimit);
         assert(digest(result)==index.at("profiles").at(key).get<std::string>());
