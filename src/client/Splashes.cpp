@@ -555,7 +555,9 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             peakObjects=std::max(peakObjects,uint64_t(stats.live));
             blockContacts+=stats.motion.contacts;
             terrainReads+=stats.reads;
-            debris::mining::probe::observe(level,local->getDimension(),settings.blocks,world.config.enabled && world.config.maxObjects);
+            auto const terrainEye=replayEye.value_or(fallback);
+            debris::mining::probe::observe(level,local->getDimension(),settings.blocks,
+                world.config.enabled && world.config.maxObjects,world,terrainEye.x,terrainEye.y,terrainEye.z);
             auto m=miningObserver.tick(*local,*settings.blocks,&blocksClient.world);
             miningTotals.blasts+=m.blasts;
             miningTotals.queued+=m.queued;

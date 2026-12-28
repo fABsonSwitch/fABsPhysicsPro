@@ -1,4 +1,4 @@
-#include "BlockDebrisMining.h"
+#include "TerrainBursts.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -70,5 +70,39 @@ int main() {
     assert(mining::server(tile,packet,eye,rules,rng,4,gaussian,record)==4 && draws==36);
     rules.serverParticles=false;
     assert(mining::server(tile,packet,eye,rules,rng,4,gaussian,record)==0 && draws==36);
+    {
+        using namespace mining::probe;
+        mining::TerrainBursts pending;
+        World chips;
+        rules.serverParticles=true;
+        rules.settings.enabled=true;
+        rules.settings.range=10;
+        rules.settings.maxObjects=1000;
+        chips.config.enabled=true;
+        chips.config.maxObjects=1000;
+        auto queue=[&](Group group=Outside,Vec where={2,7,-4},float count=9.f){
+            return pending.push(group,"example:slate",3,where,count,.25f,.1f);
+        };
+        for(auto group:{Directed,Generic,Destroy,Silent}) assert(!queue(group));
+        assert(!queue(Outside,{NAN,1,1}) && !queue(Outside,eye,INFINITY));
+        assert(!pending.push(Outside,"minecraft:stone",1,eye,1,-1,0));
+        assert(!pending.push(Outside,"minecraft:stone",1,eye,1,.1f,NAN));
+        assert(queue(Outside,eye+Vec{10,0,0}) && pending.drain(chips,rules,eye)==0);
+        assert(queue() && pending.drain(chips,rules,eye)==3);
+        assert(!pending.drain(chips,rules,eye));
+        for(auto const& b:chips.bodies()) {
+            assert(b.name=="example:slate" && b.data==3 && b.transientParticle && b.velocity.valid());
+        }
+        assert(queue());
+        rules.serverParticles=false;assert(!pending.drain(chips,rules,eye));
+        rules.serverParticles=true;assert(!pending.drain(chips,rules,eye));
+        assert(queue());chips.config.enabled=false;assert(!pending.drain(chips,rules,eye));
+        chips.config.enabled=true;
+        for(unsigned i=0;i<64;++i) assert(queue());
+        assert(!queue() && pending.drain(chips,rules,eye)==64);
+        chips.config.maxObjects=68;
+        assert(queue() && pending.drain(chips,rules,eye)==1);
+        assert(queue() && !pending.drain(chips,rules,eye));
+    }
     std::puts("Mining faces, radius gates, admission, suppression policy and server conversion passed.");
 }

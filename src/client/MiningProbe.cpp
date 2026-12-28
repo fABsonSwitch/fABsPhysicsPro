@@ -1,5 +1,6 @@
 #include "client/MiningProbe.h"
-#include "MiningWindows.h"
+#include "TerrainBursts.h"
+#include "mc/world/level/material/Material.h"
 #include "BlockDebrisMining.h"
 #include "mc/client/renderer/block/BlockGraphics.h"
 #include "ll/api/memory/Hook.h"
@@ -15,6 +16,7 @@
 #include "mc/world/level/dimension/Dimension.h"
 #include <atomic>
 #include <memory>
+#include <thread>
 
 namespace physics_pro::debris::mining::probe {
 namespace {
@@ -30,11 +32,15 @@ struct Session {
     uintptr_t level{},dimension{};
     std::array<Counts,Groups> stats{};
     std::atomic_uint64_t overflow{},unbalanced{};
-    std::atomic_bool running{};
+    std::thread::id const tickThread=std::this_thread::get_id();
+    TerrainBursts bursts;
+    uint64_t admitted{};
+    std::atomic_bool running{},acceptTerrain{};
     std::atomic<std::shared_ptr<RuleBook const>> rules{};
     void refresh(std::shared_ptr<RuleBook const> const& book,bool enabled) {
         rules.store(book);
         running.store(enabled);
+        acceptTerrain.store(enabled && book && book->settings.enabled && book->serverParticles);
     }
 };
 std::atomic<std::shared_ptr<Session>> active{};
@@ -124,13 +130,15 @@ void leave() {
         log.info("Mining atlas {} eligible {} masked {} missing {}",label[i],row.eligible.load(),
                  row.suppressed.load(),row.misses.load());
     }
+    if(session->admitted) log.info("Terrain emitter chips admitted {}",session->admitted);
     log.info("Mining probe overflow {} unbalanced {}",session->overflow.load(),session->unbalanced.load());
 }
-void observe(::Level& level,::Dimension& dimension,std::shared_ptr<RuleBook const> const& rules,bool enabled) {
+void observe(::Level& level,::Dimension& dimension,std::shared_ptr<RuleBook const> const& rules,bool enabled,World& world,double x,double y,double z) {
     if(!installed)return;
     auto const l=reinterpret_cast<uintptr_t>(&level),d=reinterpret_cast<uintptr_t>(&dimension);
     if(auto previous=active.load();previous && previous->level==l && previous->dimension==d) {
         previous->refresh(rules,enabled);
+        if(rules) previous->admitted+=previous->bursts.drain(world,*rules,{x,y,z});
         return;
     }
     leave();
@@ -154,13 +162,22 @@ void observe(::Level& level,::Dimension& dimension,std::shared_ptr<RuleBook cons
     Bedrock::PubSub::Connector<ParticleProvider::AddTerrainParticleFunction>& publisher=
         level.mParticleProvider.get()->mAddTerrainParticleEffectPublisher.get();
     terrain.reset(new Subscription(publisher.connect([session](
-        BlockPos const& p,Block const&,Vec3 const&,float,float,float){
+        BlockPos const& p,Block const& block,Vec3 const& center,float count,float speed,float radius){
         Guard guard;
         if(session!=active.load())return;
         auto current=windows.top(session->id);
         auto& row=session->stats[current?current->group:Outside];
         ++row.terrain;
         if(current && current->matches(p.x,p.y,p.z))++row.sameCell;
+        if(!session->acceptTerrain.load() || session->unbalanced.load() ||
+           std::this_thread::get_id()!=session->tickThread ||
+           (current && current->group!=Outside) || block.isAir() || block.getMaterial().mLiquid) return;
+        try {
+            auto const* graphics=BlockGraphics::getForBlock(block);
+            if(!graphics || graphics->mBlockShape==BlockShape::Invisible || graphics->mTextureItems->empty()) return;
+            session->bursts.push(Outside,block.getTypeName(),block.getData(),
+                {center.x,center.y,center.z},count,speed,radius);
+        } catch(...) {++row.misses;}
     },Position::AtBack,nullptr)));
     active.store(session);
 }
