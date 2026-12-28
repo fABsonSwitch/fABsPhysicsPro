@@ -1,4 +1,6 @@
 #include "BoatRegistry.h"
+#include "PlaybackState.h"
+#include <bit>
 #include "client/OceanCell.h"
 #include <chrono>
 #include <filesystem>
@@ -70,6 +72,8 @@
 #include "mc/world/level/material/Material.h"
 #include <random>
 #include <mutex>
+
+#include <windows.h>
 
 namespace physics_pro {
 namespace {
@@ -344,10 +348,31 @@ void movementRipples(Actor& actor, bool boat, bool airborne, Vector const* recov
 }
 
 void clearSceneLocked();
+void clearTransientLocked();
+replay::Timeline timeline;
+
+PlaybackState playbackSnapshot() {
+    HMODULE module{};
+    if(!GetModuleHandleExW(0,L"playback.dll",&module)) return {};
+    auto acquire=std::bit_cast<decltype(&playback_acquire_api)>(GetProcAddress(module,"playback_acquire_api"));
+    auto state=replay::snapshot(acquire?acquire(PLAYBACK_API_VERSION):nullptr);
+    FreeLibrary(module);
+    return state;
+}
+
 void onTick(ll::event::ClientLevelTickEvent& event) {
     std::lock_guard lock(sceneGuard);
+    auto const state=playbackSnapshot();
+    auto const step=timeline.advance(state);
+    if(step.clear) {
+        controls::reset();
+        clearTransientLocked();
+        if(logViews) ll::mod::NativeMod::current()->getLogger().info(
+            "Playback transition flags {} generation {} tick {}",state.flags,state.seekGeneration,state.currentTick);
+    }
+    if(step.hold) return;
     bool const wasPaused=controls::paused();
-    bool const gameplay=controls::poll(event.level());
+    bool const gameplay=!step.replay && controls::poll(event.level());
     controls::Tick timings;
     bool const paused=controls::paused();
     if(paused!=wasPaused) {
@@ -771,15 +796,6 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
 }
 
 void clearSceneLocked() {
-    viewSample={};
-    fishing::reset();
-    leads::reset();
-    banners::reset();
-    wearables::reset();
-    vegetation::reset();
-    throwable::reset();
-    item_effects::reset();
-    ragdoll::native::reset();
     if (settings.replaceStockPrecipitation) {
         updatePrecipitationGate(nullptr,false);
         auto const stats = precipitationGateStats();
@@ -829,7 +845,6 @@ void clearSceneLocked() {
         "FFT contacts side {} active {} serial {}",settings.pack.fftSide,ocean.spectrum().active,ocean.spectrum().serial);
     if(oceanWind.submitted) ll::mod::NativeMod::current()->getLogger().info(
         "FFT heading signals {}",oceanWind.submitted);
-    oceanWind={};
     if(sentMarkers) ll::mod::NativeMod::current()->getLogger().info("Ripple signals issued {}",sentMarkers);
     if(blastGenerated) ll::mod::NativeMod::current()->getLogger().info(
         "Explosion droplets {} generated {} sent",blastGenerated,blastDrops);
@@ -866,9 +881,6 @@ void clearSceneLocked() {
             stats.rejected,stats.submitted,stats.vertices);
     }
     blockEvents=droppedEvents=fragments=peakObjects=blockContacts=terrainReads=0;
-    debris::clearRender();
-    debris::mining::probe::leave();
-    miningObserver.reset();
     miningTotals={};
     blastCount=blastBodies=0;
     auto const& s=blockAudio.stats;
@@ -892,21 +904,42 @@ void clearSceneLocked() {
         ll::mod::NativeMod::current()->getLogger().info(
             "Debris grabs {} missed {} cancelled {} reads {}",grabInput.grip.picked,
             grabInput.grip.missed,grabInput.grip.cancelled,grabInput.grip.reads);
-    grabInput.reset(blockAudio.joint);
-    blockAudio.reset();
     blockAudio.stats={};
     auto const& expiry=blockEffects.stats;
     if(expiry.bodies || expiry.unavailable) ll::mod::NativeMod::current()->getLogger().info(
         "Block expiry bodies {} rows {} passed {} unsupported {} particles {} limited {} delayed {} played {} unavailable {}",
         expiry.bodies,expiry.rows,expiry.passed,expiry.unsupported,expiry.particles,expiry.limited,expiry.delayed,
         expiry.played,expiry.unavailable);
-    blockEffects.reset();
     blockEffects.stats={};
     if(splashAudio.requests) ll::mod::NativeMod::current()->getLogger().info(
         "Splash audio requests {} muted or invalid {} out of range {} delayed {} started {} failed {}",
         splashAudio.requests,splashAudio.muted,splashAudio.outOfRange,splashAudio.delayed,
         splashAudio.started,splashAudio.failed);
     splashAudio={};
+    if(weatherTicks) ll::mod::NativeMod::current()->getLogger().info(
+        "Weather ticks {} peak {} average {} us max {} us {}",weatherTicks,weatherPeak,weatherMicros/weatherTicks,
+        peakWeatherMicros,weather_particles::diagnostics());
+    weatherTicks=weatherMicros=peakWeatherMicros=0;
+    weatherPeak=0;
+    clearTransientLocked();
+}
+void clearTransientLocked() {
+    viewSample={};
+    fishing::reset();
+    leads::reset();
+    banners::reset();
+    wearables::reset();
+    vegetation::reset();
+    throwable::reset();
+    item_effects::reset();
+    ragdoll::native::reset();
+    oceanWind={};
+    debris::clearRender();
+    debris::mining::probe::leave();
+    miningObserver.reset();
+    grabInput.reset(blockAudio.joint);
+    blockAudio.reset();
+    blockEffects.reset();
     blocksClient.reset();
     liquid::reset();
     smoke::reset();
@@ -917,11 +950,6 @@ void clearSceneLocked() {
     stopWindAudio();
     contacts = {};
     weatherBudget = {};
-    if(weatherTicks) ll::mod::NativeMod::current()->getLogger().info(
-        "Weather ticks {} peak {} average {} us max {} us {}",weatherTicks,weatherPeak,weatherMicros/weatherTicks,
-        peakWeatherMicros,weather_particles::diagnostics());
-    weatherTicks=weatherMicros=peakWeatherMicros=0;
-    weatherPeak=0;
     weather_particles::clear();
     weatherScene = {};
     field = {};
@@ -937,6 +965,7 @@ void clearSceneLocked() {
 }
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    timeline={};
     controls::reset();
     clearSceneLocked();
 }
