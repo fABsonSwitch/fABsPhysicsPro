@@ -1,12 +1,14 @@
 #include "client/PhysicsControls.h"
 #include "client/ClientPhysics.h"
-#include "GuiPhysics.h"
+#include "client/GuiContext.h"
+#include "GuiLayer.h"
 #include "mc/client/gui/controls/UIControl.h"
 #include "PhysicsControlSettings.h"
 #include "PhysicsMenuApi.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/input/KeyInputEvent.h"
 #include "ll/api/event/render/UIRenderEvent.h"
+#include "ll/api/memory/Hook.h"
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
@@ -46,108 +48,196 @@ ll::event::ListenerPtr inputListener,hudListener,guiListener;
 std::atomic_bool hasGui{},guiEnabled{};
 using Clock=std::chrono::steady_clock;
 std::atomic<Clock::duration::rep> toggleRequest{};
-struct Button {
-    std::weak_ptr<UIControl> control;
-    glm::vec2 origin,applied;
-    bool move(UIControl& c,glm::vec2 target) {
-        auto& pos=c.mParentRelativePosition.get();
-        if(pos==target) return false;
-        pos=target;
-        c._setPositionDirty();
-        applied=target;
-        return true;
-    }
-};
-struct PauseLayer {
+struct RowLayer {
     gui::Screen sim;
-    std::vector<Button> buttons;
+    std::vector<std::weak_ptr<UIControl>> buttons;
     Clock::time_point last{};
     glm::vec2 extent{};
+    // Real pointer. The view itself keeps the position in its native layout.
+    std::optional<glm::vec2> pointer;
     ScreenView* owner{};
+    MinecraftUIRenderContext* frameContext{};
+    DWORD thread{};
+    bool pause{},upright{};
+
+    bool moving(ScreenView const& view) const {
+        return owner==&view && thread==GetCurrentThreadId() && sim.mode()!=gui::State::Off;
+    }
     void clear() {
-        for(auto& button:buttons) {
-            if(auto c=button.control.lock(); c && c->mParentRelativePosition.get()==button.applied)
-                button.move(*c,button.origin);
-        }
         owner=nullptr;
+        frameContext=nullptr;
         buttons.clear();
+        pointer.reset();
         sim.close();
     }
-    static void refreshHover(ScreenView& view) {
-        if(view.mInputMode!=InputMode::Mouse || !view.mHasFocus) return;
-        // Bedrock normally recomputes hover only on mouse motion. Re-evaluate
-        // the last point after moving all rows, without generating a click.
-        auto const point=view.mPointerLocationPrevious.get();
-        if(std::isfinite(point.x) && std::isfinite(point.y) && point.x>=0 && point.y>=0)
-            view._handlePointerLocation(point,FocusImpact::Neutral,true,false);
+    bool released() const {return buttons.empty() || buttons.front().expired();}
+    static bool shown(UIControl const& c) {
+        return (static_cast<unsigned>(c.mVisible) & static_cast<unsigned>(::ui::VisibilityFlag::Visible))!=0;
     }
-    void begin(ScreenView& view,Clock::time_point now) {
-        std::vector<gui::Widget> widgets;
-        extent=view.mSize.get();
+    static gui::Rect area(UIControl& c) {
+        if(c.mCachedPositionDirty) c._setCachedPosition();
+        auto const p=c.mCachedPosition.get(),s=c.mSize.get();
+        return {{p.x,p.y},{s.x,s.y}};
+    }
+    glm::vec2 map(glm::vec2 p) const {
+        auto const q=gui::pointer(sim.snapshot(),{extent.x,extent.y},{p.x,p.y});
+        return {float(q.x),float(q.y)};
+    }
+    // Bedrock recomputes hover only on pointer motion. Re-evaluate the last
+    // point after moving all rows, without generating a click.
+    void refresh(ScreenView& view) {
+        if(!pointer || view.mInputMode!=InputMode::Mouse || !view.mHasFocus) return;
+        auto const p=*pointer;
+        if(std::isfinite(p.x) && std::isfinite(p.y) && p.x>=0 && p.y>=0)
+            view._handlePointerLocation(p,FocusImpact::Neutral,true,false);
+    }
+    void finish(ScreenView& view) {
+        auto const p=pointer;
+        sim.close();
+        if(p) {refresh(view);view.mPointerLocationPrevious.get()=*p;}
+        clear();
+    }
+    void open(ScreenView& view,bool isPause,Clock::time_point now) {
+        clear();
         owner=&view;
+        pause=isPause;
+        thread=GetCurrentThreadId();
         last=now;
+    }
+    bool begin(ScreenView& view) {
+        extent=view.mSize.get();
+        // Rows holding anything except images and text cannot be rotated.
+        std::vector<UIControl const*> special;
+        for(auto const* list:{&view.mCustomRendererControls.get(),&view.mTextEditBoxControls.get(),
+                              &view.mSliderControls.get(),&view.mScrollViewControls.get()})
+            for(auto const& entry:*list) if(entry) special.push_back(entry.get());
+        std::vector<gui::Widget> widgets;
         for(auto const& input:view.mInputControls.get()) {
-            if(!input) continue;
-            // The input can be an unnamed child inside a named button. Move the
-            // entire panel entry, including all hover states and the input.
-            auto control=input;
-            bool row=false;
+            if(!input || !shown(*input)) continue;
+            std::vector<std::shared_ptr<UIControl>> chain{input};
+            std::vector<gui::Rect> areas{area(*input)};
+            size_t pick=0;
+            bool row=false,clipped=false,hidden=false;
             for(unsigned depth=0;depth<12;++depth) {
-                auto parent=control->mParent.lock();
+                auto parent=chain.back()->mParent.lock();
                 if(!parent) break;
-                if(parent->mName.get()=="button_panel") {row=true;break;}
-                control=parent;
+                if(pause && parent->mName.get()=="button_panel") {row=true;pick=chain.size()-1;break;}
+                clipped|=parent->mClipsChildren;
+                hidden|=!shown(*parent);
+                areas.push_back(area(*parent));
+                chain.push_back(std::move(parent));
             }
-            if(!row) continue;
-            auto& c=*control;
-            if(c.mCachedPositionDirty) c._setCachedPosition();
-            auto const p=c.mCachedPosition.get(),size=c.mSize.get();
-            if(p.x<0 || p.y<0 || size.x<4 || size.y<4 || p.x+size.x>extent.x ||
-               p.y+size.y>extent.y || size.x>extent.x*.9f || size.y>extent.y*.25f) continue;
-            auto const id=reinterpret_cast<uintptr_t>(&c);
-            if(std::any_of(widgets.begin(),widgets.end(),[&](auto const& w){return w.id==id;})) continue;
-            auto const start=c.mParentRelativePosition.get();
-            widgets.push_back({id,{p.x,p.y},{size.x,size.y}});
-            buttons.push_back({control,start,start});
+            if(hidden || (pause?!row:clipped)) continue;
+            if(!pause) pick=gui::climb(areas);
+            auto const& control=chain[pick];
+            auto const box=areas[pick];
+            if(!gui::usable(box,{extent.x,extent.y})) continue;
+            auto within=[&](UIControl const* child){
+                if(child==control.get()) return true;
+                for(auto p=child->mParent.lock();p;p=p->mParent.lock())
+                    if(p.get()==control.get()) return true;
+                return false;
+            };
+            if(std::any_of(special.begin(),special.end(),within)) continue;
+            // Draws are matched to rows by place, so rows may not overlap.
+            if(std::any_of(widgets.begin(),widgets.end(),[&](auto const& w){return box.overlaps({w.origin,w.size});})) continue;
+            widgets.push_back({reinterpret_cast<uintptr_t>(control.get()),box.origin,box.size});
+            buttons.push_back(control);
             if(buttons.size()==gui::Screen::maxWidgets) break;
         }
-        auto& log=ll::mod::NativeMod::current()->getLogger();
-        log.info("Pause physics: {} buttons, {} inputs, {} x {}",buttons.size(),
-                 view.mInputControls->size(),extent.x,extent.y);
-        if(!sim.open({extent.x,extent.y},widgets,false,false)) {
-            clear();
-            guiEnabled=false;
-            return;
-        }
+        // Buttons too long to turn inside the window still move upright.
+        upright=!sim.open({extent.x,extent.y},widgets,false,true);
+        bool const opened=!upright || sim.open({extent.x,extent.y},widgets,false,false);
+        ll::mod::NativeMod::current()->getLogger().info("Menu physics: {} buttons, {} inputs, {} x {}, {}",buttons.size(),
+            view.mInputControls->size(),extent.x,extent.y,!opened?"not started":upright?"upright":"rotating");
+        if(!opened) return false;
+        pointer=view.mPointerLocationPrevious.get();
         sim.enable(true);
+        return true;
     }
     void frame(ScreenView& view,Clock::time_point now) {
-        if(owner && (owner!=&view || extent!=view.mSize.get())) {
-            clear();
-            guiEnabled=false;
+        if(buttons.empty()) {
+            // Wait for the entrance animation to settle the native layout.
+            if(!guiEnabled) {clear();return;}
+            last=now;
+            if(!view.mIsEntering && !begin(view)) {clear();guiEnabled=false;}
             return;
         }
-        if(!owner && guiEnabled) begin(view,now);
-        if(!owner) return;
+        bool valid=extent==view.mSize.get();
+        for(size_t i=0;valid && i<buttons.size();++i) {
+            auto c=buttons[i].lock();
+            auto const& w=sim.snapshot()[i].widget;
+            valid=c && shown(*c);
+            if(!valid) break;
+            auto const box=area(*c);
+            auto const p=box.origin-w.origin,s=box.size-w.size;
+            valid=p.squared()+s.squared()<.01;
+        }
+        // Somebody else changed the layout. The native screen is untouched.
+        if(!valid) {finish(view);guiEnabled=false;return;}
         sim.enable(guiEnabled.load());
         sim.advance(std::chrono::duration<double>(now-last).count());
         last=now;
-        if(sim.mode()==gui::State::Off) {clear();refreshHover(view);return;}
-        bool moved=false;
-        for(size_t i=0;i<buttons.size();++i) {
-            auto& b=buttons[i];
-            auto c=b.control.lock();
-            if(!c) {clear();guiEnabled=false;return;}
-            auto pos=c->mParentRelativePosition.get();
-            if(pos!=b.applied && pos!=b.origin) {clear();guiEnabled=false;return;}
-            auto const& body=sim.snapshot()[i];
-            auto delta=body.pose.center-body.widget.center();
-            moved|=b.move(*c,b.origin+glm::vec2(float(delta.x),float(delta.y)));
-        }
-        if(moved) refreshHover(view);
+        if(sim.mode()==gui::State::Off) finish(view);
+        else refresh(view);
     }
 };
-PauseLayer layer;
+RowLayer layer;
+std::atomic_bool ready{};
+
+// Set while the game's own render function runs. The render event has to be
+// raised before that, so its listeners always receive the game's context.
+thread_local bool inside{};
+// Lowest priority: event listeners and other hooks keep the game's context.
+LL_TYPE_INSTANCE_HOOK(DrawRows,ll::memory::HookPriority::Lowest,ScreenView,&ScreenView::render,void,::UIRenderContext& context) {
+    struct Scope {bool old=std::exchange(inside,true);~Scope(){inside=old;}} scope;
+    if(!layer.moving(*this)) return origin(context);
+    // Another renderer can supply a wrapper. Only use the native context
+    // identified by the current render event.
+    auto* native=std::exchange(layer.frameContext,nullptr);
+    if(native!=&context) {
+        layer.finish(*this);
+        guiEnabled=false;
+        return origin(context);
+    }
+    gui::RowContext rows(context,native->mScreenContext,layer.sim.snapshot());
+    origin(rows);
+    if(!rows.usable()) {layer.finish(*this);guiEnabled=false;}
+}
+LL_TYPE_INSTANCE_HOOK(PointRows,ll::memory::HookPriority::Lowest,ScreenView,&ScreenView::_handlePointerLocation,void,
+                      glm::vec2 const& position,FocusImpact focus,bool motionless,bool stick) {
+    if(!layer.moving(*this)) return origin(position,focus,motionless,stick);
+    // Controller focus follows the native layout and needs no mapping.
+    if(mInputMode==InputMode::GamePad) {layer.pointer.reset();return origin(position,focus,motionless,stick);}
+    layer.pointer=position;
+    origin(layer.map(position),focus,motionless,stick);
+}
+LL_TYPE_INSTANCE_HOOK(PressRows,ll::memory::HookPriority::Lowest,ScreenView,&ScreenView::handleButtonEvent,void,
+                      uint id,ButtonState state,FocusImpact focus) {
+    // A press uses the view's last position. Keep it the one under the row as
+    // drawn now. The view may be gone after the event and is not touched then.
+    if(layer.moving(*this) && layer.pointer && mInputMode!=InputMode::GamePad)
+        mPointerLocationPrevious.get()=layer.map(*layer.pointer);
+    origin(id,state,focus);
+}
+bool drawHooked{},pointHooked{},pressHooked{};
+bool removeGuiHooks() {
+    if(drawHooked && DrawRows::unhook()) drawHooked=false;
+    if(pointHooked && PointRows::unhook()) pointHooked=false;
+    if(pressHooked && PressRows::unhook()) pressHooked=false;
+    return !drawHooked && !pointHooked && !pressHooked;
+}
+// All three are needed: a rotated row must never be drawn without its pointer
+// mapping, nor mapped while it is drawn upright.
+bool addGuiHooks() {
+    if(!drawHooked) drawHooked=DrawRows::hook()>=0;
+    if(!pointHooked) pointHooked=PointRows::hook()>=0;
+    if(!pressHooked) pressHooked=PressRows::hook()>=0;
+    if(drawHooked && pointHooked && pressHooked) return true;
+    removeGuiHooks();
+    return false;
+}
+
 void beforeUI(ll::event::BeforeUIRenderEvent& event) {
     auto const request=toggleRequest.load();
     if(event.isCancelled() || (!request && !layer.owner)) return;
@@ -158,23 +248,35 @@ void beforeUI(ll::event::BeforeUIRenderEvent& event) {
         toggleRequest.compare_exchange_strong(expected,0);
     }
     auto& view=event.screenView();
-    auto const name=view.getScreenName();
-    if(name=="pause_screen" || name=="pause.pause_screen") {
-        if(fresh && toggleRequest.exchange(0)) {
-            guiEnabled=!guiEnabled.load();
-            ll::mod::NativeMod::current()->getLogger().info("Menu physics enabled {}",guiEnabled.load());
-        }
-        if(guiEnabled || layer.owner) layer.frame(view,now);
-    } else if(layer.owner && now-layer.last>std::chrono::milliseconds(250) &&
-              (layer.buttons.front().control.expired() || name=="start_screen" || name=="start.start_screen")) {
-        // The HUD and overlays continue rendering underneath the pause screen.
-        // Retire only after native control release or a return to the title.
+    auto const kind=gui::menu(view.getScreenName());
+    // The HUD and overlays continue rendering underneath the pause screen.
+    // Retire only after native control release or on another menu's own frame.
+    if(layer.owner && layer.owner!=&view && now-layer.last>std::chrono::milliseconds(250) &&
+       (layer.released() || kind==gui::Menu::Other)) {
         layer.clear();
         guiEnabled=false;
     }
+    if(kind==gui::Menu::None) return;
+    // Screens can render below a dialog. Only the focused one takes the key.
+    bool const front=kind==gui::Menu::Pause || (view.mHasFocus && !view.mIsExiting);
+    if(fresh && front && (!layer.owner || layer.owner==&view)) {
+        auto const api=ready.load()?lookup():nullptr;
+        if(inside) {
+            toggleRequest=0;
+            ll::mod::NativeMod::current()->getLogger().warn("Menu physics unavailable with this hook order");
+        } else if(toggleRequest.exchange(0) && (!api || !api->isMenuOpen())) {
+            guiEnabled=!guiEnabled.load();
+            if(guiEnabled && !layer.owner) layer.open(view,kind==gui::Menu::Pause,now);
+            ll::mod::NativeMod::current()->getLogger().info("Menu physics enabled {}",guiEnabled.load());
+        }
+    }
+    if(layer.owner==&view && !inside) {
+        layer.frame(view,now);
+        if(layer.moving(view)) layer.frameContext=&event.uiRenderContext();
+    }
 }
 std::mutex inputMutex,displayMutex;
-std::atomic_bool debug{},ready{},hasBlocks{},hasKeys{},hasHud{};
+std::atomic_bool debug{},hasBlocks{},hasKeys{},hasHud{};
 std::atomic_int rebind{-1};
 Shortcuts shortcuts;
 Average average;
@@ -296,7 +398,9 @@ void start(std::filesystem::path const& directory,int grab,bool blocks) {
         },ll::event::EventPriority::Lowest);
     if(!hudListener) hudListener=bus.emplaceListener<ll::event::AfterUIRenderEvent>(draw);
     if(!guiListener) guiListener=bus.emplaceListener<ll::event::BeforeUIRenderEvent>(beforeUI);
-    hasGui=guiListener!=nullptr;
+    bool const hooked=guiListener && addGuiHooks();
+    if(guiListener && !hooked) ll::mod::NativeMod::current()->getLogger().warn("Menu physics unavailable");
+    hasGui=hooked;
     hasKeys=inputListener!=nullptr;
     hasHud=hudListener!=nullptr;
     if(!hasKeys || !hasHud) ll::mod::NativeMod::current()->getLogger().warn(
@@ -312,6 +416,7 @@ bool stop() {
     if(guiListener && !bus.removeListener(guiListener)) return false;
     guiListener.reset();
     layer.clear();
+    if(!removeGuiHooks()) return false;
     if(inputListener && !bus.removeListener(inputListener)) return false;
     inputListener.reset();
     if(hudListener && !bus.removeListener(hudListener)) return false;

@@ -2,7 +2,7 @@
 
 [Portable simulation](../src/GuiPhysics.h) · [Offline tests](../tests/gui-physics.cpp)
 
-**F6** moves the pause menu buttons in a running world. Press F6 again to return them. You can change or clear the shortcut in ModMenuBE.
+**F6** makes the buttons of the pause, start, death and disconnect menus tumble. Press F6 again to return them. You can change or clear the shortcut in ModMenuBE.
 
 ## Java behavior
 
@@ -19,7 +19,9 @@ Screen owns a snapshot of at most 64 rectangles. A caller supplies a new layout 
 
 Pose::draw maps a point from the original rectangle to the current view. Pose::local inverts it. Screen::target checks eligible widgets in reverse draw order during simulation and return. An inactive screen returns no target so its owner can use normal hit testing. Closing immediately discards the snapshot. Opening rejects duplicate IDs, invalid dimensions, controls too wide to rotate inside the viewport and the settings-screen exclusion. The solver never reads live game pointers.
 
-The native client follows the input controls up to their pause panel rows and moves each whole row as a unit, including its label and hit area. It keeps weak references and restores original positions on exit. Other layouts are left alone. Native buttons stay upright because Bedrock hit areas are axis aligned. Rotating buttons and other Java screens remain outside the live implementation.
+The native client selects whole button rows and leaves their layout untouched. While physics is active, images and text drawn inside a row are replayed under its pose. The pointer passes through the inverse pose before the native hit test, so rotation, hover and clicks agree. The place a row has left does not react. Keyboard and controller focus follow the native layout. A layout with a button too long to turn inside the window moves upright.
+
+Java applies the effect to every screen except its settings. The native client supports the pause, start, death and disconnect screens when Bedrock shows them with JSON UI. Rows holding text fields, sliders, scroll panels, item or character renderers are left alone, as are clipped rows outside the pause menu. The effect ends when the menu closes, the window is resized or the layout changes.
 
 ## Verification
 
