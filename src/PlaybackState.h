@@ -1,5 +1,6 @@
 #pragma once
 #include "third_party/playback/abi.h"
+#include <cmath>
 #include <cstddef>
 
 namespace physics_pro::replay {
@@ -12,6 +13,13 @@ inline PlaybackState snapshot(PlaybackApiV1 const* api) {
        state.structSize<offsetof(PlaybackState,seekGeneration)+sizeof(state.seekGeneration) ||
        state.apiVersion!=PLAYBACK_API_VERSION) return {};
     return state;
+}
+
+// The editor camera can be far from the local actor. Only trust detached
+// coordinates during a reported free-camera replay and inside world bounds.
+inline bool freeView(PlaybackState const& state,double x,double y,double z) {
+    return (state.flags&PLAYBACK_STATE_REPLAY_ACTIVE) && state.cameraMode==PLAYBACK_CAMERA_FREECAM &&
+           std::abs(x)<=30000000 && std::abs(z)<=30000000 && std::abs(y)<65536;
 }
 
 struct Step {

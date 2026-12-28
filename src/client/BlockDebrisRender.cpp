@@ -507,7 +507,8 @@ std::string renderDiagnostics() {
     }
     return out.str();
 }
-void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook const* rules,bool taggedPack) {
+void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook const* rules,bool taggedPack,
+                   std::optional<Vec> replayEye) {
     if(mode.load()==RenderMode::Off || bodies.empty()) {clearRender();return;}
     auto& blocks=player.getDimension().getBlockSourceFromMainChunkSource();
     auto old=latest.load();
@@ -519,15 +520,7 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
     auto definition=particles::definition(player);
     bool const fromPlayer=bool(definition);
     if(!definition && old && old->level==frame->level) definition=old->resources.lock();
-    if(!definition) {
-        unsigned checked=0;
-        for(auto* actor:player.getLevel().getRuntimeActorList()) {
-            if(++checked>24) break;
-            if(!actor || actor==&player || !actor->isAlive() || &actor->getDimension()!=&player.getDimension()) continue;
-            definition=particles::definition(*actor);
-            if(definition) break;
-        }
-    }
+    if(!definition) definition=particles::otherDefinition(player,player.getLevel().getRuntimeActorList());
     if(definition) {
         std::lock_guard lock(diagnosticLock);
         if(fromPlayer) ++spritePlayer;else ++spriteOther;
@@ -536,7 +529,7 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
     auto& keys=frame->keys;
     std::vector<Animation> animations;
     auto const eye=player.getEyePos();
-    Vec const view{eye.x,eye.y,eye.z};
+    Vec const view=replayEye.value_or(Vec{eye.x,eye.y,eye.z});
     size_t previous=0;
     frame->instances.reserve(std::min(bodies.size(),maxInstances));
     frame->cellLight.reserve(std::min(bodies.size(),maxInstances));

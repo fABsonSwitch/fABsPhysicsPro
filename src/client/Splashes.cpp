@@ -486,6 +486,13 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     timings.begin();
     std::vector<debris::WaterEntry> blockSpray;
     LocalPlayer* renderOwner=nullptr;
+    std::optional<debris::Vec> replayEye;
+    if(step.replay) {
+        if(auto client=ll::service::getClientInstance()) {
+            auto const& p=client->getCamera().mPosition.get();
+            if(replay::freeView(state,p.x,p.y,p.z)) replayEye=debris::Vec{p.x,p.y,p.z};
+        }
+    }
     if(blocksActive) {
         if(auto key=controls::takeGrab();key>=0) {
             if(!grabInput.disable(blockAudio.joint) || !grabInput.enable(key))
@@ -499,10 +506,11 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             debris::Vec from{listener.x,listener.y,listener.z};
             auto const playerEye=local->getEyePos();
             debris::Vec const fallback{playerEye.x,playerEye.y,playerEye.z};
-            if(!from.valid() || (from-fallback).sq()>64.) from=fallback;
+            if(replayEye) from=*replayEye;
+            else if(!from.valid() || (from-fallback).sq()>64.) from=fallback;
             blockAudio.beginAt(from,reinterpret_cast<std::uintptr_t>(dimensionHere),settings.blocks->soundVolume);
             auto& world=blocksClient.world;
-            world.applyLimits(settings.performanceLimits,fallback,blockAudio.joint.id());
+            world.applyLimits(settings.performanceLimits,replayEye.value_or(fallback),blockAudio.joint.id());
             if(gameplay && world.config.maxObjects) grabInput.sample(*local,blockAudio.joint,world.bodies());
             else grabInput.reset(blockAudio.joint);
             debris::wind::Tick blockStep(*local,dimensionHere,settings.weather,field,blockAudio);
@@ -514,7 +522,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                 if(e.ripple) weatherScene.addImpulse(*e.ripple);
                 if(e.splash.count) scheduleSplash(ImpactKind::Entry,e.splash,e.position,0.,eye);
                 if(e.spray) blockSpray.push_back(e);
-            },&expiry,settings.oceanPhysics && settings.pack.tickClock);
+            },&expiry,settings.oceanPhysics && settings.pack.tickClock,replayEye);
             debris::effects::ClientSink effectSink{local->getLevel()};
             blockEffects.flush(effectSink);
             auto const id=unsigned(int(local->getDimensionId()));
@@ -559,7 +567,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     timings.end(controls::Debris);
     auto publishBlocks=[&]{
         if(renderOwner) debris::publishRender(*renderOwner,blocksClient.world.bodies(),settings.blocks.get(),
-                                             settings.pack.tickClock && settings.pack.triangles);
+                                             settings.pack.tickClock && settings.pack.triangles,replayEye);
     };
     timings.begin();
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
@@ -579,7 +587,8 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             if(leads::active())leads::tick(*owner,dimensionHere,settings.weather,field,actors);
             if(smoke::active()) {
                 timings.begin();
-                smoke::tick(*owner,dimensionHere,settings.weather,field,actors,blocksClient.world.fireTargets());
+                auto* smokeDim=replayEye && !dimensionHere ? &owner->getDimension() : dimensionHere;
+                smoke::tick(*owner,smokeDim,settings.weather,field,actors,blocksClient.world.fireTargets(),replayEye);
                 timings.end(controls::Smoke);
                 smokeTick=true;
             }

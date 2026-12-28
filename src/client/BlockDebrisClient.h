@@ -192,7 +192,8 @@ public:
     // No hooks or output effects. The caller supplies presentation and any
     // optional per-block settings or water-entry forwarding on the tick thread.
     template<class Configure,class Splash>
-    ClientStats tick(LocalPlayer& player,Configure&& configure,Splash&& splash,StepEvents* events=nullptr,bool oceanEnabled=false) {
+    ClientStats tick(LocalPlayer& player,Configure&& configure,Splash&& splash,StepEvents* events=nullptr,
+                     bool oceanEnabled=false,std::optional<Vec> replayEye={}) {
         ClientStats result;
         if(!queue || !world.config.enabled || !player.getLevel().isClientSide()) {reset();return result;}
         auto& dim=player.getDimension();
@@ -213,7 +214,7 @@ public:
             if(!duplicate) {configure(item.event);changes.push_back(std::move(item.event));}
         }
         auto const eye=player.getEyePos();
-        result.spawn=world.spawn(changes,{eye.x,eye.y,eye.z});
+        result.spawn=world.spawn(changes,replayEye.value_or(Vec{eye.x,eye.y,eye.z}));
         auto view=terrain.begin(dim.getBlockSourceFromMainChunkSource());
         if(oceanEnabled) view.ocean=&dim;
         result.motion=world.advance(.05,n,view,splash,events);

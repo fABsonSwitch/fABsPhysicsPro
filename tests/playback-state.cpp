@@ -1,6 +1,7 @@
 #include "PlaybackState.h"
 #include <cassert>
 #include <cstdio>
+#include <limits>
 
 namespace {
 PlaybackState state{};
@@ -42,9 +43,24 @@ int main() {
     constexpr unsigned play=PLAYBACK_STATE_REPLAY_ACTIVE;
     constexpr unsigned pause=play|PLAYBACK_STATE_REPLAY_PAUSED;
     constexpr unsigned fast=play|PLAYBACK_STATE_CATCHING_UP;
+    state.cameraMode=PLAYBACK_CAMERA_FREECAM;
+    assert(!freeView(state,120,80,-120));
+    state.flags=PLAYBACK_STATE_RECORDING;
+    assert(!freeView(state,120,80,-120));
+    state.flags=play;
+    assert(freeView(state,120,80,-120));
+    assert(!freeView(state,std::numeric_limits<double>::quiet_NaN(),80,-120));
+    assert(!freeView(state,120,-65536,-120));
+    assert(!freeView(state,120,80,30000001));
+    state.cameraMode=PLAYBACK_CAMERA_FIRST_PERSON;
+    assert(!freeView(state,120,80,-120));
+    state.cameraMode=PLAYBACK_CAMERA_THIRD_PERSON;
+    assert(!freeView(state,120,80,-120));
     expect(0,0,false,false,false);
     expect(PLAYBACK_STATE_RECORDING|PLAYBACK_STATE_RECORDING_PAUSED,1,false,false,false);
     expect(play,1,true,true,false);
+    state.cameraMode=PLAYBACK_CAMERA_FREECAM;
+    expect(play,1,true,false,false);
     state.currentTick=999;
     expect(play,1,true,false,false);
     expect(pause,1,true,false,true);

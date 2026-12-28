@@ -27,10 +27,7 @@ inline Resource definition(Actor const& actor) {
 }
 // The definition only opens the particle path, its textures are not used. A
 // spectating or replayed viewer has none, so another actor can supply it.
-inline Resource definition(Actor const& viewer,std::span<Actor* const> actors,
-                           std::weak_ptr<::ActorResourceDefinition> const& held={}) {
-    if(auto own=definition(viewer)) return own;
-    if(auto kept=held.lock()) return kept;
+inline Resource otherDefinition(Actor const& viewer,std::span<Actor* const> actors) {
     unsigned checked=0;
     for(auto* actor:actors) {
         if(++checked>256) break;
@@ -38,6 +35,12 @@ inline Resource definition(Actor const& viewer,std::span<Actor* const> actors,
         if(auto other=definition(*actor)) return other;
     }
     return {};
+}
+inline Resource definition(Actor const& viewer,std::span<Actor* const> actors,
+                           std::weak_ptr<::ActorResourceDefinition> const& held={}) {
+    if(auto own=definition(viewer)) return own;
+    if(auto kept=held.lock()) return kept;
+    return otherDefinition(viewer,actors);
 }
 
 // The pinned SDK does not expose both auxiliary PBR texture types. Ask the

@@ -168,7 +168,7 @@ struct World {
     std::vector<Source> sources;
     unsigned cursor{},sequence{};
     std::weak_ptr<::ActorResourceDefinition> model;
-    uint64_t fires{},camps{},blazes{},other{},burning{},maxLive{},missing{};
+    uint64_t fires{},camps{},blazes{},other{},burning{},maxLive{},missing{},noGroup{},noModel{};
     Kind inspect(BlockSource& region,BlockPos const& pos) const {
         if(pos.y<region.getMinHeight() || pos.y>=region.getMaxHeight() || !region.hasChunksAt(pos,0,false))
             return Kind::None;
@@ -266,6 +266,8 @@ void reset() {
         ll::mod::NativeMod::current()->getLogger().info(
             "Smoke fireTicks {} campTicks {} blazeTicks {} other {} burningTicks {} peak {} draws {} quads {} missing {} errors {}",
             w.fires,w.camps,w.blazes,w.other,w.burning,w.maxLive,draws.load(),submits.load(),w.missing,errors.load());
+    if(w.missing) ll::mod::NativeMod::current()->getLogger().info(
+        "Smoke unavailable group {} definition {} texture {}",w.noGroup,w.noModel,w.missing-w.noGroup-w.noModel);
     if(auto count=campHandled.exchange(0)) ll::mod::NativeMod::current()->getLogger().info(
         "Campfire replacements {}",count);
     if(auto count=notices.exchange(0)) ll::mod::NativeMod::current()->getLogger().info(
@@ -287,7 +289,7 @@ void reset() {
     w.burns={};
     w.model.reset();
     w.domain.clear();w.known.clear();w.hints.clear();w.sources.clear();
-    w.fires=w.camps=w.blazes=w.other=w.burning=w.maxLive=w.missing=0;
+    w.fires=w.camps=w.blazes=w.other=w.burning=w.maxLive=w.missing=w.noGroup=w.noModel=0;
 }
 bool start(std::filesystem::path const& path) {
     if(world || hooked || edits) return false;
@@ -327,7 +329,7 @@ bool stop() {
     return true;
 }
 void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDomain& wind,
-          std::span<Actor* const> actors,std::span<debris::Body> bodies) {
+          std::span<Actor* const> actors,std::span<debris::Body> bodies,std::optional<debris::Vec> replayEye) {
     if(!enabled || !world) return;
     try {
         auto const level=reinterpret_cast<uintptr_t>(&local.getLevel());
@@ -340,7 +342,8 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         auto const& camera=client->getCamera().mPosition.get();
         auto const eye=local.getEyePos();
         Vec from{eye.x,eye.y,eye.z},view{camera.x,camera.y,camera.z};
-        if(valid(view) && (view-from).sq()<=64.) from=view;
+        if(replayEye) from=*replayEye;
+        else if(valid(view) && (view-from).sq()<=64.) from=view;
         if(!valid(from)) {reset();return;}
         currentDim=dimension;accepting=level;
         auto& w=*world;
@@ -379,7 +382,11 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
         auto group=client->getTextureGroup();
         auto resource=particles::definition(local,actors,w.model);
         w.model=resource;
-        if(!group || !resource) {latest.store({});++w.missing;return;}
+        if(!group || !resource) {
+            latest.store({});++w.missing;
+            if(!group) ++w.noGroup;else ++w.noModel;
+            return;
+        }
         ResourceLocation const path{Core::PathView(w.domain.settings.volumetric()?"textures/fpp/volumetric":asset)};
         auto tex=group->getTexture(path,false,std::nullopt,cg::TextureSetLayerType::Color);
         if(!ready(tex)) {latest.store({});++w.missing;return;}

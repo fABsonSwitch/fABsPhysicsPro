@@ -1,5 +1,6 @@
 #pragma once
 #include "BlockDebris.h"
+#include <optional>
 class LocalPlayer;
 namespace physics_pro::debris {
 struct RuleBook;
@@ -10,7 +11,7 @@ struct RenderStats {
 };
 bool enableRender(RenderMode mode=RenderMode::Observe);
 void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook const* rules=nullptr,
-                   bool taggedPack=false);
+                   bool taggedPack=false,std::optional<Vec> replayEye={});
 void clearRender();
 bool disableRender();
 RenderStats renderStats();
