@@ -15,6 +15,13 @@ WATER = "shaders/include/horizon/fpp_liquid_water.glsl"
 COMPOSITE = "shaders/world0/composite.fsh"
 CLEAR = "if (iswater){"
 TINTED = "if (iswater && !fppLiquidPixel){"
+# A wet camera keeps the fixed tint. Everywhere else the stream is clear water
+# colored by the distance to the scene behind it, like the pack's own water.
+DRY = "if (iswater && !(fppLiquidPixel && isEyeInWater != 0)){"
+VOLUME = "shaders/dimensions/fogBehindTranslucent_pass.fsh"
+PHASE = "shaders/lib/overworld_fog.glsl"
+SIGNATURE = ("vec4 waterVolumetrics_test( vec3 rayStart, vec3 rayEnd, float estEndDepth, float estSunDepth, "
+             "float rayLength, float dither, vec3 waterCoefs, vec3 scatterCoef, vec3 ambient, vec3 lightSource, float VdotL){")
 FILTER = ("shaders/world0/composite.csh","shaders/world0/composite_a.csh")
 TERRAIN = "shaders/dimensions/all_translucent.fsh"
 REFRACTION = "shaders/dimensions/composite3.fsh"
@@ -25,6 +32,55 @@ vec4 fppLiquidTransmission(vec3 worldNormal, vec3 tint, float coverage) {
     return vec4(encodeVec2(slope),encodeVec2(color.rg),encodeVec2(color.ba),1.0);
 }
 """
+
+
+ABSORPTION = """uniform float caveDetection;
+// Transmission of lit terrain behind the stream, per color channel.
+vec3 fppBehind;
+void fppStreamDepth(ivec2 p, float occluder, float bed, vec3 view) {
+    fppBehind=hbMask.rgb;
+    if(isEyeInWater!=0) return;
+    fppBehind=vec3(1.0);
+    hbMask.rgb=toLinear(gcolor.rgb);
+    float depth=texelFetch(depthtex0,p,0).r;
+    bool open=depth>=1.0;
+    float scene=open ? 1.0e6 : hbNativeZ(p,depthtex0);
+    bool solid=!open && depth==texelFetch(depthtex1,p,0).r;
+    if(occluder>0.0 && occluder<scene) { scene=occluder; solid=bed>0.0 && bed<=occluder; }
+    float gap=max(length(view)*(scene/max(-view.z,0.0001)-1.0),0.0);
+    // The volume below ends at 12. Keep the shadow lookup in range as well.
+    float path=min(gap*2.0,12.0);
+    vec3 eye=normalize(view);
+    float upright=abs(normalize(mat3(gbufferModelViewInverse)*view).y);
+    vec3 dirt=vec3(Dirt_Absorb_R,Dirt_Absorb_G,Dirt_Absorb_B);
+    vec3 clear=vec3(Water_Absorb_R,Water_Absorb_G,Water_Absorb_B);
+    float amount=Dirt_Amount+0.1;
+    float light=pow(1.0-sqrt(1.0-lightmapCoords.y),3.0)*ambient_brightness;
+    vec4 water=waterVolumetrics_test(view,view+eye*path*0.5,path*upright,
+        path*upright/max(abs(WsunVec.y),0.0001),path,0.5,dirt*amount+clear,
+        amount*vec3(Dirt_Scatter_R,Dirt_Scatter_G,Dirt_Scatter_B)/3.14,
+        averageSkyCol_Clouds/30.0*light,lightCol.rgb/80.0*(1.0-caveDetection),dot(eye,WsunVec2));
+    float surface=hbShaded.a;
+    hbShaded.a=1.0-clamp(water.a,0.0,1.0)*(1.0-surface);
+    hbShaded.rgb=(hbShaded.rgb*surface+water.rgb*0.1*(1.0-surface))/max(hbShaded.a,0.00001);
+    if(solid) {
+        float drop=gap*2.0*upright;
+        vec3 loss=dirt*(Dirt_Amount+0.01)+clear;
+        fppBehind=mix(exp(-2.0*loss*drop),exp(-8.0*loss),1.0-exp(-0.1*drop));
+    }
+}
+"""
+
+
+def function(text, signature):
+    """Take one top-level function from the private source pack."""
+    if text.count(signature)!=1:
+        raise ValueError("Unsupported Bliss water volume at "+signature[:40])
+    begin=text.index(signature)
+    end=text.find("\n}",begin)
+    if end<0:
+        raise ValueError("Unsupported Bliss water volume")
+    return text[begin:end+2]+"\n"
 
 
 def replace(text, old, new, count=1):
@@ -92,12 +148,19 @@ def legacy_shade(text):
     }""")
 
 
-def shade(text):
+def shade(text, volume, phase):
     if "colortex11" in text or "gl_FragData[2]" in text:
         raise ValueError("Conflicting horizon transmission target")
     text=legacy_shade(text)
     text=replace(text,"/* RENDERTARGETS:2,7 */","/* RENDERTARGETS:2,7,11 */")
-    text=replace(text,"void main() {",TRANSMISSION+"void main() {")
+    text=replace(text,TINTED,DRY,2)
+    # Reuse the pack's own volume so its water settings apply to the stream.
+    # Its colored shadow option needs samplers this stage does not bind.
+    volume="#undef TRANSLUCENT_COLORED_SHADOWS\n"+function(phase.replace("\r",""),
+        "float fogPhase(float lightPoint){")+function(volume.replace("\r",""),SIGNATURE)
+    text=replace(text,"void main() {",TRANSMISSION+volume+ABSORPTION+"void main() {")
+    text=replace(text,"    gl_FragData[1]=hbMask;",
+                 "    if(fppLiquidPixel) fppStreamDepth(p,occluder,bed.w,liquidView);\n    gl_FragData[1]=hbMask;")
     # The original horizon pass can return early. Preserve *every* texel
     # outside a depth-tested liquid silhouette, including nearer glass.
     text=replace(text,"    hbVisibleLayers(p,bed,front);","""    hbVisibleLayers(p,bed,front);
@@ -105,7 +168,7 @@ def shade(text):
     return replace(text,"    vec4 shaded=hbShaded;","""    vec4 shaded=hbShaded;
 #ifdef Refraction
     if(fppLiquidPixel && shaded.a>0.0)
-        gl_FragData[2]=fppLiquidTransmission(normals_and_materials.xyz,hbMask.rgb,gcolor.a);
+        gl_FragData[2]=fppLiquidTransmission(normals_and_materials.xyz,fppBehind,gcolor.a);
 #endif""")
 
 
@@ -128,7 +191,7 @@ def adapt(src,filtered=False,radius=.075):
     changed={
         PROPERTIES: props+"\nimage.fppLiquidDepth = none RED_INTEGER R32I INT true true 1.0 1.0\n",
         COMPOSITE: replace(composite,BLISS[7:],WATER[7:]),
-        WATER: shade(read(BLISS)),
+        WATER: shade(read(BLISS),read(VOLUME),read(PHASE)),
         PARTICLE: (SHADERS/"liquid_particle.glsl").read_bytes(),
         SURFACE: (SHADERS/"liquid_surface.glsl").read_bytes()
     }
@@ -180,7 +243,7 @@ def refresh(src):
     previous=legacy_shade(original)
     if src.read(WATER).decode("utf-8") not in (previous,previous.replace(TINTED,CLEAR)):
         raise ValueError("Liquid shading is current or was edited")
-    return {WATER:shade(original)}
+    return {WATER:shade(original,src.read(VOLUME).decode("utf-8"),src.read(PHASE).decode("utf-8"))}
 
 
 def export(source,destination,filtered=False,radius=.075,update=False):

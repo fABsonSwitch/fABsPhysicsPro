@@ -153,8 +153,8 @@ void main(){
         # texture as the old transmission layer. Signal failures by removing
         # color coverage, which the harness checks on every pixel.
         stage=files["composite.fsh"]
-        stage=liquid.replace(stage,liquid.TRANSMISSION+"void main() {",
-                             liquid.TRANSMISSION+"vec4 probe11;\nvoid probeMain() {")
+        stage=liquid.replace(stage,liquid.ABSORPTION+"void main() {",
+                             liquid.ABSORPTION+"vec4 probe11;\nvoid probeMain() {")
         stage=liquid.replace(stage,"gl_FragData[2]=","probe11=",2)
         fog="fppNearLiquid" in stage
         if fog:
@@ -174,7 +174,7 @@ void main() {
         uvec2 expected=uvec2(floor(127.5+42.5*normals_and_materials.xz));
         uvec4 tint=uvec4(stored.g&255u,stored.g>>8,stored.b&255u,stored.b>>8);
         valid=probe11.a==1.0 && all(lessThanEqual(abs(vec2(slope)-vec2(expected)),vec2(1.0)))
-            && all(equal(tint,uvec4(floor(clamp(vec4(hbMask.rgb,0.5),0.0,1.0)*255.0))));
+            && all(equal(tint,uvec4(floor(clamp(vec4(fppBehind,0.5),0.0,1.0)*255.0))));
     }
 #endif
     if(!valid) gl_FragData[0]=vec4(0);
@@ -186,7 +186,7 @@ void main() {
             stage=liquid.replace(stage,"probe11.a==1.0",
                                  "validFog(round(probe11.a*65535.0)/65535.0,clamp(hbShaded.a,0.0,1.0))")
         (folder/"composite.fsh").write_text(stage,encoding="utf-8")
-        test=subprocess.run([str(exe.resolve()),str(folder)],check=True,stdout=subprocess.PIPE,text=True)
+        test=subprocess.run([str(exe.resolve()),str(folder),"--optics"],check=True,stdout=subprocess.PIPE,text=True)
         print(test.stdout,end="")
         if "weakest liquid coverage" in test.stdout:
             print("Instrumented transmission bytes and non-liquid passthrough passed")
@@ -275,7 +275,7 @@ def check(source,gpu,full,prepared=False):
             for suffix in ("vsh","fsh"):
                 for variant in ("textured","textured_lit"):
                     assert b"FPP_LIQUID_" in z.read("shaders/world0/gbuffers_"+variant+"."+suffix)
-            assert lighting.count(liquid.TINTED.encode())==2 and liquid.CLEAR.encode() not in lighting
+            assert lighting.count(liquid.DRY.encode())==2 and liquid.TINTED.encode() not in lighting and liquid.CLEAR.encode() not in lighting
             assert lighting.count(b"RENDERTARGETS:2,7,11")==1
             assert lighting.count(b"gl_FragData[2]=")==2
             assert lighting.index(b"gl_FragData[2]=texelFetch(colortex11,p,0)")<lighting.index(b"if(front.w<=0.0)")

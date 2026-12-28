@@ -42,7 +42,7 @@ Both supplied v190b archives have matching liquid mesh, classifier, core liquid 
 
 The v190b Iris helper reconstructs a world normal from the filtered liquid depth and supplies projected water UVs. ShaderInjectionLiquids passes the result to the selected pack's shading. The stream's distortion is therefore pack-specific. The 3LR terrain pass already stores water slopes, linear tint and original alpha in colortex11. Both horizon branches of the Overworld composite5 pass read that packed RGBA16 texture and use the alpha at the displaced coordinate to limit refraction. The horizon water composite previously wrote only color and material, leaving the underlying terrain's transmission in place.
 
-The private Overworld liquid pass now copies the existing colortex11 texel before any early return. With Refraction enabled, only a depth-tested liquid sample with positive shaded coverage replaces it. The packed slope uses 0.5 + world normal XZ / 6, followed by the shaded linear tint and the input coverage before reflection. The downstream pack still controls how far light bends. No other water or fog source is replaced. This preserves foreground pixels at the current coordinate. Downstream sampling across adjacent translucencies, sky depth and glass still follows Bliss, since the stream does not replace scene depth.
+The private Overworld liquid pass now copies the existing colortex11 texel before any early return. With Refraction enabled, only a depth-tested liquid sample with positive shaded coverage replaces it. The packed slope uses 0.5 + world normal XZ / 6, followed by per-channel transmission and the input coverage before reflection. The downstream pack still controls how far light bends. The complete library also applies the transmission to the background in both refraction branches. This preserves foreground pixels at the current coordinate. Downstream sampling across adjacent translucencies, sky depth and glass still follows Bliss, since the stream does not replace scene depth.
 
 The private ZIP checks accepted all 17 earlier local exports and compared the original and tinted migration cases, including actual copies of 53sky and dev.146. The only changed entry was the liquid water stage. Offscreen Classic, FFT and layered FFT tests used both particle carriers with horizon on and off. Each run covered 561 synthetic liquid pixels and reported a minimum added coverage of 0.51. The instrumented shader also checked packed transmission bytes and exact passthrough on foreground and empty pixels. The test harness exposes two color outputs, so the second run captures the third value inside the shader and signals a discrepancy through the first output. Actual Arke target rotation, a glass foreground and visible distortion over patterned terrain and the horizon still require a client check.
 
@@ -53,6 +53,14 @@ In dev.37 a reduced draw budget samples the full eligible stream within each pri
 
 The full GPU test also renders the third output into an RGBA16 attachment. It runs the supplied pack's distortion function against those stored values and counts displaced texture samples on a 64 × 64 grid. The test checks that nearer terrain and all pixels outside the liquid footprint retain their original coordinates. This exercises transmission at a fixed distance and scale. It does not measure the final image after Arke post-processing.
 
+## Depth-dependent absorption
+
+For an above-water camera the 3LR exporter uses the selected pack’s own scattering and absorption settings. The liquid cap and the nearest scene or horizon layer bound the optical path. The path is capped at twelve blocks. Underwater cameras keep the existing tint. Rebuild the entire library with `tools/prepare_water.py` to update both the liquid pass and its fog consumer.
+
+This approximates thickness. A free-falling sheet against distant terrain can appear darker than the same sheet in front of a wall. Detached drops can look rounder than in Java. The simulation runs on the CPU with a configurable limit of 20,000 particles. Two GPU passes smooth surface depth. This does not provide Java’s GPU simulation capacity.
+
+Build the current `tests/liquid-gpu.cpp` before running the full test. The `--optics` check varies the background distance behind one fixed sheet. It requires decreasing transmission at 1.4, 3 and 12 blocks, unchanged dry pixels, foreground rejection and finite output.
+
 ## Filter timing
 
 The two smoothing passes share a 16 by 144 sample tile within each workgroup. The 64-sample padding on both ends covers the maximum filter radius, including screen edges. Empty groups skip the tile load. Each active group uses 9 KiB of shared memory for samples. Regenerate the private shader library to use this change.
@@ -60,6 +68,8 @@ The two smoothing passes share a 16 by 144 sample tile within each workgroup. Th
 Extract the two filtered Overworld programs `composite.csh` and `composite_a.csh` into a private test directory as `vertical.csh` and `horizontal.csh`. Run `liquid-gpu.exe DIRECTORY --filter-bench`. The benchmark uses a separate final image so every pair of passes reads identical input. It measures 15 batches of eight passes per direction after 12 warm-up pairs and saves three 1920 × 1080 depth fields. Compare the binary files between builds, including the partial workgroups at the bottom of the image.
 
 ## In-game observations
+
+In dev.213 a single crouching stick click started a flow on the side of a smooth stone block. The stream was visible from the front and side, spread over a light floor, then stopped and drained after the outlet was sealed. The client submitted 2,051,224 markers across 1,124 active ticks. Solver and submission averaged 5.01 ms and 3.51 ms per active tick respectively. These are CPU timings for the 20,000-particle test limit on one machine.
 
 The Windows client ran in a 3440×1440 test world with Arke 0.1.9 and a local layered 128 FFT Bliss 3LR export. A stick aimed at the west face of a stone block started the stream above the ocean. Dev.37 rendered individual reflective caps. Dev.39 with `--filter` produced softer reflections in the same view. The filtered stream was faint in front of bright water. Real-time shader switching and other shaders remain unverified.
 

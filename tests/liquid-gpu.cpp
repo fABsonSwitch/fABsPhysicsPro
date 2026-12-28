@@ -52,7 +52,8 @@ static std::string read(std::filesystem::path const& dir,char const* file) {
 }
 int main(int argc,char** argv) try {
     bool const bench=argc==3 && std::string(argv[2])=="--filter-bench";
-    ensure(argc==2 || bench || (argc==3 && std::string(argv[2])=="--water"),"Usage liquid-gpu ROOT [--water|--filter-bench]");
+    bool const optics=argc==3 && std::string(argv[2])=="--optics";
+    ensure(argc==2 || bench || optics || (argc==3 && std::string(argv[2])=="--water"),"Usage liquid-gpu ROOT [--water|--filter-bench|--optics]");
     std::filesystem::path root=argv[1];
     Context context;
 #pragma warning(push)
@@ -182,7 +183,7 @@ int main(int argc,char** argv) try {
         }
         return 0;
     }
-    if(argc==3) {
+    if(argc==3 && !optics) {
         pair("clock.vsh","clock.fsh");
         pair("water.vsh","water.fsh");
         std::cout<<"Clock and Overworld water linked\n";
@@ -429,7 +430,7 @@ int main(int argc,char** argv) try {
                     auto const* pixel=pattern.data()+4*i;
                     ensure(std::isfinite(pixel[0]) && std::isfinite(pixel[1]),"invalid refracted UV");
                     bool const shifted=int(pixel[0]*n)!=i%n || int(pixel[1]*n)!=i/n;
-                    if(!raw[i] || depth<1) ensure(!shifted && pixel[2]==0,"distorted foreground or background");
+                    if(!raw[i] || depth<=.5f) ensure(!shifted && pixel[2]==0,"distorted foreground or background");
                     else {
                         ensure(pixel[2]>.49f && pixel[2]<.51f,"lost transmission coverage");
                         shifts+=shifted;
@@ -444,6 +445,23 @@ int main(int argc,char** argv) try {
             auto const open=shade(1);
             auto const hidden=shade(.5f); // terrain at about 0.1 blocks
             float const source[]{.02f,.03f,.04f,.25f};
+            if(optics) {
+                // Same sphere sheet at 1.2 blocks. Move only the opaque
+                // background to isolate light absorbed through the stream.
+                auto through=[&](float distance) {
+                    float const z=.5f*(1.f-c+d/distance);
+                    auto const plane=shade(z);
+                    for(int i=0;i<n*n;++i) for(int k=0;k<4;++k) {
+                        ensure(std::isfinite(plane[4*i+k]),"nonfinite liquid over terrain");
+                        if(!raw[i]) ensure(plane[4*i+k]==source[k],"changed dry pixels");
+                    }
+                    return (1.f-plane[4*(n/2*n+n/2)+3])/.75f;
+                };
+                float const thin=through(1.4f),mid=through(3.f),thick=through(12.f);
+                std::cout<<"transmission at 1.4, 3, 12 blocks: "<<thin<<", "<<mid<<", "<<thick<<std::endl;
+                ensure(thin<=1.0001f && thin>mid && mid>thick && thick>=-0.0001f,
+                       "transmission must fall with scene distance");
+            }
             int touched=0;
             for(int i=0;i<n*n;++i) {
                 bool const liquidPixel=raw[i]!=0;

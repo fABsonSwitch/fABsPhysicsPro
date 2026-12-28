@@ -85,6 +85,15 @@ def adapt(src):
         float fppNearLiquid = 1.0 - smoothstep(16.0, 48.0, length(liquidView));
         gl_FragData[2].a = 0.25 + 0.5 * clamp(shaded.a,0.0,1.0) * fppNearLiquid;
 """ + start)
+        # Those RGB bytes hold the terrain transmission through the stream.
+        # The pack ignores them as a tint because the stream counts as water.
+        weather = b"    vec4 fppWeather = texture2D(colortex9,texcoord);"
+        if stage.count(weather) != 2 or b"vec3 fppBehind;" not in water:
+            raise ValueError("Unsupported liquid absorption layout")
+        stage = stage.replace(weather, b"""#ifdef Refraction
+    if(isEyeInWater == 0 && isWater && data.a >= 0.249 && data.a <= 0.751) color *= albedo.rgb;
+#endif
+""" + weather)
         flag = b"if(isEyeInWater == 0 && fppWeather.g > 0.0"
         stage = stage.replace(flag, b"""
         if(isWater && data.a >= 0.249 && data.a <= 0.751) {
