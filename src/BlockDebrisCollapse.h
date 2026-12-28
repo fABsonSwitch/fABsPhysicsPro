@@ -99,8 +99,8 @@ public:
     Batch step(Read&& read) {
         Batch batch;
         if(done()) {batch.done=true;return batch;}
-        auto const tick=ticks++;
-        if(rules.speed && tick%rules.speed) return batch;
+        auto const stepIndex=ticks++;
+        if(rules.speed && stepIndex%rules.speed) return batch;
         auto cell=[&](Pos p){
             if(!valid(p)) return Cell::Unknown;
             return removed.contains(p)?Cell::Air:read(p);
