@@ -59,13 +59,15 @@ inline void appendRegular(Build& result,std::span<draw::Instance const> items,st
         };
         auto initial=faces.size();
         auto const color=skin.tint*std::clamp(b.brightness,0.,1.);
-        auto add=[&](Vec mid,Vec horizontal,Vec vertical,unsigned side) {
+        // x and y are the two model-space half extents after local().
+        auto add=[&](Vec mid,Vec horizontal,Vec vertical,unsigned side,Vec x,Vec y) {
             auto const& tile=skin.tiles[side];
             if(tile.flip==1 || tile.flip==2) {
                 auto h=horizontal;
                 horizontal=vertical;vertical=h*(-1.);
+                h=x;
+                x=y;y=h*(-1.);
             }
-            auto const x=local(horizontal),y=local(vertical);
             auto const right=x.unit(),normal=x.cross(y).unit(),up=normal.cross(right);
             Sprite s{origin+local(mid-center),right,up,normal,color*directional(normal,nether),
                 std::sqrt(x.sq()),y.dot(up),alpha,
@@ -89,16 +91,20 @@ inline void appendRegular(Build& result,std::span<draw::Instance const> items,st
                 auto const base=d-a,mid=(a+d)*.5,along=base.unit();
                 auto const height=c-mid-along*(c-mid).dot(along);
                 auto const side=draw::face(base.cross(height));
-                for(double f:{.25,.75})
-                    if(!add(mid+(c-mid)*f,base*((1.-f)*.5),height*.25,side)) {ok=false;break;}
+                for(double f:{.25,.75}) {
+                    auto const across=base*((1.-f)*.5),down=height*.25;
+                    if(!add(mid+(c-mid)*f,across,down,side,local(across),local(down))) {ok=false;break;}
+                }
                 if(!ok) break;
             }
         } else if(budget-initial>=6) {
             auto const h=box.size()*.5;
             Vec const x{h.x,0,0},y{0,h.y,0},z{0,0,h.z};
-            ok=add(center-y,x,z,0) && add(center+y,x,z*(-1.),1) &&
-               add(center-z,x*(-1.),y,2) && add(center+z,x,y,3) &&
-               add(center-x,z,y,4) && add(center+x,z*(-1.),y,5);
+            // Six faces share three half axes. Rotate each once.
+            auto const rx=local(x),ry=local(y),rz=local(z);
+            ok=add(center-y,x,z,0,rx,rz) && add(center+y,x,z*(-1.),1,rx,rz*(-1.)) &&
+               add(center-z,x*(-1.),y,2,rx*(-1.),ry) && add(center+z,x,y,3,rx,ry) &&
+               add(center-x,z,y,4,rz,ry) && add(center+x,z*(-1.),y,5,rz*(-1.),ry);
         } else ok=false;
         if(!ok || faces.size()==initial) {
             faces.resize(initial);++result.skipped;continue;
