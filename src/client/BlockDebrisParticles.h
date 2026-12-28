@@ -25,6 +25,20 @@ inline Resource definition(Actor const& actor) {
     auto const model=actor.mAnimationComponent->mRenderParams->mModel.lock();
     return model?model->mResourceDefinition.lock():Resource{};
 }
+// The definition only opens the particle path, its textures are not used. A
+// spectating or replayed viewer has none, so another actor can supply it.
+inline Resource definition(Actor const& viewer,std::span<Actor* const> actors,
+                           std::weak_ptr<::ActorResourceDefinition> const& held={}) {
+    if(auto own=definition(viewer)) return own;
+    if(auto kept=held.lock()) return kept;
+    unsigned checked=0;
+    for(auto* actor:actors) {
+        if(++checked>256) break;
+        if(!actor || actor==&viewer || !actor->isAlive() || &actor->getDimension()!=&viewer.getDimension()) continue;
+        if(auto other=definition(*actor)) return other;
+    }
+    return {};
+}
 
 // The pinned SDK does not expose both auxiliary PBR texture types. Ask the
 // engine to return a complete, independently owned no-fallback texture record

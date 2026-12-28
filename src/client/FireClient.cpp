@@ -44,6 +44,7 @@ struct World {
     std::vector<Source> emitters;
     std::vector<Body> models;
     std::vector<ragdoll::native::FireBox> boxes;
+    std::weak_ptr<::ActorResourceDefinition> model;
     uint64_t mapped{},cubeTicks{};
     uint64_t wallFaces{},ceilingFaces{};
 };
@@ -145,6 +146,7 @@ void reset() {
     latest.store({});
     if(!world) return;
     auto& w=*world;
+    w.model.reset();
     restoreStock(w);
     if(auto const count=skippedMeshes.exchange(0)) ll::mod::NativeMod::current()->getLogger().info(
         "Stock fire meshes skipped {} sections rebuilt {}",count,rebuilds.load());
@@ -204,7 +206,7 @@ bool stop() {
 
 float emberAmount() {return world?world->domain.settings.smokeEmberParticlesAmount:0.f;}
 void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
-          std::span<Source const> sources,smoke::Domain const& smokeDomain) {
+          std::span<Source const> sources,smoke::Domain const& smokeDomain,std::span<Actor* const> actors) {
     if(!world) return;
     try {
         auto client=ll::service::getClientInstance();
@@ -288,7 +290,8 @@ void tick(LocalPlayer& player,Dimension* dim,WeatherConfig const&,WindDomain&,
         w.peak=std::max<uint64_t>(w.peak,rows.size());
         if(rows.empty()) {latest.store({});return;}
         auto group=client->getTextureGroup();
-        auto model=particles::definition(player);
+        auto model=particles::definition(player,actors,w.model);
+        w.model=model;
         if(!group || !model) {latest.store({});++w.missing;return;}
         ResourceLocation const path{Core::PathView("textures/fpp/fire")};
         auto texture=group->getTexture(path,false,std::nullopt,cg::TextureSetLayerType::Color);

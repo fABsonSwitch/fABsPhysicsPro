@@ -167,6 +167,7 @@ struct World {
     std::vector<Hint> hints;
     std::vector<Source> sources;
     unsigned cursor{},sequence{};
+    std::weak_ptr<::ActorResourceDefinition> model;
     uint64_t fires{},camps{},blazes{},other{},burning{},maxLive{},missing{};
     Kind inspect(BlockSource& region,BlockPos const& pos) const {
         if(pos.y<region.getMinHeight() || pos.y>=region.getMaxHeight() || !region.hasChunksAt(pos,0,false))
@@ -284,6 +285,7 @@ void reset() {
         fire.samples-w.burns.samples,fire.limited-w.burns.limited,fire.smoke,fire.sounds,fire.played);
     w.fireSession={};
     w.burns={};
+    w.model.reset();
     w.domain.clear();w.known.clear();w.hints.clear();w.sources.clear();
     w.fires=w.camps=w.blazes=w.other=w.burning=w.maxLive=w.missing=0;
 }
@@ -367,7 +369,7 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
             Scene scene{w.terrain.begin(blocks),debris::wind::Reader(local,dim,weather,wind),{}};
             count=w.domain.tick(.05,from,nether,w.sources,scene,flames::emberAmount());
         } else w.domain.clear();
-        if(flames::active()) flames::tick(local,dim,weather,wind,w.sources,w.domain);
+        if(flames::active()) flames::tick(local,dim,weather,wind,w.sources,w.domain,actors);
         if(!simulate) {latest.store({});return;}
         w.maxLive=std::max<uint64_t>(w.maxLive,count);
         if(!count && (w.domain.settings.smokeCampfire<=0 ||
@@ -375,7 +377,8 @@ void tick(LocalPlayer& local,Dimension* dim,WeatherConfig const& weather,WindDom
             latest.store({});return;
         }
         auto group=client->getTextureGroup();
-        auto resource=particles::definition(local);
+        auto resource=particles::definition(local,actors,w.model);
+        w.model=resource;
         if(!group || !resource) {latest.store({});++w.missing;return;}
         ResourceLocation const path{Core::PathView(w.domain.settings.volumetric()?"textures/fpp/volumetric":asset)};
         auto tex=group->getTexture(path,false,std::nullopt,cg::TextureSetLayerType::Color);

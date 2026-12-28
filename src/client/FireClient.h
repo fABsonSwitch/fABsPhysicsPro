@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <span>
 
+class Actor;
 class LocalPlayer;
 class Dimension;
 class BaseActorRenderContext;
@@ -19,7 +20,7 @@ bool burnsBodies();
 void reset();
 uintptr_t levelKey();
 void tick(LocalPlayer&,Dimension*,WeatherConfig const&,WindDomain&,
-          std::span<smoke::Source const>,smoke::Domain const& smokeDomain);
+          std::span<smoke::Source const>,smoke::Domain const& smokeDomain,std::span<Actor* const> actors);
 void render(uintptr_t level,BaseActorRenderContext&);
 }
 }
