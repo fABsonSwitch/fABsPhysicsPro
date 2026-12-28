@@ -1,5 +1,6 @@
 #include "client/Vegetation.h"
 #include "VegetationMesh.h"
+#include "PackBlockModel.h"
 #include "client/HardwareClient.h"
 #include "DynamicBlockConfig.h"
 #include "DynamicBlockCapture.h"
@@ -15,7 +16,21 @@
 #include "mc/client/renderer/TessellatorQuadInfo.h"
 #include "mc/client/renderer/actor/ItemRenderer.h"
 #include "mc/client/renderer/block/BlockTessellator.h"
+#include "mc/client/renderer/block/tessellation_pipeline/client_block_pipeline/Description.h"
+#include "mc/client/renderer/block/tessellation_pipeline/client_block_pipeline/ISchematicsMapper.h"
+#include "mc/client/renderer/block/tessellation_pipeline/client_block_pipeline/Inputs.h"
+#include "mc/client/renderer/block/tessellation_pipeline/client_block_pipeline/PipelineError.h"
+#include "mc/client/renderer/block/tessellation_pipeline/client_block_pipeline/Step.h"
+#include "mc/client/renderer/block/tessellation_pipeline/client_block_pipeline/StepResult.h"
+#include "mc/client/renderer/block/tessellation_pipeline/helper/client_block_pipeline/BlockLookupData.h"
+#include "mc/client/renderer/block/tessellation_pipeline/helper/client_block_pipeline/CustomGeometryBlock.h"
+#include "mc/client/renderer/block/tessellation_pipeline/helper/client_block_pipeline/CustomGeometryBox.h"
+#include "mc/client/renderer/block/tessellation_pipeline/helper/client_block_pipeline/CustomGeometryFace.h"
+#include "mc/client/renderer/block/tessellation_pipeline/helper/client_block_pipeline/NamedMeshStreams.h"
+#include "mc/client/renderer/block/tessellation_pipeline/helper/client_block_pipeline/SimpleMesh.h"
+#include "mc/client/renderer/chunks/RenderChunkBuilder.h"
 #include "mc/client/renderer/chunks/RenderChunkCoordinator.h"
+#include "mc/client/renderer/chunks/RenderChunkGeometry.h"
 #include "mc/client/renderer/game/LevelRenderer.h"
 #include "mc/deps/core_graphics/enums/PrimitiveMode.h"
 #include "mc/deps/game_refs/StackRefResult.h"
@@ -23,8 +38,10 @@
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
 #include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
 #include "mc/world/actor/ActorCategory.h"
+#include "mc/world/level/chunk/ChunkViewSource.h"
 #include "mc/world/level/block/VanillaStates.h"
 #include "mc/world/level/block/states/BlockStateVariant.h"
+#include <any>
 #include <atomic>
 #include <chrono>
 #include <set>
@@ -133,6 +150,8 @@ LL_TYPE_INSTANCE_HOOK(VegetationPass,ll::memory::HookPriority::Normal,BlockTesse
     } catch(std::exception const&) {++unsupported;slot->observe(state(block),{});}
     return ok;
 }
+
+#include "client/PackBlockPass.h"
 
 struct Scene {
     native::Terrain::View terrain;
@@ -617,6 +636,7 @@ struct World {
         Cell const eye{int(std::floor(e.x)),int(std::floor(e.y)),int(std::floor(e.z))};
         auto& source=dim.getBlockSourceFromMainChunkSource();
         ++age;++stats.ticks;
+        servePacks();
         updateStems(source,eye);
         // Neighbor removals can arrive over several client ticks. Keep the
         // original poses briefly and never draw over a remaining world block.
@@ -675,6 +695,9 @@ bool start(std::filesystem::path const& path) {
         auto breakTable=std::make_shared<db::Catalog const>(instance->rules);
         if(VegetationPass::hook()<0) {log.warn("Vegetation capture unavailable. Keeping vanilla plants.");return true;}
         installed=true;
+        startPacks(std::any_of(draft.rows.begin(),draft.rows.end(),[](auto const& r){
+            return db::packBlock(r.id) || db::packBlock(r.partner);
+        }));
         log.info("Vegetation enabled with {} dynamic mappings, range {}, budget {}",draft.rows.size(),
                  draft.global.range,draft.global.maxLoadedDynamicBlocks);
         instance->fixtures.start(draft);
@@ -710,6 +733,7 @@ bool stop() {
     std::lock_guard guard(lifecycle);
     if(session) session->clear();
     if(!hardware::client::disableSigns()) return false;
+    if(!stopPacks()) return false;
     if(installed && !VegetationPass::unhook()) return false;
     installed=false;
     if(inFlight.load()) return false;
@@ -725,6 +749,8 @@ bool stop() {
             stats.chains,stats.lanterns,fixtureCalls.load(),fixtureCaptured.load(),fixtureHidden.load(),
             chainDrawn.load(),lanternDrawn.load(),stats.fixtureContacts,stats.fixtureCuts,stats.rechecks);
         auto& log=ll::mod::NativeMod::current()->getLogger();
+        log.info("Pack geometry steps {} sections {} selected {} captured {} missed {} hidden {}",
+            packProbe.size(),packBuilds.load(),packGates.load(),packCaptures.load(),packMissed.load(),packHidden.load());
         log.info("Linked block breaks excluded from fracture {}",excludedBreaks.load());
         if(captureStates.first+captureStates.second)
             log.info("Pack block states with a moving model {} kept vanilla {}",captureStates.first,captureStates.second);

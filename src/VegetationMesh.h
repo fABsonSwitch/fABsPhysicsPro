@@ -131,6 +131,11 @@ public:
         std::lock_guard lock(guard);
         return allowed && !failed && !retired && captured;
     }
+    // For a builder that can leave the block out before making its faces.
+    bool conceals(uint64_t id) const {
+        std::lock_guard lock(guard);
+        return id==state && allowed && !failed && !retired && captured;
+    }
     Model read() const {
         std::lock_guard lock(guard);
         return retired || failed?nullptr:captured;
