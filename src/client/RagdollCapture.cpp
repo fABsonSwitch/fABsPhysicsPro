@@ -95,6 +95,7 @@ UaPresentationV1 presentationFor(std::string_view name) {
 struct Request {uint64_t id;Actor* actor;};
 struct Snapshot {uint64_t tick; Pose pose;};
 std::unordered_map<uint64_t,Snapshot> snapshots;
+removal::PlayerDeaths playerDeaths;
 bool pvpEnabled{},removeHook{},traceRemovals{};
 std::atomic_uint64_t removedEffects{},missedRemoval{};
 std::atomic_bool enabled{};
@@ -418,7 +419,8 @@ void onRemove(RemoveActorPacket const& packet) {
     pose.position={pos.x,pos.y,pos.z};
     if(!pose.position.valid() || active.size()>=std::max<size_t>(64,2*ruleset.limit)) return;
     if(auto body=bindPose(pose)) {
-        if(!actor->isPlayer()) recent[cursor++%recent.size()]=id;
+        if(actor->isPlayer()) playerDeaths.consume(id,clockTick);
+        else recent[cursor++%recent.size()]=id;
         body->queued=true;
         active.push_back(std::move(body));
         ++accepted;
@@ -446,7 +448,8 @@ LL_TYPE_INSTANCE_HOOK(
     Replace,ll::memory::HookPriority::Normal,DataDrivenRendererV2,&DataDrivenRendererV2::tryAddActor,bool,
     ::Actor& actor,std::shared_ptr<::ActorRenderer> const& renderer,::ShadowContext shadow
 ) {
-    if(enabled && visible && actor.hasRuntimeID() && actor.getDeathTime()>0) {
+    if(enabled && visible && actor.hasRuntimeID() &&
+       (actor.getDeathTime()>0 || (actor.isPlayer() && !actor.isAlive() && actor.getHealth()<=0))) {
         std::lock_guard lock(guard);
         for(auto const& body:active) {
             if(body->id!=uint64_t(actor.getRuntimeID().rawID)) continue;
@@ -483,14 +486,28 @@ LL_TYPE_INSTANCE_HOOK(
     for(auto const& entry:*mRequestedActors) {
         Actor* a=entry.mActor;
         if(!a || !a->hasRuntimeID()) continue;
-        if(viewer && candidateCount<candidates.size() && removalTarget(*a,*viewer) && a->isAlive()) {
+        if(viewer && candidateCount<candidates.size() && removalTarget(*a,*viewer) && a->isAlive() &&
+           !(a->isPlayer() && a->isSpectator())) {
             auto const id=uint64_t(a->getRuntimeID().rawID);
             std::lock_guard lock(guard);
             auto const it=snapshots.find(id);
             if(id && (it==snapshots.end()?snapshots.size()<removal::capacity:clockTick>=it->second.tick+removal::refresh))
                 candidates[candidateCount++]={id,a};
         }
-        if(!a->hasCategory(ActorCategory::Mob) || a->isInvisible() || a->isPlayer()) continue;
+        if(a->isPlayer()) {
+            auto const id=uint64_t(a->getRuntimeID().rawID);
+            bool const alive=a->isAlive();
+            bool const hiddenPlayer=a->isInvisible() || a->isSpectator();
+            bool const dead=!alive && (a->getDeathTime()>0 || a->getHealth()<=0);
+            std::lock_guard lock(guard);
+            if(hiddenPlayer) {
+                playerDeaths.consume(id,clockTick);
+                snapshots.erase(id);
+            } else if(alive && a->getDeathTime()==0) playerDeaths.alive(id,clockTick);
+            else if(dead && count<requests.size() && playerDeaths.pending(id,clockTick)) requests[count++]={id,a};
+            continue;
+        }
+        if(!a->hasCategory(ActorCategory::Mob) || a->isInvisible()) continue;
         ++submissions;
         if(a->isAlive() && a->getDeathTime()==0) {
             if(burningCount<burning.size() && a->isOnFire()) {
@@ -541,8 +558,14 @@ LL_TYPE_INSTANCE_HOOK(
                 snapshots.insert_or_assign(id,Snapshot{clockTick,std::move(pose)});
             continue;
         }
-        if(std::find(recent.begin(),recent.end(),id)!=recent.end()) continue;
-        recent[cursor++%recent.size()]=id;
+        if(actor->isPlayer()) {
+            if(!playerDeaths.consume(id,clockTick)) continue;
+            // The removal that may follow this death must not add a second body.
+            snapshots.erase(id);
+        } else {
+            if(std::find(recent.begin(),recent.end(),id)!=recent.end()) continue;
+            recent[cursor++%recent.size()]=id;
+        }
         ++captured;
         auto body=bindPose(pose);
         if(!body || !current || active.size()>=std::max<size_t>(64,2*ruleset.limit)) continue;
@@ -558,6 +581,7 @@ LL_TYPE_INSTANCE_HOOK(
 }
 void clear() {
     snapshots.clear();
+    playerDeaths.clear();
     firePoses.clear();
     active.clear();
     sprays.clear();
@@ -599,6 +623,7 @@ void tick(::Dimension* dimension,uintptr_t level) {
     dimensionId=id;
     worldTriangles=trianglePack && int(dimension->getDimensionId())==0;
     ++clockTick;
+    playerDeaths.prune(clockTick);
     if(!snapshots.empty()) std::erase_if(snapshots,[](auto const& it){return !removal::fresh(clockTick,it.second.tick);});
     if(!firePoses.empty()) std::erase_if(firePoses,[](auto const& it){return clockTick>it.second.tick+2;});
     if(active.empty() && sprays.empty()) return;
