@@ -50,6 +50,7 @@
 #include "mc/world/level/block/Block.h"
 #include "mc/world/level/block/BlockType.h"
 #include "mc/world/level/dimension/Dimension.h"
+#include "ReplayView.h"
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -309,6 +310,8 @@ void drawFrame(ScreenContext& screen,AtlasView const& view,Vec3 const& eye,Frame
     submit(screen,view.texture,batch[Blend],Blend,state,frame,first[Blend]);
 }
 
+replay::RenderedView drawnView;
+std::atomic<uintptr_t> exportLevel{};
 LL_TYPE_INSTANCE_HOOK(
     DebrisPass,ll::memory::HookPriority::Normal,LevelRendererPlayer,
     &LevelRendererPlayer::$renderBlockEntities,void,BaseActorRenderContext& ctx,bool alpha
@@ -321,6 +324,11 @@ LL_TYPE_INSTANCE_HOOK(
     if(state==RenderMode::Off) return;
     auto frame=latest.load();
     auto const level=reinterpret_cast<uintptr_t>(&mLevel);
+    if(exportLevel.load(std::memory_order_relaxed)==level && ctx.mImpl && ctx.mIsOnScreen &&
+       !ctx.mIsRenderingOnMap && ctx.mImpl->mOffscreenCaptureDescription->index()==0) {
+        auto const& p=ctx.mImpl->mCameraPosition.get();
+        drawnView.record(level,{p.x,p.y,p.z});
+    }
     bool const hasBodies=frame && !frame->instances.empty() && frame->level==level;
     bool const plants=vegetation::levelKey()==level;
     bool const smokeView=smoke::levelKey()==level || flames::levelKey()==level;
@@ -506,6 +514,16 @@ std::string renderDiagnostics() {
            <<" forward="<<r.front<<']';
     }
     return out.str();
+}
+void resetExportView() {
+    exportLevel.store(0);
+    drawnView.reset();
+}
+std::optional<Vec> renderedView(uintptr_t level) {
+    exportLevel.store(level,std::memory_order_relaxed);
+    auto const p=drawnView.tick(level);
+    if(!p) return {};
+    return Vec{p->x,p->y,p->z};
 }
 void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook const* rules,bool taggedPack,
                    std::optional<Vec> replayEye) {

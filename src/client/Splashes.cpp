@@ -1,5 +1,6 @@
 #include "BoatRegistry.h"
 #include "client/PlaybackClient.h"
+#include "ReplayView.h"
 #include <bit>
 #include "client/OceanCell.h"
 #include <chrono>
@@ -350,6 +351,8 @@ void movementRipples(Actor& actor, bool boat, bool airborne, Vector const* recov
 void clearSceneLocked();
 void clearTransientLocked(bool seek=false);
 replay::Timeline timeline;
+bool exporting{};
+unsigned exportTicks{};
 
 void onTick(ll::event::ClientLevelTickEvent& event) {
     std::lock_guard lock(sceneGuard);
@@ -361,6 +364,9 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         if(logViews) ll::mod::NativeMod::current()->getLogger().info(
             "Playback transition flags {} generation {} tick {}",state.flags,state.seekGeneration,state.currentTick);
     }
+    bool const exportingNow=step.replay && (state.flags&PLAYBACK_STATE_EXPORTING);
+    if(exporting && !exportingNow) debris::resetExportView();
+    exporting=exportingNow;
     if(step.hold) return;
     bool const wasPaused=controls::paused();
     bool const gameplay=!step.replay && controls::poll(event.level());
@@ -481,7 +487,22 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     if(step.replay) {
         if(auto client=ll::service::getClientInstance()) {
             auto const& p=client->getCamera().mPosition.get();
-            if(replay::freeView(state,p.x,p.y,p.z)) replayEye=debris::Vec{p.x,p.y,p.z};
+            std::optional<replay::ViewPoint> drawn;
+            if(exporting) {
+                auto sample=debris::renderedView(reinterpret_cast<uintptr_t>(&level));
+                if(sample) drawn=replay::ViewPoint{sample->x,sample->y,sample->z};
+            }
+            if(auto view=replay::effectView(state,{p.x,p.y,p.z},drawn))
+                replayEye=debris::Vec{view->x,view->y,view->z};
+            if(logViews && exporting && exportTicks++%100==0) {
+                auto* owner=client->getLocalPlayer();
+                auto const own=owner?owner->getEyePos() : ::Vec3{};
+                ll::mod::NativeMod::current()->getLogger().info(
+                    "Export view tick {} mode {} sampled {} client gap {} player gap {} breaks {} fragments {}",
+                    state.currentTick,state.cameraMode,drawn.has_value(),
+                    drawn?replay::distance(*drawn,{p.x,p.y,p.z}):-1.,
+                    drawn && owner?replay::distance(*drawn,{own.x,own.y,own.z}):-1.,blockEvents,fragments);
+            }
         }
     }
     if(blocksActive) {
@@ -924,6 +945,9 @@ void clearSceneLocked() {
     clearTransientLocked();
 }
 void clearTransientLocked(bool seek) {
+    debris::resetExportView();
+    exporting=false;
+    exportTicks=0;
     viewSample={};
     fishing::reset();
     leads::reset();

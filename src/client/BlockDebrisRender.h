@@ -16,4 +16,7 @@ void clearRender();
 bool disableRender();
 RenderStats renderStats();
 std::string renderDiagnostics();
+void resetExportView();
+// Request a camera sample for this level and consume the preceding world pass.
+std::optional<Vec> renderedView(uintptr_t level);
 }
