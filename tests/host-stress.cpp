@@ -1,14 +1,20 @@
 // Bounded multi-player stress for the production BlockCollapseHost.cpp.
-// Use the same SDK and compiler flags as collapse-host.cpp.|limits-idle
+// Use the same SDK and compiler flags as collapse-host.cpp.
 #undef NDEBUG
 #include "host_sdk.h"
 #include <cassert>
 #include <algorithm>
 #include <iostream>
-#include <new>
 #include <random>
-unsigned long long allocations=0;
-void* operator new(size_t n) {++allocations;if(auto p=std::malloc(n?n:1)) return p;throw std::bad_alloc{};}
+#include <cstdlib>
+#include <new>
+
+static unsigned long long allocations=0;
+void* operator new(size_t bytes) {
+    ++allocations;
+    if(auto* p=std::malloc(bytes?bytes:1)) return p;
+    throw std::bad_alloc{};
+}
 void operator delete(void* p) noexcept {std::free(p);}
 void operator delete(void* p,size_t) noexcept {std::free(p);}
 #include "BlockCollapseHost.cpp"
@@ -119,7 +125,27 @@ void run(unsigned seed,Totals& t) {
     t.removed+=removed;
     assert(disable() && queue.empty() && !hooks && bus.list.empty());
 }
+// A waiting tick should not have to copy each chain's visited blocks.
+void waitingTick() {
+    with(profile(10,10000));
+    Level level;Dimension d;Player p;join(p,level,d,1);
+    for(int i=0;i<32;++i) {
+        pad(d,i);
+        hit(p,i*gap+8,0,8);
+    }
+    assert(queue.size()==32);
+    for(int i=0;i<41;++i) tickLevel(level);
+    auto const before=allocations;
+    auto const removed=level.destroyed;
+    for(int i=0;i<9;++i) tickLevel(level);
+    auto const used=allocations-before;
+    assert(queue.size()==32 && removed==level.destroyed && removed>0);
+    assert(used<9*128);
+    std::cout<<"32 chains, 9 waiting ticks, "<<used<<" allocations\n";
+    assert(disable());
+}
 int stress() {
+    waitingTick();
     Totals t;
     for(unsigned seed=0;seed<64;++seed) run(seed,t);
     std::cout<<"seeds 64 ticks "<<t.ticks<<" starts "<<t.starts<<" removed "<<t.removed<<" revoked "<<t.revoked<<" left "<<t.left

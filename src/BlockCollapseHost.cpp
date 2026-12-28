@@ -20,6 +20,7 @@
 #include "mc/util/Random.h"
 #include <filesystem>
 #include <fstream>
+#include <list>
 #include <nlohmann/json.hpp>
 
 namespace physics_pro::debris::collapse {
@@ -33,7 +34,7 @@ struct Chain {
 Scope area;
 Rules settings;
 bool terrain{},operatorsOnly=true;
-std::vector<Chain> queue;
+std::list<Chain> queue;
 ll::event::ListenerPtr tick,stop;
 bool active{},hooked{};
 uint64_t epoch{}; // changes whenever every chain must end
@@ -141,12 +142,15 @@ bool advance(Level& level,Chain& chain) {
 }
 void step(ll::event::ServerLevelTickEvent& event) {
     if(!active || queue.empty() || event.level().isClientSide()) return;
-    auto pending=std::move(queue);
-    queue.clear();
+    // Isolate this tick's work from nested breaks. Transfer surviving chains
+    // without copying their visited positions or moving the sets every tick.
+    std::list<Chain> pending;
+    pending.swap(queue);
     auto const began=epoch;
-    for(auto& chain:pending) {
-        if(epoch!=began) return;
-        if(advance(event.level(),chain) && queue.size()<32) queue.push_back(std::move(chain));
+    while(!pending.empty() && epoch==began) {
+        if(advance(event.level(),pending.front()) && epoch==began && queue.size()<32)
+            queue.splice(queue.end(),pending,pending.begin());
+        else pending.pop_front();
     }
 }
 }
