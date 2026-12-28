@@ -499,9 +499,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         ++stats.rigs;
         auto model=debris::particles::definition(player);
         if(!model)return true;
-        auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
         std::vector<Box> boxes;
-        scene.visit({feet-Vec{1.5,.5,1.5},feet+Vec{1.5,2.5,1.5}},[&](Box b){if(boxes.size()<256)boxes.push_back(b);});
         struct Step {Slot* slot;Frame frame;std::vector<Collider> parts;bool ok=false;};
         std::vector<Step> steps;
         steps.reserve(std::min<size_t>(16,plan.layers.size()));
@@ -555,12 +553,13 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             if(layer.dynamic) {
                 if(fresh && !slot.sim.initialize(piece.mesh.cloth,pose)){++stats.failed;continue;}
                 std::vector<Collider> parts;
+                parts.reserve(rig.size());
                 for(auto const& [name,part]:rig) {
                     if(a::includesPart(rules.ignoreParts,name))continue;
                     auto old=state.rig.find(name);
                     parts.push_back({fresh || old==state.rig.end()?part.pose:old->second.pose,part.pose,part.box});
                 }
-                Frame frame{pose,parts,boxes};
+                Frame frame{pose,parts,{}};
                 frame.localPlayer=self;
                 frame.underwater=player.isUnderLiquid(SharedTypes::v1_26_20::MaterialType::Water);
                 frame.changeInstantly=slot.sneaking!=player.isSneaking();
@@ -581,8 +580,15 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             slot.live=slot.seen=true;
             ++active;
         }
+        // Rigid outfits, distant capes and pending textures have no jobs.
+        // Finish the shared terrain snapshot before workers borrow its span.
+        if(!steps.empty()) {
+            auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
+            scene.visit({feet-Vec{1.5,.5,1.5},feet+Vec{1.5,2.5,1.5}},[&](Box b){if(boxes.size()<256)boxes.push_back(b);});
+        }
         jobs::clothBatch(unsigned(steps.size()),clothThreads,[&](unsigned i) {
             auto& job=steps[i];
+            job.frame.world=boxes;
             job.frame.parts=job.parts;
             job.ok=job.slot->sim.step(job.frame);
         });
@@ -626,6 +632,7 @@ void render(Level& level,Vec camera,double partial,void* context,ragdoll::native
                 Batch batch;
                 batch.definition=slot.model;batch.texture=slot.texture;batch.triangulated=true;
                 auto const& piece=pieces.at(tag.second).mesh;
+                batch.vertices.reserve(piece.cloth->drawVertices());
                 auto pose=interpolate(slot.last,slot.now,partial);
                 // Pins and rigid layers follow the part on this rendered frame.
                 // Free points still interpolate between the physics ticks. The
@@ -649,6 +656,7 @@ void render(Level& level,Vec camera,double partial,void* context,ragdoll::native
                 if(ok && piece.player) {
                     skin.emplace();
                     skin->definition=slot.model;skin->texture=slot.skin;skin->triangulated=true;
+                    skin->vertices.reserve(piece.player->drawVertices());
                     target=&*skin;
                     textureSource=a::TextureSource::PlayerSkin;
                     ok=drawStatic(*piece.player,pose,emit);

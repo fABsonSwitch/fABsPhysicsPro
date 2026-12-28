@@ -59,8 +59,13 @@ static void basic() {
     c::Face f{{c::Corner{0,0,0},c::Corner{1,0,1},c::Corner{2,1,1},c::Corner{3,1,0}}};
     c::Line extra[]={{0,2}};
     assert(pattern->define(nodes,{&f,1},extra) && pattern->sticks()==7);
+    assert(pattern->drawVertices()==6);
+    c::Pattern mixed;
+    c::Face pair[]{f,f};
+    pair[0].count=3;
+    assert(mixed.define(nodes,pair) && mixed.drawVertices()==9);
     f.corners[3].point=11;
-    assert(!pattern->define(nodes,{&f,1}) && pattern->sticks()==7);
+    assert(!pattern->define(nodes,{&f,1}) && pattern->sticks()==7 && pattern->drawVertices()==6);
     Simulation sim;
     Frame frame{};
     frame.gravity={0,0,0};
@@ -121,6 +126,7 @@ static void cape(char const* path) {
     assert(pattern->read(in));
     std::istringstream shortRead("FPPCLT01");
     assert(!pattern->read(shortRead));
+    assert(pattern->drawVertices()==960);
     assert(pattern->nodes().size()==187 && pattern->faces().size()==160 && pattern->sticks()==960);
     assert(std::count_if(pattern->nodes().begin(),pattern->nodes().end(),[](auto p){return p.locked();})==11);
     Frame frame{};

@@ -74,6 +74,7 @@ class Pattern {
         std::vector<Node> nodes;
         std::vector<Face> faces;
         std::vector<Line> lines;
+        size_t vertices{};
     };
     std::shared_ptr<Data const> data;
     template<class T> static bool readOne(std::istream& in,T& out) {
@@ -83,6 +84,7 @@ class Pattern {
 public:
     std::span<Node const> nodes() const {return data?std::span<Node const>(data->nodes):std::span<Node const>{};}
     std::span<Face const> faces() const {return data?std::span<Face const>(data->faces):std::span<Face const>{};}
+    size_t drawVertices() const {return data?data->vertices:0;}
     size_t sticks() const {return data?data->lines.size():0;}
     // Keep explicit lines first and retain repeated face edges in source order.
     bool define(std::span<Node const> points,std::span<Face const> polygons,std::span<Line const> extra={},
@@ -102,6 +104,7 @@ public:
         for(auto line:extra) if(!add(line.a,line.b)) return false;
         for(auto const& f:polygons) {
             if(f.count!=3 && f.count!=4) return false;
+            next->vertices+=f.count==4?6:3;
             auto const& c=f.corners;
             for(unsigned i=0;i<f.count;++i) {
                 if(!(std::abs(c[i].u)<=64.f && std::abs(c[i].v)<=64.f)) return false;
