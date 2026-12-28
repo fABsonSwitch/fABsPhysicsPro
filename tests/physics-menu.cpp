@@ -173,6 +173,83 @@ static void allSettings() {
     std::cout<<checked<<" settings checked through JSON encode, reload and reset\n";
 }
 
+static void liveRoundTrip() {
+    physics_pro::ClientEffects state{};
+    state.blocks=std::make_shared<physics_pro::debris::RuleBook>();
+    std::set<size_t> checked;
+    auto verify=[&](char const* file,char const* path,auto const& member) {
+        auto const i=indexOf(file,path);
+        assert(live(i) && checked.insert(i).second);
+        auto const& spec=options[i];
+        auto const& c=spec.control;
+        for(double value:{c.low,c.high,c.initial,spec.resetValue}) {
+            Json data=Json::object();
+            edit(data,spec,value);
+            auto const saved=fieldValue(spec,Json::parse(data.dump()));
+            Changes update;
+            assert(update.set(i,saved) && update.dirty.count()==1);
+            update.apply(state);
+            double const expected=c.encode(value);
+            assert(std::abs(double(member)-expected)<=1.e-6*std::max(1.,std::abs(expected)));
+        }
+    };
+#define CHECK_MEMBER(file,group,key) verify(file,"/" #key,state.group.key)
+    CHECK_MEMBER("performance.json",performanceLimits,cpuThreads);
+    CHECK_MEMBER("performance.json",performanceLimits,clothThreads);
+    CHECK_MEMBER("performance.json",performanceLimits,cleanupOutsideRange);
+    CHECK_MEMBER("performance.json",performanceLimits,collisionChecksPerBody);
+    CHECK_MEMBER("performance.json",performanceLimits,weatherParticles);
+    CHECK_MEMBER("performance.json",performanceLimits,weatherSpawnsPerTick);
+    CHECK_MEMBER("performance.json",performanceLimits,activeBanners);
+    CHECK_MEMBER("debris.json",debris,sprintingPhysicsParticles);
+    CHECK_MEMBER("debris.json",debris,blockPhysicsRange);
+    verify("config.json","/oceanParticles",state.oceanParticles);
+    CHECK_MEMBER("water-effects.json",water,oceanParticleAlpha);
+    CHECK_MEMBER("water-effects.json",water,oceanSplashVolumeNew);
+    CHECK_MEMBER("water-effects.json",water,localSplashPack);
+    verify("buoyancy.json","/oceanStickyEntities",state.oceanStickyEntities);
+    verify("ocean-detail.json","/oceanTessellation",state.oceanTessellation);
+    verify("ocean-detail.json","/oceanTessellationDistance",state.oceanTessellationDistance);
+    verify("ocean-detail.json","/enhancedSeafoam",state.enhancedSeafoam);
+    CHECK_MEMBER("surface.json",surface,oceanRipples);
+    CHECK_MEMBER("surface.json",surface,oceanRainPuddleAmount);
+    CHECK_MEMBER("surface.json",surface,oceanRainDropParticles);
+    CHECK_MEMBER("surface.json",surface,particleRainOpacity);
+    CHECK_MEMBER("surface.json",surface,particleSnowOpacity);
+    CHECK_MEMBER("surface.json",surface,particleDustOpacity);
+    CHECK_MEMBER("weather.json",weather,weatherRainParticleAmount);
+    CHECK_MEMBER("weather.json",weather,weatherThunderParticleAmount);
+    CHECK_MEMBER("weather.json",weather,extraParticlesPerTick);
+    CHECK_MEMBER("weather.json",weather,windPhysics);
+    CHECK_MEMBER("weather.json",weather,weatherClearStrength);
+    CHECK_MEMBER("weather.json",weather,weatherRainStrength);
+    CHECK_MEMBER("weather.json",weather,weatherThunderStrength);
+    CHECK_MEMBER("snow.json",snow,snowTrackDistance);
+    CHECK_MEMBER("snow.json",snow,snowTrackEntities);
+    verify("wind-audio.json","/windVolume",state.windVolume);
+    CHECK_MEMBER("liquids.json",liquidSettings,liquidComputeSoundVolume);
+    CHECK_MEMBER("cloth.json",fabric,bannerPhysicsRange);
+    CHECK_MEMBER("cloth.json",fabric,clothSmoothShading);
+    CHECK_MEMBER("cloth.json",fabric,fishingLineLength);
+    CHECK_MEMBER("cloth.json",fabric,leashPhysics);
+    CHECK_MEMBER("cloth.json",fabric,leashLength);
+#undef CHECK_MEMBER
+    auto const& block=*state.blocks;
+    verify("block-debris.json","/client/maxPhysicsObjects",block.settings.maxObjects);
+    verify("block-debris.json","/client/playbackSpeed",block.settings.playback);
+    verify("block-debris.json","/client/minecraftBlockBreakParticles",block.stockParticles);
+    verify("block-debris.json","/client/crackPhysicsParticles",block.cracks);
+    verify("block-debris.json","/client/serverBlockPhysicsParticles",block.serverParticles);
+    verify("block-debris.json","/client/blockPhysicsRange",block.settings.range);
+    verify("block-debris.json","/client/soundVolume",block.soundVolume);
+    verify("block-debris.json","/client/blockSettings/Physics Type",block.settings.main.mode);
+    verify("block-debris.json","/client/blockSettings/Lifetime",block.settings.main.lifetime);
+    verify("block-debris.json","/client/blockSettings/Lifetime Variance",block.settings.main.variance);
+    verify("block-debris.json","/client/blockSettings/Scale",block.settings.main.scale);
+    assert(checked.size()==std::size(bindings));
+    std::cout<<checked.size()<<" live destinations verified through JSON, application and reset\n";
+}
+
 static void persistence() {
     auto dir=fs::temp_directory_path()/("physics-menu-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     assert(fs::create_directory(dir));
@@ -240,6 +317,20 @@ static void persistence() {
     fs::remove(dir/"projectiles.bin");
     errors.clear();
     store.open(dir,report);
+    size_t importedFields=0;
+    for(size_t i=0;i<std::size(options);++i) {
+        auto const& spec=options[i];
+        if(std::string_view(spec.file)=="mob-rules.json") {
+            assert(store.fields[i].visible);
+            ++importedFields;
+        }
+        if(std::string_view(spec.file)=="mobs.json") {
+            auto const path=std::string_view(spec.path);
+            bool const shared=path=="/ragdolls" || path=="/pvpServerCompatibility" || path=="/mobTriangleShader";
+            assert(store.fields[i].visible==shared);
+        }
+    }
+    assert(importedFields==6);
     auto imported=indexOf("mob-rules.json","/client/mobSettings/Physics Type");
     assert(!store.fields[mob].visible && !store.fields[egg].visible && store.fields[imported].visible);
     assert(store.fields[imported].value==5 && errors.empty());
@@ -369,6 +460,7 @@ int main() {
     liveControls();
 #if __has_include(<nlohmann/json.hpp>)
     allSettings();
+    liveRoundTrip();
     persistence();
 #endif
 }
