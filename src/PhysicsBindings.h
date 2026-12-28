@@ -9,13 +9,15 @@
 
 namespace physics_pro::controls {
 inline constexpr int menuDefault=0x76; // Windows VK_F7
-enum Action : size_t { Grab,Menu,Debug,Count };
+inline constexpr int guiDefault=0x75; // Windows VK_F6
+enum Action : size_t { Grab,Menu,Debug,Gui,Count };
 struct Keys {
-    std::array<int,Count> code{0,menuDefault,0};
+    std::array<int,Count> code{0,menuDefault,0,guiDefault};
     Keys()=default;
     explicit Keys(int grab) {
         code[Grab]=grab;
         if(grab==menuDefault) code[Menu]=0;
+        if(grab==guiDefault) code[Gui]=0;
     }
     bool valid() const {
         for(size_t i=0;i<Count;++i) {
@@ -57,12 +59,18 @@ struct Choices {
     }
 };
 
-// Called under the input lock. Latch the two configured edges only. Never
+// Called under the input lock. Latch configured gameplay edges only. Never
 // cancel game input. Down repeats stay disarmed until a release is observed.
 struct Shortcuts {
     Keys keys;
     std::array<bool,Count> held{},pending{};
     bool armed=false;
+    bool menuEvent(int key,bool down,bool cancelled,bool eligible) {
+        if(!key || keys.code[Gui]!=key) return false;
+        bool const fire=eligible && !cancelled && down && !held[Gui];
+        held[Gui]=down;
+        return fire;
+    }
     void bind(Keys const& value) {
         if(keys.code==value.code) return;
         keys=value;

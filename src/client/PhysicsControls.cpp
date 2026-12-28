@@ -1,4 +1,6 @@
 #include "client/PhysicsControls.h"
+#include "GuiPhysics.h"
+#include "mc/client/gui/controls/UIControl.h"
 #include "PhysicsControlSettings.h"
 #include "PhysicsMenuApi.h"
 #include "ll/api/event/EventBus.h"
@@ -39,7 +41,137 @@ FullApi const* lookup() {
            api->openMenu && api->isMenuOpen ? api : nullptr;
 }
 
-ll::event::ListenerPtr inputListener,hudListener;
+ll::event::ListenerPtr inputListener,hudListener,guiListener;
+std::atomic_bool hasGui{},guiEnabled{};
+using Clock=std::chrono::steady_clock;
+std::atomic<Clock::duration::rep> toggleRequest{};
+struct Button {
+    std::weak_ptr<UIControl> control;
+    glm::vec2 origin,applied;
+    bool move(UIControl& c,glm::vec2 target) {
+        auto& pos=c.mParentRelativePosition.get();
+        if(pos==target) return false;
+        pos=target;
+        c._setPositionDirty();
+        applied=target;
+        return true;
+    }
+};
+struct PauseLayer {
+    gui::Screen sim;
+    std::vector<Button> buttons;
+    Clock::time_point last{};
+    glm::vec2 extent{};
+    ScreenView* owner{};
+    void clear() {
+        for(auto& button:buttons) {
+            if(auto c=button.control.lock(); c && c->mParentRelativePosition.get()==button.applied)
+                button.move(*c,button.origin);
+        }
+        owner=nullptr;
+        buttons.clear();
+        sim.close();
+    }
+    static void refreshHover(ScreenView& view) {
+        if(view.mInputMode!=InputMode::Mouse || !view.mHasFocus) return;
+        // Bedrock normally recomputes hover only on mouse motion. Re-evaluate
+        // the last point after moving all rows, without generating a click.
+        auto const point=view.mPointerLocationPrevious.get();
+        if(std::isfinite(point.x) && std::isfinite(point.y) && point.x>=0 && point.y>=0)
+            view._handlePointerLocation(point,FocusImpact::Neutral,true,false);
+    }
+    void begin(ScreenView& view,Clock::time_point now) {
+        std::vector<gui::Widget> widgets;
+        extent=view.mSize.get();
+        owner=&view;
+        last=now;
+        for(auto const& input:view.mInputControls.get()) {
+            if(!input) continue;
+            // The input can be an unnamed child inside a named button. Move the
+            // entire panel entry, including all hover states and the input.
+            auto control=input;
+            bool row=false;
+            for(unsigned depth=0;depth<12;++depth) {
+                auto parent=control->mParent.lock();
+                if(!parent) break;
+                if(parent->mName.get()=="button_panel") {row=true;break;}
+                control=parent;
+            }
+            if(!row) continue;
+            auto& c=*control;
+            if(c.mCachedPositionDirty) c._setCachedPosition();
+            auto const p=c.mCachedPosition.get(),size=c.mSize.get();
+            if(p.x<0 || p.y<0 || size.x<4 || size.y<4 || p.x+size.x>extent.x ||
+               p.y+size.y>extent.y || size.x>extent.x*.9f || size.y>extent.y*.25f) continue;
+            auto const id=reinterpret_cast<uintptr_t>(&c);
+            if(std::any_of(widgets.begin(),widgets.end(),[&](auto const& w){return w.id==id;})) continue;
+            auto const start=c.mParentRelativePosition.get();
+            widgets.push_back({id,{p.x,p.y},{size.x,size.y}});
+            buttons.push_back({control,start,start});
+            if(buttons.size()==gui::Screen::maxWidgets) break;
+        }
+        auto& log=ll::mod::NativeMod::current()->getLogger();
+        log.info("Pause physics: {} buttons, {} inputs, {} x {}",buttons.size(),
+                 view.mInputControls->size(),extent.x,extent.y);
+        if(!sim.open({extent.x,extent.y},widgets,false,false)) {
+            clear();
+            guiEnabled=false;
+            return;
+        }
+        sim.enable(true);
+    }
+    void frame(ScreenView& view,Clock::time_point now) {
+        if(owner && (owner!=&view || extent!=view.mSize.get())) {
+            clear();
+            guiEnabled=false;
+            return;
+        }
+        if(!owner && guiEnabled) begin(view,now);
+        if(!owner) return;
+        sim.enable(guiEnabled.load());
+        sim.advance(std::chrono::duration<double>(now-last).count());
+        last=now;
+        if(sim.mode()==gui::State::Off) {clear();refreshHover(view);return;}
+        bool moved=false;
+        for(size_t i=0;i<buttons.size();++i) {
+            auto& b=buttons[i];
+            auto c=b.control.lock();
+            if(!c) {clear();guiEnabled=false;return;}
+            auto pos=c->mParentRelativePosition.get();
+            if(pos!=b.applied && pos!=b.origin) {clear();guiEnabled=false;return;}
+            auto const& body=sim.snapshot()[i];
+            auto delta=body.pose.center-body.widget.center();
+            moved|=b.move(*c,b.origin+glm::vec2(float(delta.x),float(delta.y)));
+        }
+        if(moved) refreshHover(view);
+    }
+};
+PauseLayer layer;
+void beforeUI(ll::event::BeforeUIRenderEvent& event) {
+    auto const request=toggleRequest.load();
+    if(event.isCancelled() || (!request && !layer.owner)) return;
+    auto const now=Clock::now();
+    bool const fresh=request && now-Clock::time_point(Clock::duration(request))<std::chrono::milliseconds(250);
+    if(request && !fresh) {
+        auto expected=request;
+        toggleRequest.compare_exchange_strong(expected,0);
+    }
+    auto& view=event.screenView();
+    auto const name=view.getScreenName();
+    if(name=="pause_screen" || name=="pause.pause_screen") {
+        if(fresh && toggleRequest.exchange(0)) {
+            guiEnabled=!guiEnabled.load();
+            ll::mod::NativeMod::current()->getLogger().info("Menu physics enabled {}",guiEnabled.load());
+        }
+        if(guiEnabled || layer.owner) layer.frame(view,now);
+    } else if(layer.owner && now-layer.last>std::chrono::milliseconds(250) &&
+              (layer.buttons.front().control.expired() || name=="start_screen" || name=="start.start_screen")) {
+        // The HUD and overlays continue rendering underneath the pause screen.
+        // Retire only after native control release or a return to the title.
+        layer.clear();
+        guiEnabled=false;
+    }
+}
 std::mutex inputMutex,displayMutex;
 std::atomic_bool debug{},ready{},hasBlocks{},hasKeys{},hasHud{};
 std::atomic_int rebind{-1};
@@ -88,6 +220,8 @@ void draw(ll::event::AfterUIRenderEvent& event) {
 bool keysAvailable(){return hasKeys.load();}
 bool grabAvailable(){return hasBlocks.load();}
 bool hudAvailable(){return hasHud.load();}
+bool guiAvailable(){return hasGui.load();}
+void resetGui(){toggleRequest=0;guiEnabled=false;}
 bool menuAvailable(){return lookup()!=nullptr;}
 void menuReady(bool state){ready=state;}
 bool debugEnabled(){return debug.load();}
@@ -154,17 +288,26 @@ void start(std::filesystem::path const& directory,int grab,bool blocks) {
         [](ll::event::KeyInputEvent& e){
             std::lock_guard lock(inputMutex);
             shortcuts.event(e.keyCode(),e.isDown(),e.isCancelled());
+            if(shortcuts.menuEvent(e.keyCode(),e.isDown(),e.isCancelled(),hasGui.load()))
+                toggleRequest=Clock::now().time_since_epoch().count();
         },ll::event::EventPriority::Lowest);
     if(!hudListener) hudListener=bus.emplaceListener<ll::event::AfterUIRenderEvent>(draw);
+    if(!guiListener) guiListener=bus.emplaceListener<ll::event::BeforeUIRenderEvent>(beforeUI);
+    hasGui=guiListener!=nullptr;
     hasKeys=inputListener!=nullptr;
     hasHud=hudListener!=nullptr;
     if(!hasKeys || !hasHud) ll::mod::NativeMod::current()->getLogger().warn(
         "Physics shortcuts available {}, debug HUD available {}",keysAvailable(),hudAvailable());
 }
 bool stop() {
+    hasGui=false;
+    resetGui();
     hasBlocks=hasKeys=hasHud=ready=false;
     setDebug(false);
     auto& bus=ll::event::EventBus::getInstance();
+    if(guiListener && !bus.removeListener(guiListener)) return false;
+    guiListener.reset();
+    layer.clear();
     if(inputListener && !bus.removeListener(inputListener)) return false;
     inputListener.reset();
     if(hudListener && !bus.removeListener(hudListener)) return false;

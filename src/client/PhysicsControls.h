@@ -15,6 +15,8 @@ bool grabAvailable();
 bool keysAvailable();
 bool menuAvailable();
 bool hudAvailable();
+bool guiAvailable();
+void resetGui();
 void menuReady(bool);
 bool debugEnabled();
 void setDebug(bool);

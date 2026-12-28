@@ -129,6 +129,18 @@ static void bounds() {
 }
 
 int main() {
+    Screen layer;
+    Widget wide{1,{5,10},{155,15}};
+    assert(layer.open({170,100},std::span(&wide,1),false,false));
+    layer.enable(true);
+    for(int i=0;i<510;++i) {
+        layer.advance(1./60.);
+        auto const& b=layer.snapshot().front();
+        assert(!b.pose.angle && !b.spin && layer.target(b.pose.center)==1);
+    }
+    layer.enable(false);
+    for(int i=0;i<90;++i) layer.advance(1./60.);
+    assert(layer.mode()==State::Off && !layer.target(wide.center()));
     coordinates();
     contacts();
     lifecycle();

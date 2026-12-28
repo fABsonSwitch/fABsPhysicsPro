@@ -137,6 +137,7 @@ private:
     double elapsed=0,remainder=0;
     uint32_t seed;
     bool ready=false;
+    bool rotate=true;
     double random() {
         seed=1664525u*seed+1013904223u;
         return double(seed)/4294967296.;
@@ -245,8 +246,9 @@ public:
     }
     // Replace the whole snapshot on a screen or layout change. Reject partial
     // mappings and widgets that cannot fit after rotation. No borrowed UI handles.
-    bool open(Point size,std::span<Widget const> widgets,bool physicsSettings=false) {
+    bool open(Point size,std::span<Widget const> widgets,bool physicsSettings=false,bool allowRotation=true) {
         close();
+        rotate=allowRotation;
         if(physicsSettings || widgets.empty() || widgets.size()>maxWidgets ||
            !size.finite() || size.x<=0 || size.y<=0 || size.x>32768 || size.y>32768) return false;
         double const narrow=std::min(size.x,size.y);
@@ -254,7 +256,7 @@ public:
             auto const& w=widgets[i];
             if(!w.id || !w.origin.finite() || !w.size.finite() || w.size.x<1 || w.size.y<1 ||
                w.origin.x<0 || w.origin.y<0 || w.origin.x+w.size.x>size.x ||
-               w.origin.y+w.size.y>size.y || w.size.squared()>=narrow*narrow) return false;
+               w.origin.y+w.size.y>size.y || (rotate && w.size.squared()>=narrow*narrow)) return false;
             for(size_t k=0;k<i;++k) if(w.id==widgets[k].id) return false;
         }
         extent=size;
@@ -269,9 +271,11 @@ public:
         acceleration={0,gravity};
         for(auto& b:bodies) {
             b=on?Body::atRest(b.widget):b;
+            if(!rotate) b.inverseInertia=0.;
             b.spin=0;b.velocity={};
             if(on && b.widget.visible) {
                 b.spin=10.*random()-5.;
+                if(!rotate) b.spin=0.;
                 b.velocity={100.*random()-50.,100.*random()-50.};
             }
         }

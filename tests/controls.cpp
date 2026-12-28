@@ -26,6 +26,14 @@ static void shortcutsTest() {
     assert(!*text && choices.index(0xba) && choices.index(menuDefault) && !choices.index(27));
     Shortcuts input;
     input.bind(keys);
+    assert(keys.code[Gui]==guiDefault && !Keys(guiDefault).code[Gui]);
+    assert(!input.menuEvent(guiDefault,true,false,false));
+    assert(!input.menuEvent(guiDefault,true,false,true));
+    assert(!input.menuEvent(guiDefault,false,false,true));
+    assert(input.menuEvent(guiDefault,true,false,true));
+    assert(!input.menuEvent(guiDefault,true,false,true));
+    assert(!input.menuEvent(guiDefault,false,false,true));
+    assert(!input.menuEvent(guiDefault,true,true,true));
     input.event('V',true,false);
     assert(!input.poll(true).debug);
     input.event('V',true,false);
@@ -91,12 +99,14 @@ static void profileTest() {
     profile.persist(store,report);
     assert(!fs::exists(file) && !errors);
     assert(profile.draft.choose(Grab,'H') && profile.draft.choose(Debug,'V'));
+    assert(!profile.draft.choose(Gui,'H') && profile.draft.choose(Gui,'Z'));
     profile.persist(store,report);
     auto updated=Json::parse(menu::contents(block));
     assert(!errors && updated["input"]["extra"]==42 && updated["input"]["grabKeyCode"]=='H'+0);
     assert(store.originals.at(blockFile)==menu::contents(block));
     auto controls=Json::parse(menu::contents(file));
     assert(controls.at(menuKey)==menuDefault && controls.at(debugKey)=='V'+0);
+    assert(controls.at(guiKey)==int('Z'));
     controls["extra"]=true;
     std::ofstream(file,std::ios::binary)<<controls.dump();
     profile.open(folder,Profile::grabCode(store),report);
@@ -105,6 +115,7 @@ static void profileTest() {
     assert(!errors && Json::parse(menu::contents(file)).at("extra")==true);
     profile.open(folder,Profile::grabCode(store),report);
     assert(profile.saved.code[Grab]==menuDefault && !profile.saved.code[Menu]);
+    assert(profile.saved.code[Gui]=='Z');
     std::ofstream(file,std::ios::binary)<<"{}";
     std::ofstream(block,std::ios::binary)<<"{}";
     assert(profile.draft.choose(Debug,'Q') && profile.draft.choose(Grab,0));

@@ -2,7 +2,7 @@
 
 [Portable simulation](../src/GuiPhysics.h) · [Offline tests](../tests/gui-physics.cpp)
 
-**Status** — The solver is available for an explicitly owned widget layer. It starts disabled. The current client has no GUI physics hook, setting or shortcut.
+**F6** moves the pause menu buttons in a running world. Press F6 again to return them. You can change or clear the shortcut in ModMenuBE.
 
 ## Java behavior
 
@@ -19,8 +19,8 @@ Screen owns a snapshot of at most 64 rectangles. A caller supplies a new layout 
 
 Pose::draw maps a point from the original rectangle to the current view. Pose::local inverts it. Screen::target checks eligible widgets in reverse draw order during simulation and return. An inactive screen returns no target so its owner can use normal hit testing. Closing immediately discards the snapshot. Opening rejects duplicate IDs, invalid dimensions, controls too wide to rotate inside the viewport and the settings-screen exclusion. The solver never reads live game pointers.
 
-The pinned LeviLamina 26.60.14 UI render events bracket a whole ScreenView. The available UIControl signatures expose cached positions and clipping. ScreenView manages pointer motion, buttons, focus and text input separately. The inspected ModMenuBE API registers controls and callbacks, with no matched per-widget draw and inverse-hit-test transforms. Repositioning rendered text or mutating cached coordinates alone could leave invisible click targets or misroute focus. A safe live integration requires ownership of both the control drawing and its interaction dispatch, including cancellation, resizing, focus and accessibility. Global menu hooks and input interception are intentionally absent.
+The native client follows the input controls up to their pause panel rows and moves each whole row as a unit, including its label and hit area. It keeps weak references and restores original positions on exit. Other layouts are left alone. Native buttons stay upright because Bedrock hit areas are axis aligned. Rotating buttons and other Java screens remain outside the live implementation.
 
 ## Verification
 
-The standalone C++20 test passed MSVC /O2 /fp:strict /W4 /WX. It covers inverse transforms, edge inclusion, visibility and disabled states, contact impulses, velocity bounds, elapsed-time handling, the three-second gravity change, smooth return, invalid layouts, close and resize. Two seeded scenes ran for 900 frames each with finite motion and all rotated corners inside the screen. This verifies portable behavior only. No Java or Bedrock UI was launched for these checks.
+The standalone C++20 test passed MSVC /O2 /fp:strict /W4 /WX. It covers inverse transforms, edge inclusion, visibility and disabled states, contact impulses, velocity bounds, elapsed-time handling, the three-second gravity change, smooth return, invalid layouts, close and resize. Two seeded scenes ran for 900 frames each with finite motion and all rotated corners inside the screen. The portable tests run independently of the game. In Bedrock, verify the moving controls, pointer hover, keyboard focus and F6 return with a world paused.

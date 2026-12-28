@@ -5,6 +5,7 @@ Open **ModMenuBE → fABs’ Physics Pro → Controls**. Choose **Unbound** befo
 | Action | Default | Behaviour |
 | --- | --- | --- |
 | Open physics settings | F7 | Opens the registered ModMenuBE settings while playing. |
+| Menu physics | F6 | While paused, let the menu buttons move. Press again to return them to the original layout. |
 | Grab debris | Unbound | Hold while aiming at a loose physical block fragment. Release to drop. Changing the key releases the current grip. |
 | Toggle debug overlay | Unbound | Toggles the session display once per press. |
 
@@ -12,13 +13,14 @@ These controls use LeviLamina keyboard events. They do not consume keys or edit 
 
 ## Files
 
-Grab stays in `block-debris.json` under `input.grabKeyCode`. The two shortcuts use optional `controls.json` in the same directory. The following values are the defaults.
+Grab stays in `block-debris.json` under `input.grabKeyCode`. The other shortcuts use optional `controls.json` in the same directory. The following values are the defaults.
 
 ```json
 {
     "version": 1,
     "physicsMenuKeyCode": 118,
-    "debugOverlayKeyCode": 0
+    "debugOverlayKeyCode": 0,
+    "guiPhysicsKeyCode": 117
 }
 ```
 
@@ -28,7 +30,7 @@ Zero means unbound. Escape is reserved. Existing grab keys have priority over co
 
 The HUD shows elapsed CPU-side time in milliseconds for the client effects tick, with selected sections for weather, block debris, liquids and smoke. The total includes other work. The first tick gives an initial reading, then the panel refreshes every ten ticks using the mean of that group. Counts show live debris bodies and weather particles at the latest sample. Grab indicates an active attachment. Hiding the HUD also hides the panel. No GPU or frame-time measurements are included.
 
-Both supplied v190b Fabric and Forge 26.4 registries and the Fabric profile use F7 for configuration and leave grabbing and debug unassigned. The Java debug display has different stages and includes renderer-specific measurements. The native client exposes no GUI physics shortcut or global physics toggle. GUI physics has no active screen integration and several systems need startup hooks.
+The v190b Fabric and Forge 26.4 registries and the Fabric profile use F7 for configuration, F6 for menu physics and leave grabbing and debug unassigned. The Java debug display has different stages and includes renderer-specific measurements. See [Menu physics](GuiPhysics.md) for supported screens.
 
 ## Verification
 

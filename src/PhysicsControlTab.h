@@ -23,6 +23,7 @@ struct Tab {
         visible[Grab]=grabAvailable() && settings.originals.contains(blockFile);
         visible[Menu]=profile.editable && keysAvailable() && menuAvailable();
         visible[Debug]=profile.editable && keysAvailable() && hudAvailable();
+        visible[Gui]=profile.editable && keysAvailable() && guiAvailable();
     }
     void save() {
         if(!store || profile.saved.code==profile.draft.code) return;
@@ -44,8 +45,10 @@ struct Tab {
         auto& tab=*static_cast<Tab*>(p);
         std::lock_guard lock(*tab.guard);
         auto& keys=tab.profile.draft;
-        for(auto action:{Grab,Debug,Menu}) if(tab.visible[action]) keys.choose(action,0);
+        for(auto action:{Grab,Debug,Menu,Gui}) if(tab.visible[action]) keys.choose(action,0);
         if(tab.visible[Menu]) keys.choose(Menu,menuDefault);
+        if(tab.visible[Gui]) keys.choose(Gui,guiDefault);
+        resetGui();
         setDebug(false);
     }
     bool add(menu::Api const& api) {
@@ -61,6 +64,7 @@ struct Tab {
         bind(Grab,"grabKeyCode","Grab debris","Hold while aiming at a loose block fragment. Release to drop it.");
         bind(Menu,menuKey,"Open physics settings","Open this ModMenuBE screen during gameplay.");
         bind(Debug,debugKey,"Toggle debug overlay","Show or hide the client effects timings and counts.");
+        bind(Gui,guiKey,"Menu physics","Press while paused to move the buttons. Press again to return them to their original positions.");
         if(hudAvailable()) require(api.addBool(modId,"physicsDebug","Show debug overlay",
             "This session only. Measures CPU time in the client effects tick.",
             [](void*){return int(debugEnabled());},[](void*,int value){setDebug(value!=0);},nullptr),"debug display");

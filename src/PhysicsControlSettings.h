@@ -12,6 +12,7 @@ inline constexpr char fileName[]="controls.json";
 inline constexpr char blockFile[]="block-debris.json";
 inline constexpr char menuKey[]="physicsMenuKeyCode";
 inline constexpr char debugKey[]="debugOverlayKeyCode";
+inline constexpr char guiKey[]="guiPhysicsKeyCode";
 
 struct Profile {
     Keys saved,draft;
@@ -40,10 +41,12 @@ struct Profile {
                 int const menu=code(menuKey,debug==menuDefault?0:saved.code[Menu]);
                 saved.code[Menu]=menu && menu!=grab?menu:0;
                 saved.code[Debug]=debug!=grab && debug!=menu?debug:0;
+                saved.code[Gui]=0;
+                saved.choose(Gui,code(guiKey,guiDefault));
             }
             draft=saved;editable=true;
         } catch(std::exception const& e) {
-            saved.code[Menu]=saved.code[Debug]=0;
+            saved.code[Menu]=saved.code[Debug]=saved.code[Gui]=0;
             draft=saved;
             report(fileName,e.what());
         }
@@ -71,13 +74,15 @@ struct Profile {
         // Make an implicit shortcut suppressed by a grab conflict stay unbound
         // after the grab key moves, including on the next game start.
         if(editable && (saved.code[Menu]!=draft.code[Menu] || saved.code[Debug]!=draft.code[Debug] ||
-                        (changedGrab && (!original.empty() || draft.code[Menu]!=menuDefault)))) {
+                        saved.code[Gui]!=draft.code[Gui] ||
+                        (changedGrab && (!original.empty() || draft.code[Menu]!=menuDefault || draft.code[Gui]!=guiDefault)))) {
             try {
                 auto const file=store.directory/fileName;
                 auto data=original.empty()?Json::object():Json::parse(original);
                 data["version"]=1;
                 data[menuKey]=draft.code[Menu];
                 data[debugKey]=draft.code[Debug];
+                data[guiKey]=draft.code[Gui];
                 auto updated=data.dump(4)+"\n";
                 require(updated.size()<=65536,"file too large");
                 if(!original.empty()) menu::replaceFile(file,original,updated);
@@ -107,6 +112,7 @@ struct Profile {
                 original=std::move(updated);
                 saved.code[Menu]=draft.code[Menu];
                 saved.code[Debug]=draft.code[Debug];
+                saved.code[Gui]=draft.code[Gui];
             } catch(std::exception const& e) {report(fileName,e.what());}
         }
     }
@@ -114,7 +120,7 @@ struct Profile {
         auto result=saved;
         // An external edit can prevent a coordinated save. In that case the
         // established grab mapping takes priority over either shortcut.
-        for(auto action:{Menu,Debug}) if(result.code[action]==result.code[Grab]) result.code[action]=0;
+        for(auto action:{Menu,Debug,Gui}) if(result.code[action]==result.code[Grab]) result.code[action]=0;
         return result;
     }
 };
