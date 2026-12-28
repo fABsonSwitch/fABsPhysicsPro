@@ -18,10 +18,14 @@ int main() {
         assert(same(effectView(state,observer,camera),camera));
         auto const old=effectView(state,observer,{});
         assert(mode==PLAYBACK_CAMERA_FREECAM?same(old,observer):!old);
-        // Editor playback and live play are unchanged.
+        // The editor free camera follows it too. Live play is unchanged.
         auto editor=state;editor.flags=PLAYBACK_STATE_REPLAY_ACTIVE;
         auto const view=effectView(editor,observer,camera);
-        assert(mode==PLAYBACK_CAMERA_FREECAM?same(view,observer):!view);
+        assert(mode==PLAYBACK_CAMERA_FREECAM?same(view,camera):!view);
+        assert(useDrawnView(editor)==(mode==PLAYBACK_CAMERA_FREECAM));
+        assert(mode==PLAYBACK_CAMERA_FREECAM?same(effectView(editor,observer,{}),observer):!effectView(editor,observer,{}));
+        editor.flags|=PLAYBACK_STATE_REPLAY_PAUSED;
+        assert(useDrawnView(editor)==(mode==PLAYBACK_CAMERA_FREECAM));
         editor.flags=PLAYBACK_STATE_NONE;assert(!effectView(editor,observer,camera));
         editor.flags=PLAYBACK_STATE_EXPORTING;assert(!effectView(editor,observer,camera));
     }
@@ -49,5 +53,9 @@ int main() {
     smoke::Settings const settings;
     auto owns=[&](ViewPoint p){return smoke::ownsCampfire(smoke::Kind::Campfire,{10,69,10},{p.x,p.y,p.z},settings,false);};
     assert(!owns(observer) && owns(camera));
-    std::puts("Export viewpoint, expiry, unchanged editor rules and range gates passed");
+    state.cameraMode=PLAYBACK_CAMERA_FREECAM;
+    state.flags=PLAYBACK_STATE_REPLAY_ACTIVE;
+    auto eye=effectView(state,observer,camera);
+    assert(eye && owns(*eye) && spawned(*eye));
+    std::puts("Editor and export viewpoints, expiry and range gates passed");
 }

@@ -35,13 +35,16 @@ public:
     void reset() {std::lock_guard lock(mutex);level=0;}
 };
 
-// An export can apply its camera only while drawing, so the tick may see the
-// observer instead. Prefer the camera that was drawn. Editor playback and
-// live play keep their existing rules.
+// Playback may apply the camera only during drawing. The tick can still
+// see the observer after an export, even in the editor's free camera.
+inline bool useDrawnView(PlaybackState const& state) {
+    return (state.flags&PLAYBACK_STATE_REPLAY_ACTIVE) &&
+           ((state.flags&PLAYBACK_STATE_EXPORTING) || state.cameraMode==PLAYBACK_CAMERA_FREECAM);
+}
+
 inline std::optional<ViewPoint> effectView(PlaybackState const& state,ViewPoint client,
                                            std::optional<ViewPoint> const& drawn) {
-    if(!(state.flags&PLAYBACK_STATE_REPLAY_ACTIVE)) return {};
-    if((state.flags&PLAYBACK_STATE_EXPORTING) && drawn) return drawn;
+    if(useDrawnView(state) && drawn) return drawn;
     if(freeView(state,client.x,client.y,client.z)) return client;
     return {};
 }
