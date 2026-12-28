@@ -1,4 +1,5 @@
 #pragma once
+#include "client/ClientPhysics.h"
 #include "BlockDebris.h"
 #include "client/Vegetation.h"
 #include "client/CameraWater.h"
@@ -32,6 +33,7 @@ struct Queue {
     std::vector<Pending> events;
     unsigned dropped{};
     void changed(ll::event::BlockChangedEvent const& e) {
+        if(controls::paused()) return;
         if(e.layer()!=0 || !e.newBlock().isAir() || e.previousBlock().isAir()) return;
         auto& region=e.blockSource();
         auto const& block=e.previousBlock();

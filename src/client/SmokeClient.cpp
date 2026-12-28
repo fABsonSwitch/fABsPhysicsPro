@@ -1,3 +1,4 @@
+#include "client/ClientPhysics.h"
 #include "client/SmokeClient.h"
 #include "client/FireClient.h"
 #include "Smoke.h"
@@ -72,6 +73,7 @@ bool remember(uintptr_t key,Vec pos,bool other,bool localLargeSmoke=false) {
 LL_TYPE_INSTANCE_HOOK(SmokeNotice,ll::memory::HookPriority::Low,Level,&Level::$addParticle,::Particle*,
     ParticleType id,Vec3 const& pos,Vec3 const& dir,int data,CompoundTag const* tag,bool global) {
     bool const isCamp=id==ParticleType::CampfireSmoke || id==ParticleType::CampfireSmokeTall;
+    if(controls::paused()) return origin(id,pos,dir,data,tag,global);
     if(isCamp || id==ParticleType::LargeSmoke) {
         auto const key=reinterpret_cast<uintptr_t>(this);
         Vec const point{pos.x,pos.y,pos.z};

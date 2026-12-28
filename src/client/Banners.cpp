@@ -1,3 +1,4 @@
+#include "client/ClientPhysics.h"
 #include "Wearables.h"
 #include "Banners.h"
 #include "Performance.h"
@@ -150,7 +151,7 @@ LL_TYPE_INSTANCE_HOOK(FlagPass,ll::memory::HookPriority::Normal,BlockActorRender
     static_cast<Dispatch>(&BlockActorRenderDispatcher::render),void,BaseActorRenderContext& ctx,BlockSource& source,
     IVanillaRenderBlockActorComponent& component,Block const& block,Vec3 const& renderPos,BlockPos const& pos,bool alpha,
     mce::MaterialPtr const& mat,mce::ClientTexture const* tex,int breaking,std::optional<dragon::RenderMetadata> metadata) {
-    if(enabled && !alpha && !tex && breaking<=0 && component.getBlockActorType()==BlockActorType::Banner &&
+    if(enabled && !controls::paused() && !alpha && !tex && breaking<=0 && component.getBlockActorType()==BlockActorType::Banner &&
        (!metadata || !metadata->mIsItem)) {
         Batch batch;
         if(prepare(source,component,block,pos,ctx.mFrameAlpha,batch)) {

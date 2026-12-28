@@ -1,4 +1,5 @@
 #include "client/PhysicsControls.h"
+#include "client/ClientPhysics.h"
 #include "GuiPhysics.h"
 #include "mc/client/gui/controls/UIControl.h"
 #include "PhysicsControlSettings.h"
@@ -259,6 +260,7 @@ bool poll(::Level& level) {
         press=shortcuts.poll(gameplay);
     }
     if(press.debug) setDebug(!debugEnabled());
+    if(press.toggle) suspended.store(!paused(),std::memory_order_release);
     if(press.menu && api && api->openMenu(menu::modId,1)) return false;
     return gameplay;
 }
@@ -273,6 +275,7 @@ void reset() {
     average={};
 }
 void start(std::filesystem::path const& directory,int grab,bool blocks) {
+    suspended=false;
     Profile settings;
     settings.open(directory,grab,[](std::string_view file,char const* why){
         ll::mod::NativeMod::current()->getLogger().warn("Skipped physics shortcuts in {} ({})",file,why);
@@ -300,6 +303,7 @@ void start(std::filesystem::path const& directory,int grab,bool blocks) {
         "Physics shortcuts available {}, debug HUD available {}",keysAvailable(),hudAvailable());
 }
 bool stop() {
+    suspended=false;
     hasGui=false;
     resetGui();
     hasBlocks=hasKeys=hasHud=ready=false;

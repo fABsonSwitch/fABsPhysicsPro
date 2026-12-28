@@ -1,3 +1,4 @@
+#include "client/ClientPhysics.h"
 #include "client/BoatRender.h"
 #include "client/WaterPick.h"
 #include "client/CameraWater.h"
@@ -131,7 +132,7 @@ void maskDraw(BaseActorRenderContext& ctx,ActorRenderData& data,Draw draw) {
     InFlight guard;
     auto* a=data.mActor;
     auto const requested=mode.load();
-    if(!active || requested==BoatRenderMode::Observe || !a || !stockHull(*a) || !a->isInWorld() ||
+    if(!active || controls::paused() || requested==BoatRenderMode::Observe || !a || !stockHull(*a) || !a->isInWorld() ||
        !a->hasRuntimeID() || !ctx.mImpl || ctx.mIsRenderingOnMap || data.mIsInUI ||
        !(ctx.mFrameAlpha>=0.f && ctx.mFrameAlpha<=1.f)) return draw();
     auto const* api=fABsPhysicsPro_GetBoatPoseApi(FPP_BOAT_POSE_ABI_V1);
@@ -178,7 +179,7 @@ LL_TYPE_INSTANCE_HOOK(
     std::shared_ptr<ActorRenderer> const& renderer,ShadowContext shadow
 ) {
     InFlight guard;
-    if(active.load() && mode.load()!=BoatRenderMode::Observe && actor.isInWorld()) {
+    if(active.load() && !controls::paused() && mode.load()!=BoatRenderMode::Observe && actor.isInWorld()) {
         auto* vehicle=actor.getVehicle();
         // Registered data-driven hulls need the same unbatched draw path as riders.
         if(!stockHull(actor) && registeredHull(actor)) vehicle=&actor;
@@ -196,7 +197,7 @@ LL_STATIC_HOOK(BoatCamera,ll::memory::HookPriority::Normal,&VanillaOffsetSystem:
     InFlight guard;
     auto eye=origin(actor,alpha);
     if(evaluatingWaterPick()) return eye;
-    if(!active.load() || mode.load()==BoatRenderMode::Observe || !actor.isInWorld() ||
+    if(!active.load() || controls::paused() || mode.load()==BoatRenderMode::Observe || !actor.isInWorld() ||
        !(alpha>=0.f && alpha<=1.f)) return eye;
     float const dy=entityLift(actor,alpha);
     if(dy!=0.f && std::isfinite(dy)) {
@@ -213,7 +214,7 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     InFlight guard;
     auto draw=[&](Vec3 const& at){origin(ctx,actor,target,at,rot,ignoreLighting);};
-    if(!active.load()) return draw(pos);
+    if(!active.load() || controls::paused()) return draw(pos);
     auto const type=actor.getEntityTypeId();
     if(stockHull(actor) && actor.isInWorld()) discoverMask(*this,actor,type==ActorType::ChestBoatRideable);
     Actor* vehicle=nullptr;

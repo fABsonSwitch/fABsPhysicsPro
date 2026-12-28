@@ -1,3 +1,4 @@
+#include "client/ClientPhysics.h"
 #include "ThrowableEffects.h"
 #include "Projectiles.h"
 #include "BlockDebrisConfig.h"
@@ -57,7 +58,7 @@ std::optional<Kind> kindOf(ActorType type) {
 // update. Cache the collision point, without changing the gameplay callback.
 LL_TYPE_INSTANCE_HOOK(ImpactEvent,ll::memory::HookPriority::Normal,ProjectileComponent,
     &ProjectileComponent::onHit,void,Actor& actor,HitResult const& hit) {
-    if(enabled && hit && actor.hasRuntimeID()) {
+    if(enabled && !controls::paused() && hit && actor.hasRuntimeID()) {
         if(auto kind=kindOf(actor.getEntityTypeId())) {
             auto const id=uint64_t(actor.getRuntimeID().rawID);
             auto const& v=actor.getPosDelta();

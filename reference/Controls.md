@@ -8,6 +8,7 @@ Open **ModMenuBE → fABs’ Physics Pro → Controls**. Choose **Unbound** befo
 | Menu physics | F6 | While paused, let the menu buttons move. Press again to return them to the original layout. |
 | Grab debris | Unbound | Hold while aiming at a loose physical block fragment. Release to drop. Changing the key releases the current grip. |
 | Toggle debug overlay | Unbound | Toggles the session display once per press. |
+| Toggle client physics | Unbound | Clears local effects. Press again to resume with your saved settings. Server rules and menu physics stay active. Independently loaded shaders may keep animating water. |
 
 These controls use LeviLamina keyboard events. They do not consume keys or edit Minecraft’s settings. Choose keys that other mods and Minecraft leave free. The picker prevents duplicates within this tab and keeps existing custom Windows virtual key codes. It omits F8 from the standard list. Mouse buttons, controllers, chords and the Minecraft controls screen are outside this implementation.
 
@@ -20,7 +21,8 @@ Grab stays in `block-debris.json` under `input.grabKeyCode`. The other shortcuts
     "version": 1,
     "physicsMenuKeyCode": 118,
     "debugOverlayKeyCode": 0,
-    "guiPhysicsKeyCode": 117
+    "guiPhysicsKeyCode": 117,
+    "togglePhysicsKeyCode": 0
 }
 ```
 

@@ -1,3 +1,4 @@
+#include "client/ClientPhysics.h"
 #include "ItemEffects.h"
 #include "ItemFragments.h"
 #include "BlockDebrisConfig.h"
@@ -50,7 +51,7 @@ float unit(){return float(rng.unit());}
 
 LL_TYPE_INSTANCE_HOOK(HeldItem,ll::memory::HookPriority::Normal,ItemInHandRenderer,&ItemInHandRenderer::renderItem,void,
     BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,bool json,ItemContextFlags flags,bool asIs,bool main) {
-    if(enabled && (unsigned(flags)&unsigned(ItemContextFlags::FirstPersonPass)) && actor.isLocalPlayer() && !item.isNull()) {
+    if(enabled && !controls::paused() && (unsigned(flags)&unsigned(ItemContextFlags::FirstPersonPass)) && actor.isLocalPlayer() && !item.isNull()) {
         auto& stack=ctx.mScreenContext.camera.worldMatrixStack.get();
         if(!stack.stack->empty()) {
             std::lock_guard lock(guard);
@@ -62,7 +63,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem,ll::memory::HookPriority::Normal,ItemInHandRender
     origin(ctx,actor,item,json,flags,asIs,main);
 }
 bool local(Actor const* actor) {
-    return enabled && actor && actor->hasRuntimeID() && playerId && uint64_t(actor->getRuntimeID().rawID)==playerId;
+    return enabled && !controls::paused() && actor && actor->hasRuntimeID() && playerId && uint64_t(actor->getRuntimeID().rawID)==playerId;
 }
 void enqueue(std::string name,Hand hand) {
     std::lock_guard lock(guard);

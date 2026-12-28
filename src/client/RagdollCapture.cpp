@@ -1,3 +1,4 @@
+#include "client/ClientPhysics.h"
 #include "RagdollCapture.h"
 #include <unordered_map>
 #include "RagdollRoles.h"
@@ -366,7 +367,7 @@ LL_TYPE_INSTANCE_HOOK(
     Capture,ll::memory::HookPriority::Normal,DataDrivenRendererV2,&DataDrivenRendererV2::generateFrame,uint,
     GameplayRelatedRenderData const& data
 ) {
-    if(!enabled || !data.mContext) return origin(data);
+    if(!enabled || controls::paused() || !data.mContext) return origin(data);
     struct Frame {Frame(){++busy;}~Frame(){--busy;}} frame;
     std::array<Request,16> requests{};
     std::array<Request,64> burning{};

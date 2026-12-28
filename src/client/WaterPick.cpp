@@ -1,3 +1,4 @@
+#include "client/ClientPhysics.h"
 #include "client/WaterPick.h"
 #include "client/CameraWater.h"
 #ifdef LL_PLAT_C
@@ -105,7 +106,7 @@ LL_TYPE_INSTANCE_HOOK(
     InFlight guard;
     Scope scope;
     auto call=[&]{origin(client,alpha,camera,player,picking,solid,liquid);};
-    if(!active.load()) return call();
+    if(!active.load() || controls::paused()) return call();
     auto const owner=ll::service::getClientInstance();
     if(!owner || static_cast<IClientInstance const*>(&*owner)!=&client) return call();
     if(client.getHitDetectSystem()!=this) return call();

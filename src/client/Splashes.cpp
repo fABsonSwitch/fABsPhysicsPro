@@ -14,6 +14,9 @@
 #include "client/Fishing.h"
 #include "client/PhysicsMenu.h"
 #include "client/PhysicsControls.h"
+#include "client/ClientPhysics.h"
+#include "mc/client/renderer/chunks/RenderChunkCoordinator.h"
+#include "mc/client/renderer/game/LevelRenderer.h"
 #include "PerformanceConfig.h"
 #include "LiveSettings.h"
 #include "client/BlockDebrisClient.h"
@@ -330,10 +333,17 @@ void movementRipples(Actor& actor, bool boat, bool airborne, Vector const* recov
     weatherScene.movement(pos,previous,v,box.max.x-box.min.x,boat);
 }
 
+void clearSceneLocked();
 void onTick(ll::event::ClientLevelTickEvent& event) {
     std::lock_guard lock(sceneGuard);
+    bool const wasPaused=controls::paused();
     bool const gameplay=controls::poll(event.level());
     controls::Tick timings;
+    bool const paused=controls::paused();
+    if(paused!=wasPaused) {
+        if(paused) clearSceneLocked();
+        ll::mod::NativeMod::current()->getLogger().info("Client physics enabled {}",!paused);
+    }
     if(logViews) viewSample.poll();
     menu::Changes changes;
     if(menu::take(changes)) {
@@ -353,6 +363,18 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             changes.dirty.count(),now.fishingLineLength,now.clothSmoothShading,settings.snow.snowTrackDistance);
     }
     auto& level = event.level();
+    if(paused!=wasPaused && settings.renderSnow && settings.snow.snowPhysics) {
+        // Snow surfaces are baked into chunk meshes. Queue a non-immediate
+        // refresh only on a toggle, never on each tick of the suspended state.
+        auto client=ll::service::getClientInstance();
+        auto* renderer=client?client->getLevelRenderer():nullptr;
+        if(auto* eye=cameraActor(level); renderer && eye) {
+            if(!paused) updateSnowRenderer(&eye->getDimension(),vector(eye->getEyePos()));
+            if(auto coordinator=renderer->getRenderChunkCoordinator(eye->getDimension().getDimensionId()))
+                coordinator->_setAllDirty(false,false);
+        }
+    }
+    if(paused) return;
     bool const custom = hasCustomBoats();
     bool const particlesEnabled = settings.oceanParticles && settings.oceanPhysics;
     bool const snowEnabled=settings.snow.snowPhysics && settings.snow.snowTracks;
@@ -724,9 +746,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     else { ocean = {}; oceanWind={}; clearPoses(); clearWaterCamera(); }
 }
 
-void resetScene() {
-    std::lock_guard lock(sceneGuard);
-    controls::reset();
+void clearSceneLocked() {
     viewSample={};
     fishing::reset();
     leads::reset();
@@ -890,6 +910,11 @@ void resetScene() {
     ocean = {};
     clearWaterCamera();
     clearPoses();
+}
+void resetScene() {
+    std::lock_guard lock(sceneGuard);
+    controls::reset();
+    clearSceneLocked();
 }
 }
 

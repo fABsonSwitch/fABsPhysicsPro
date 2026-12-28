@@ -1,3 +1,4 @@
+#include "client/ClientPhysics.h"
 #include "client/LiquidRuntime.h"
 #include "client/LiquidClient.h"
 #include "BlockDebrisRules.h"
@@ -41,7 +42,7 @@ double elapsedMs(Clock::time_point a,Clock::time_point b) {
 }
 
 void markUse(Player& player,ClientUse::Path path,std::optional<Hit> hit={}) {
-    if(!player.isSneaking() || player.isSpectator()) return;
+    if(controls::paused() || !player.isSneaking() || player.isSpectator()) return;
     auto client=ll::service::getClientInstance();
     auto* local=client?client->getLocalPlayer():nullptr;
     if(local && local==&player && client->isInGameInputEnabled() && ClientSimulation::holdsStick(*local))
@@ -111,7 +112,7 @@ bool start(Settings const& cfg) {
     if(!click && capture) {
         click=ll::event::EventBus::getInstance().emplaceListener<ll::event::MouseInputEvent>(
             [button=cfg.quickUseMouseButton](ll::event::MouseInputEvent& event) {
-                if(event.actionButtonId()!=button) return;
+                if(controls::paused() || event.actionButtonId()!=button) return;
                 useInput.event(event.buttonData(),event.isCancelled());
             },ll::event::EventPriority::Lowest);
     }

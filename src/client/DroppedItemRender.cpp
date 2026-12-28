@@ -1,4 +1,5 @@
 #include "DroppedItem.h"
+#include "client/ClientPhysics.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/client/gui/screens/ScreenContext.h"
@@ -34,7 +35,7 @@ LL_TYPE_INSTANCE_HOOK(Outer,ll::memory::HookPriority::Normal,ItemRenderer,&ItemR
     void,BaseActorRenderContext& ctx,ActorRenderData& data) {
     struct Restore {ActorRenderData* previous;~Restore(){current=previous;}} restore{current};
     ++calls;
-    current=data.mIsInUI || ctx.mIsRenderingOnMap ? nullptr:&data;
+    current=data.mIsInUI || ctx.mIsRenderingOnMap || controls::paused() ? nullptr:&data;
     origin(ctx,data);
 }
 LL_TYPE_INSTANCE_HOOK(Group,ll::memory::HookPriority::Normal,ItemRenderer,&ItemRenderer::_renderItemGroup,

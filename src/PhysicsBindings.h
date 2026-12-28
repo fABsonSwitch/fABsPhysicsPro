@@ -10,7 +10,7 @@
 namespace physics_pro::controls {
 inline constexpr int menuDefault=0x76; // Windows VK_F7
 inline constexpr int guiDefault=0x75; // Windows VK_F6
-enum Action : size_t { Grab,Menu,Debug,Gui,Count };
+enum Action : size_t { Grab,Menu,Debug,Gui,Toggle,Count };
 struct Keys {
     std::array<int,Count> code{0,menuDefault,0,guiDefault};
     Keys()=default;
@@ -79,16 +79,16 @@ struct Shortcuts {
     void event(int key,bool down,bool cancelled) {
         if(!key) return;
         if(key==debris::grab::escapeCode && down) {pending={};armed=false;return;}
-        for(auto action:{Menu,Debug}) if(keys.code[action]==key) {
+        for(auto action:{Menu,Debug,Toggle}) if(keys.code[action]==key) {
             if(cancelled) pending[action]=false;
             else if(down && !held[action] && armed) pending[action]=true;
             held[action]=down;
         }
     }
-    struct Press {bool menu{},debug{};};
+    struct Press {bool menu{},debug{},toggle{};};
     Press poll(bool gameplay) {
         Press out;
-        if(gameplay && armed) out={pending[Menu],pending[Debug]};
+        if(gameplay && armed) out={pending[Menu],pending[Debug],pending[Toggle]};
         armed=gameplay && !out.menu;
         pending={};
         return out;
