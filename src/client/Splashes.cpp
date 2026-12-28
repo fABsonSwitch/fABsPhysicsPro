@@ -349,7 +349,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         liquid::setVolume(settings.liquidSettings.liquidComputeSoundVolume);
         if(blocksActive && settings.blocks)settings.blocks->apply(blocksClient.world.config);
         ll::mod::NativeMod::current()->getLogger().info(
-            "Applied {} live settings. Fishing line {} blocks, smooth banners {}, snow track range {}",
+            "Applied {} live settings. Fishing line {} blocks, smooth cloth {}, snow track range {}",
             changes.dirty.count(),now.fishingLineLength,now.clothSmoothShading,settings.snow.snowTrackDistance);
     }
     auto& level = event.level();
@@ -519,7 +519,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     if(plants && !plantTick) vegetation::reset();
     if(smoke::active() && !smokeTick) smoke::reset();
     banners::tick(level,dimensionHere,settings.weather,field,settings.performanceLimits.activeBanners);
-    wearables::tick(level,dimensionHere,settings.weather,field);
+    wearables::tick(level,dimensionHere,settings.weather,field,settings.fabric.clothSmoothShading);
     throwable::tick(level,dimensionHere,actors);
     if (!scan) {
         publishBlocks();

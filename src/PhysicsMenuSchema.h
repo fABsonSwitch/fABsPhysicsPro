@@ -128,7 +128,7 @@ inline constexpr Option options[]={
     {"Cloth","cloth.json","/capePhysics","Cape physics",toggle(true)},
     {"Cloth","cloth.json","/bannerPhysics","Banner physics",toggle(true)},
     {"Cloth","cloth.json","/bannerPhysicsRange","Banner range (blocks)",slider(48,0,512,1)},
-    {"Cloth","cloth.json","/clothSmoothShading","Smooth banner shading",toggle(false)},
+    {"Cloth","cloth.json","/clothSmoothShading","Smooth cloth shading",toggle(false)},
     {"Cloth","cloth.json","/leashPhysics","Leash physics",toggle(true)},
     {"Cloth","cloth.json","/leashLength","Leash length (blocks)",slider(3,.1,30,.1)},
     {"Cloth","cloth.json","/fishingRodPhysics","Fishing line physics",toggle(true)},

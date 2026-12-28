@@ -316,7 +316,7 @@ void applyAssignments(a::Book next) {
 }
 void reset(){std::lock_guard lock(guard);clear();}
 uintptr_t levelKey(){return visible.load();}
-void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDomain& field) {
+void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDomain& field,bool smoothShading) {
     if(!enabled)return;
     auto client=ll::service::getClientInstance();
     auto* local=client?client->getLocalPlayer():nullptr;
@@ -324,6 +324,9 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
     auto const key=reinterpret_cast<uintptr_t>(&level);
     if(!dimension || !local || world!=key || dimensionKey!=dimension)clear();
     if(!dimension || !local)return;
+    // The same live shading option applies to banners, capes and simulated
+    // outfit layers. Switching normals does not restart the cloth solver.
+    smooth=smoothShading;
     ++stats.ticks;
     world=key;dimensionKey=dimension;
     if(localId.empty() && !catalog.empty() && local->getUuid()) localId=local->getUuid().asString();
@@ -562,7 +565,7 @@ bool start() {
             if(!builtin.mesh.cloth)return false;
             pieces.emplace("",std::move(builtin));
         }
-        settings={};smooth=config.value("smooth",false);
+        settings={};
         settings.forceArmor=config.value("forceArmor",false);
         settings.range=config.value("range",48.);
         if(!(settings.range>=0. && settings.range<=128.))return false;

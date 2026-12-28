@@ -158,7 +158,45 @@ static void wading() {
     std::printf("Hem height above the feet: %.2f in air, %.2f with the underwater setting\n",hem[0],hem[1]);
     CHECK(hem[1]-hem[0]>.3);
 }
+// A shading change on a running cape must not move the simulated cloth.
+static void crosswind() {
+    auto const cape=skinCapePattern();
+    auto body=playerBody({},0);
+    Simulation still,wind;
+    CHECK(still.initialize(cape,body) && wind.initialize(cape,body));
+    for(int tick=1;tick<=60;++tick) {
+        auto next=playerBody({0,0,tick*.15},0);
+        auto parts=rig(body,next,35*std::sin(.5*tick),java);
+        Frame frame{next,parts};
+        frame.localPlayer=true;
+        CHECK(still.step(frame));
+        frame.windDirection={1,0,0};
+        frame.windStrength=.7f;
+        CHECK(wind.step(frame));
+        body=next;
+    }
+    auto const hem=cape->nodes().size()-6;
+    double const drift=wind.position(hem)->x-still.position(hem)->x;
+    CHECK(drift>.01);
+    for(size_t i=0;i<11;++i)
+        CHECK((*wind.position(i)-body.apply(cape->nodes()[i].position)).sq()<1e-12);
+    std::vector<mesh::Vertex> flat;
+    CHECK(wind.draw(.5,[&](auto const& tri,Vec,double){
+        for(auto const& v:tri.vertices)flat.push_back(v);
+    },false));
+    size_t index=0,changed=0;
+    CHECK(wind.draw(.5,[&](auto const& tri,Vec,double){
+        for(auto const& v:tri.vertices) {
+            auto const& before=flat.at(index++);
+            CHECK((before.position-v.position).sq()==0.);
+            changed+=(before.normal-v.normal).sq()>1.e-9;
+        }
+    },true));
+    CHECK(index==960 && changed>0);
+    std::printf("Crosswind hem displacement %.3f, changed normals %zu of %zu\n",drift,changed,index);
+}
 int main() {
+    crosswind();
     boxes();
     falls();
     armour();

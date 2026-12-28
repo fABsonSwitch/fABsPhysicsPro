@@ -12,7 +12,7 @@ void colliders(::Player& player,debris::Vec feet,std::vector<cloth::Collider>& o
 bool start();
 bool stop();
 void reset();
-void tick(::Level&,::Dimension*,WeatherConfig const&,WindDomain&);
+void tick(::Level&,::Dimension*,WeatherConfig const&,WindDomain&,bool smoothShading);
 uintptr_t levelKey();
 void render(::Level& level,debris::Vec camera,double partial,void* context,ragdoll::native::Submit draw);
 }
