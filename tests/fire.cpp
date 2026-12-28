@@ -168,6 +168,18 @@ int main() {
     actor[0].soul=true;
     for(int i=0;i<6;++i) world.tick({},actor,air,false,clear);
     assert(!world.particles().empty() && world.particles().front().soul);
+    auto fragment=world.particles().front();
+    fragment.type=Type::Flame;
+    fragment.priorAge=fragment.age=fragment.life*.2f;
+    auto cyan=appearance(fragment,world.settings,1);
+    fragment.soul=false;
+    auto hot=appearance(fragment,world.settings,1);
+    assert(cyan.color.z>cyan.color.x && hot.color.x>hot.color.z && hot.color.y>.9);
+    assert(hot.alpha==cyan.alpha && hot.alpha>0);
+    fragment.owner.kind=Kind::BurningActor;
+    assert(appearance(fragment,world.settings,1).alpha==hot.alpha);
+    fragment.priorAge=fragment.age=fragment.life*.95f;
+    assert(appearance(fragment,world.settings,1).color.z<hot.color.z);
     world.clear();
     world.settings.firePhysicsRigidBodiesV2=false;
     for(int i=0;i<6;++i) world.tick({},actor,air,false,clear);

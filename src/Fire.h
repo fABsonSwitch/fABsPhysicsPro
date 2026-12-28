@@ -260,17 +260,27 @@ inline FrameSprite appearance(Particle const& p,Settings const& cfg,double parti
     if(isFlame) {
         alpha=std::clamp(alpha*(.78+.27*p.fuel),0.,1.);
         alpha=std::pow(1.-std::pow(1.-alpha*.135,12.),double(cfg.fireOpacityPower))*.31;
-        if(p.owner.kind==Kind::BurningActor) alpha*=actorCoverage(p.seed);
+        // A pile of fragments can overlap just like the cubes on a living
+        // actor. Keep distinct cores in the alpha pass instead of creating
+        // a solid orange wall. The solver still advances every particle.
+        if(p.actor) alpha*=actorCoverage(p.seed);
     }
     // v190b scales mob dimensions by 1.31 but uploads pivotY unchanged.
     if(p.type==Type::Long) point.y+=.375*cfg.fireParticleScale;
     double const heat=std::clamp(1.-ratio+.18*p.noise,0.,1.);
     Vec color=p.soul?Vec{.05+.12*heat,.8,1.}:Vec{1.,.14+.42*heat,.012+.11*heat*heat};
+    if(isFlame && p.actor && !p.soul) {
+        // Bring the hot core up before tone mapping. At the end of the
+        // particle lifetime the cooler outer ramp takes over.
+        double const ramp=std::clamp((heat-.22)/.70,0.,1.);
+        double const core=ramp*ramp*(3.-2.*ramp);
+        color={1.,color.y+(.93-color.y)*core,color.z+(.82-color.z)*core};
+    }
     if(p.type==Type::Ember) {
         double const hot=p.noise*p.noise*p.noise;
         color={1.,(120+125*hot)/255.,hot};
     }
-    double const gain=cfg.fireEmissionPower*(isFlame?.57:.85)*(.55+.45*heat);
+    double const gain=cfg.fireEmissionPower*(isFlame?(p.actor && !p.soul?2.:.57):.85)*(.55+.45*heat);
     color={tone(color.x*gain),tone(color.y*gain),tone(color.z*gain)};
     unsigned const tile=isFlame?(unsigned(p.phase+35.*age)&63u):(p.type==Type::Ember?65u:64u);
     return {point,color,p.width*scale,p.height*scale,p.type==Type::Ember?alpha:std::min(.999,alpha),tile};
