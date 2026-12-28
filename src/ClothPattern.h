@@ -31,6 +31,18 @@ inline Pose playerBody(Vec feet,double yawDegrees) {
     double const angle=yawDegrees*(std::numbers::pi/360.);
     return {feet+Vec{0,1.501f*scale,0},{{std::cos(angle),0,std::sin(angle)},0},{scale,scale,scale}};
 }
+// The renderer pitches the entire model around the feet after animation.
+// Its angle is in degrees even during the first fraction of a glide.
+inline Rotation glidePitch(double bodyYawRadians,double rendererDegrees) {
+    double const half=-rendererDegrees*std::numbers::pi/360.;
+    double const k=std::sin(half);
+    return {{std::cos(bodyYawRadians)*k,0.,std::sin(bodyYawRadians)*k},std::cos(half)};
+}
+inline Pose rotateAttachment(Pose pose,Vec feet,Rotation turn) {
+    pose.origin=feet+turn.apply(pose.origin-feet);
+    pose.rotation=ragdoll::dynamics::product(turn,pose.rotation);
+    return pose;
+}
 inline Pose interpolate(Pose const& a,Pose const& b,double t) {
     auto const& l=a.rotation;
     auto r=b.rotation;

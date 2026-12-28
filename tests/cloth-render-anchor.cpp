@@ -209,7 +209,26 @@ static void sides() {
     }
 }
 
+static void glide() {
+    Vec const feet{625.5,156.75,-3551.5};
+    auto const upright=c::playerBody(feet,0.);
+    auto const height=upright.origin.y-feet.y;
+    auto const level=c::rotateAttachment(upright,feet,c::glidePitch(0.,-90.));
+    CHECK(near(level.origin,feet+Vec{0,0,height}));
+    CHECK(near(level.apply({0,.75,.125}),feet+Vec{0,.125*size,height-.75*size}));
+    auto const left=c::rotateAttachment(c::playerBody(feet,90.),feet,c::glidePitch(std::numbers::pi/2.,-90.));
+    CHECK(near(left.origin,feet+Vec{-height,0,0}));
+    for(double angle:{0.,-1.690,-15.524,-76.004,-97.998,-121.998}) {
+        auto const pose=c::rotateAttachment(upright,feet,c::glidePitch(0.,angle));
+        auto const radians=-angle*std::numbers::pi/180.;
+        CHECK(pose.valid());
+        CHECK(near(pose.origin,feet+Vec{0,height*std::cos(radians),height*std::sin(radians)}));
+        CHECK(near(pose.local(pose.apply({.5,.25,.125})),{.5,.25,.125}));
+    }
+}
+
 int main() {
+    glide();
     poses();
     attachment();
     texture();

@@ -366,6 +366,11 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
         if(best==2)break;
     }
     if(!active)return out;
+    std::optional<Rotation> glide;
+    if(player.isGliding()) {
+        auto const angles=ActorRenderData::getDamageOrGlidingXYRotation(player,partial,false);
+        if(angles && std::isfinite(angles->first)) glide=glidePitch(yaw,angles->first);
+    }
     for(auto const& [index,bones]:rigs) {
         if(index!=*active)continue;
         for(auto const& b:bones) {
@@ -380,6 +385,7 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
             if(!(sizes.x>.01 && sizes.y>.01 && sizes.z>.01))continue;
             auto q=glm::normalize(glm::quat_cast(glm::dmat3(x/sizes.x,y/sizes.y,z/sizes.z)));
             Pose pose{feet+Vec{o.x,24.+o.y,o.z}*(scale/16.),{{q.x,q.y,q.z},q.w},sizes*scale};
+            if(glide) pose=rotateAttachment(pose,feet,*glide);
             Box const bounds=playerBox(name);
             if(pose.valid() && (pose.origin-feet).sq()<12. && bounds.valid())out.try_emplace(std::string(name),Part{pose,bounds});
         }
