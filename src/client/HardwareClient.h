@@ -290,9 +290,10 @@ public:
         for(auto& [k,v]:leaves) v.retire(world);
         leaves.clear();signs.clear();seen.clear();loose.clear();
     }
-    template<class World> void discover(World& world,BlockSource& source,Cell p,Block const& block) {
-        auto const* rule=match(world.rules,block);
-        if(!rule) return;
+    static db::Rule const* classify(db::Catalog const& rules,Block const& block) {
+        return match(rules,block);
+    }
+    template<class World> void discover(World& world,BlockSource& source,Cell p,Block const& block,db::Rule const* rule) {
         bool const door=rule->type==db::Type::Door;
         if(door && (p.y+1>=source.getMaxHeight() || block.getState<bool>(VanillaStates::UpperBlockBit()).value_or(true))) return;
         if(rule->type==db::Type::HangingSign && (!signHook ||

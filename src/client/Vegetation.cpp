@@ -1,4 +1,5 @@
 #include "client/Vegetation.h"
+#include "BlockScanCache.h"
 #include "VegetationMesh.h"
 #include "PackBlockModel.h"
 #include "client/HardwareClient.h"
@@ -387,6 +388,11 @@ struct World {
         return other && rules.canLink(r.id,other->id);
     }
     void scan(BlockSource& source,Cell eye) {
+        db::BlockScanCache<Block,db::Rule> cache;
+        auto classify=[&](Block const& block) {
+            if(auto const* plant=lookup(block)) return plant;
+            return fixtures.classify(rules,block);
+        };
         int const low=source.getMinHeight(),high=source.getMaxHeight();
         unsigned const width=unsigned(std::ceil(rules.global().range)+8)*2+1;
         constexpr unsigned middle=145;
@@ -412,8 +418,12 @@ struct World {
             auto get=[&](int y)->Block const& {--fuel;++stats.probes;return source.getBlock({x,y,z});};
             for(int y=std::max(low,eye.y-12);y<std::min(high,eye.y+13) && fuel>0;++y) {
                 auto const& block=get(y);
-                auto const* rule=lookup(block);
-                if(!rule) {fixtures.discover(*this,source,{x,y,z},block);continue;}
+                auto const* rule=cache.find(block,classify);
+                if(!rule) continue;
+                if(rule->type!=db::Type::Vine) {
+                    fixtures.discover(*this,source,{x,y,z},block,rule);
+                    continue;
+                }
                 int bottom=y,top=y;
                 while(bottom>low && y-bottom<int(maxColumn) && linked(*rule,get(bottom-1))) --bottom;
                 while(top<high-1 && top-bottom<int(maxColumn) && linked(*rule,get(top+1))) ++top;
