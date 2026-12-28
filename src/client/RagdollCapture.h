@@ -15,7 +15,7 @@ struct Batch {
     std::vector<debris::draw::Vertex> vertices;
     bool triangulated{},tagged{},solid{};
 };
-bool start(bool breakable,float threshold,int mode,bool tagged,float intensity);
+bool start(bool breakable,float threshold,int mode,bool tagged,float intensity,bool pvp);
 bool stop();
 void tick(::Dimension* dimension,uintptr_t level);
 void reset();

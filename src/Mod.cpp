@@ -40,7 +40,7 @@ public:
     }
     bool load() {
         auto& mod=*ll::mod::NativeMod::current();
-        constexpr auto version="0.1.0-dev.181";
+        constexpr auto version="0.1.0-dev.183";
         mod.getLogger().info("fABs’ Physics Pro | Boat API v1 | {}",version);
 #ifdef LL_PLAT_C
         try {
@@ -62,6 +62,7 @@ public:
         struct Mobs {
             int version=1;
             bool ragdolls=false;
+            bool pvpServerCompatibility=false;
             bool breakable=false;
             int mobPhysicsType=-1;
             bool mobTriangleShader=false;
@@ -242,7 +243,7 @@ public:
         if(projectilesPresent && (!debris::enableRender(debris::RenderMode::Atlas) || !throwable::start())) {disable();return false;}
         if(items && (!debris::enableRender(debris::RenderMode::Atlas) || !item_effects::start())) {disable();return false;}
         if(!dropped::start()){disable();return false;}
-        if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce,mobs.mobPhysicsType,mobs.mobTriangleShader && pack.tickClock && pack.triangles,mobs.jointBlood))) {disable();return false;}
+        if(mobs.ragdolls && (!debris::enableRender(debris::RenderMode::Atlas) || !ragdoll::native::start(mobs.breakable,mobs.jointBreakForce,mobs.mobPhysicsType,mobs.mobTriangleShader && pack.tickClock && pack.triangles,mobs.jointBlood,mobs.pvpServerCompatibility))) {disable();return false;}
 #endif
         enableBoats();
 #ifdef LL_PLAT_C

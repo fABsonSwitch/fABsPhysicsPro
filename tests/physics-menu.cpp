@@ -247,6 +247,12 @@ static void persistence() {
     assert(store.save(report)==1 && read("mobs.json")==saved);
     rules["client"]["mobSettings"]["Physics Type"]=2;
     assert(read("mob-rules.json")==rules);
+    auto pvp=indexOf("mobs.json","/pvpServerCompatibility");
+    assert(store.fields[pvp].visible && !store.fields[pvp].value);
+    store.fields[pvp].value=1;
+    assert(store.save(report)==1 && read("mobs.json").at("pvpServerCompatibility")==true);
+    store.open(dir,report);
+    assert(store.fields[pvp].value==1 && read("mob-rules.json")==rules);
     for(auto file:{"block-debris.json","mob-rules.json","mobs.json","projectiles.json"})
         fs::remove(dir/file);
     namespace db=physics_pro::dynamic_blocks;

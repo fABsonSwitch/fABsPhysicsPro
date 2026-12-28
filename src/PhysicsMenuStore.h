@@ -162,7 +162,8 @@ struct Store {
         for(size_t i=0;i<fields.size();++i) {
             auto const& option=options[i];
             if(option.file!=file) continue;
-            if(importedMobs && file=="mobs.json" && option.path!="/ragdolls"sv && option.path!="/mobTriangleShader"sv)
+            if(importedMobs && file=="mobs.json" && option.path!="/ragdolls"sv && option.path!="/mobTriangleShader"sv &&
+               option.path!="/pvpServerCompatibility"sv)
                 continue;
             auto value=fieldValue(option,data);
             // Preserve custom values outside the practical slider range.

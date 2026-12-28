@@ -92,6 +92,7 @@ inline constexpr Option options[]={
     {"Blocks","block-debris.json","/client/blockSettings/Scale","Fragment scale",slider(1,.05,8)},
 
     {"Mobs","mobs.json","/ragdolls","Mob death physics",toggle(false),"Enables local death effects for supported models."},
+    {"Mobs","mobs.json","/pvpServerCompatibility","PvP server compatibility",toggle(false),"Use death effects for nearby visible mobs and players removed by the server. Ordinary despawns can trigger effects too."},
     {"Mobs","mobs.json","/mobPhysicsType","Death effect",mobType},
     {"Mobs","mobs.json","/jointBreakForce","Joint break force",strength,"For breakable ragdolls."},
     {"Mobs","mobs.json","/jointBlood","Joint blood amount",slider(1,0,5),"For breakable ragdolls with blood."},

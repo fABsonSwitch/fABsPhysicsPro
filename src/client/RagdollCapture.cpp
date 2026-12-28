@@ -1,5 +1,14 @@
 #include "client/ClientPhysics.h"
 #include "RagdollCapture.h"
+#include "RemovalPolicy.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/IClientInstance.h"
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/player/LocalPlayer.h"
+#include "mc/client/network/LegacyClientNetworkHandler.h"
+#include "mc/network/packet/RemoveActorPacket.h"
+#include "mc/world/actor/ActorType.h"
+#include "mc/world/level/Level.h"
 #include <unordered_map>
 #include "RagdollRoles.h"
 #include "UndeadLayers.h"
@@ -82,6 +91,10 @@ UaPresentationV1 presentationFor(std::string_view name) {
     return found?info:UaPresentationV1{};
 }
 struct Request {uint64_t id;Actor* actor;};
+struct Snapshot {uint64_t tick; Pose pose;};
+std::unordered_map<uint64_t,Snapshot> snapshots;
+bool pvpEnabled{},removeHook{},traceRemovals{};
+std::atomic_uint64_t removedEffects{},missedRemoval{};
 std::atomic_bool enabled{};
 rules::Book ruleset;
 fragments::Patterns patterns;
@@ -342,6 +355,63 @@ std::shared_ptr<Body> bindPose(Pose const& pose) {
     if(!body->simulation.initialize(body->model.rig(),seeds)) return {};
     return body;
 }
+// Evaluate controllers only on the render path. The removal handler uses
+// the last visible geometry and never retains a pointer to a removed actor.
+bool removalTarget(Actor& a,LocalPlayer const& viewer) {
+    if(&a==&viewer) return false;
+    auto const type=a.getEntityTypeId();
+    bool const special=type==ActorType::Creeper || type==ActorType::Dragon;
+    if(!pvpEnabled && !special) return false;
+    if(&a.getDimension()!=&viewer.getDimension()) return false;
+    auto p=a.getFeetPos(),v=viewer.getFeetPos();
+    double x=double(p.x)-v.x,y=double(p.y)-v.y,z=double(p.z)-v.z;
+    return removal::eligible(pvpEnabled,special,a.isPlayer() || a.hasCategory(ActorCategory::Mob),
+                              a.isInvisible(),x*x+y*y+z*z);
+}
+void onRemove(RemoveActorPacket const& packet) {
+    auto client=ll::service::getClientInstance();
+    auto* viewer=client?client->getLocalPlayer():nullptr;
+    if(!viewer || current.load()!=reinterpret_cast<uintptr_t>(&viewer->getLevel())) return;
+    auto* actor=viewer->getLevel().fetchEntity(*packet.mEntityId,false);
+    if(!actor || !actor->hasRuntimeID()) return;
+    bool const selected=removalTarget(*actor,*viewer);
+    if(traceRemovals && (actor->isPlayer() || actor->hasCategory(ActorCategory::Mob)))
+        ll::mod::NativeMod::current()->getLogger().info("Removal target {} invisible {} eligible {}",
+            actor->getTypeName(),actor->isInvisible(),selected);
+    if(!selected) return;
+    auto const id=uint64_t(actor->getRuntimeID().rawID);
+    std::lock_guard lock(guard);
+    if(dimensionId!=reinterpret_cast<uintptr_t>(&actor->getDimension())) return;
+    auto stored=snapshots.extract(id);
+    if(!actor->isPlayer() && std::find(recent.begin(),recent.end(),id)!=recent.end()) return;
+    if(!stored || !removal::fresh(clockTick,stored.mapped().tick)) {++missedRemoval;return;}
+    auto& pose=stored.mapped().pose;
+    auto const pos=actor->getPosition();
+    pose.position={pos.x,pos.y,pos.z};
+    if(!pose.position.valid() || active.size()>=std::max<size_t>(64,2*ruleset.limit)) return;
+    if(auto body=bindPose(pose)) {
+        if(!actor->isPlayer()) recent[cursor++%recent.size()]=id;
+        body->queued=true;
+        active.push_back(std::move(body));
+        ++accepted;
+        ++removedEffects;
+        if(traceRemovals) ll::mod::NativeMod::current()->getLogger().info(
+            "Removal draw {} parts {} age {}",actor->getTypeName(),pose.parts.size(),clockTick-stored.mapped().tick);
+        visible=active.size();
+    }
+}
+using RemovalHandler=void(LegacyClientNetworkHandler::*)(NetworkIdentifier const&,RemoveActorPacket const&);
+LL_TYPE_INSTANCE_HOOK(
+    Removal,ll::memory::HookPriority::Normal,LegacyClientNetworkHandler,
+    static_cast<RemovalHandler>(&LegacyClientNetworkHandler::$handle),void,
+    NetworkIdentifier const& source,RemoveActorPacket const& packet
+) {
+    struct InFlight {InFlight(){++busy;}~InFlight(){--busy;}} flight;
+    if(enabled && !controls::paused()) {
+        try {onRemove(packet);} catch(...) {++missedRemoval;}
+    }
+    origin(source,packet);
+}
 // Defer a validated replacement until the actor pass can omit the stock model.
 // Return to the stock model on the next pass if a submission fails.
 LL_TYPE_INSTANCE_HOOK(
@@ -370,12 +440,24 @@ LL_TYPE_INSTANCE_HOOK(
     if(!enabled || controls::paused() || !data.mContext) return origin(data);
     struct Frame {Frame(){++busy;}~Frame(){--busy;}} frame;
     std::array<Request,16> requests{};
+    std::array<Request,removal::perFrame> candidates{};
+    unsigned candidateCount=0;
+    auto client=ll::service::getClientInstance();
+    auto* viewer=client?client->getLocalPlayer():nullptr;
     std::array<Request,64> burning{};
     unsigned burningCount=0;
     unsigned count=0;
     for(auto const& entry:*mRequestedActors) {
         Actor* a=entry.mActor;
-        if(!a || !a->hasRuntimeID() || !a->hasCategory(ActorCategory::Mob) || a->isInvisible() || a->isPlayer()) continue;
+        if(!a || !a->hasRuntimeID()) continue;
+        if(viewer && candidateCount<candidates.size() && removalTarget(*a,*viewer) && a->isAlive()) {
+            auto const id=uint64_t(a->getRuntimeID().rawID);
+            std::lock_guard lock(guard);
+            auto const it=snapshots.find(id);
+            if(id && (it==snapshots.end()?snapshots.size()<removal::capacity:clockTick>=it->second.tick+removal::refresh))
+                candidates[candidateCount++]={id,a};
+        }
+        if(!a->hasCategory(ActorCategory::Mob) || a->isInvisible() || a->isPlayer()) continue;
         ++submissions;
         if(a->isAlive() && a->getDeathTime()==0) {
             if(burningCount<burning.size() && a->isOnFire()) {
@@ -402,23 +484,30 @@ LL_TYPE_INSTANCE_HOOK(
         if(firePoses.size()<128 || firePoses.contains(id))
             firePoses.insert_or_assign(id,FirePose{clockTick,std::move(boxes)});
     }
-    for(unsigned i=0;i<count;++i) {
-        auto const [id,actor]=requests[i];
-        Pose pose;pose.actor=id;
+    for(unsigned i=0;i<count+candidateCount;++i) {
+        bool const snapshot=i>=count;
+        auto const [id,actor]=snapshot?candidates[i-count]:requests[i];
+        Pose pose{};pose.actor=id;
         std::string key(actor->getTypeName());
         if(key.find(':')==key.npos) key.insert(0,"minecraft:");
         pose.choice=ruleset.lookup(key);
         if(!pose.choice.enabled()) continue;
         if(pose.choice.articulated()) {
             pose.presentation=presentationFor(key);
-            if(pose.presentation.flags && accepted.load()<16)
+            if(!snapshot && pose.presentation.flags && accepted.load()<16)
                 ll::mod::NativeMod::current()->getLogger().info("Undead presentation {} motion {} flags {}",
                     key,pose.presentation.motion,pose.presentation.flags);
             if(undead::supported(pose.presentation) && !pose.choice.family)
                 pose.choice.family=roles::Family::Humanoid;
         }
-        if(!collect(*actor,pose,data.mContext->mFrameAlpha)) {++invalid;continue;}
+        if(!collect(*actor,pose,data.mContext->mFrameAlpha)) {if(!snapshot) ++invalid;continue;}
         std::lock_guard lock(guard);
+        if(snapshot) {
+            if(dimensionId==reinterpret_cast<uintptr_t>(&actor->getDimension()) &&
+               (snapshots.size()<removal::capacity || snapshots.contains(id)))
+                snapshots.insert_or_assign(id,Snapshot{clockTick,std::move(pose)});
+            continue;
+        }
         if(std::find(recent.begin(),recent.end(),id)!=recent.end()) continue;
         recent[cursor++%recent.size()]=id;
         ++captured;
@@ -435,6 +524,7 @@ LL_TYPE_INSTANCE_HOOK(
     return result;
 }
 void clear() {
+    snapshots.clear();
     firePoses.clear();
     active.clear();
     sprays.clear();
@@ -476,6 +566,7 @@ void tick(::Dimension* dimension,uintptr_t level) {
     dimensionId=id;
     worldTriangles=trianglePack && int(dimension->getDimensionId())==0;
     ++clockTick;
+    if(!snapshots.empty()) std::erase_if(snapshots,[](auto const& it){return !removal::fresh(clockTick,it.second.tick);});
     if(!firePoses.empty()) std::erase_if(firePoses,[](auto const& it){return clockTick>it.second.tick+2;});
     if(active.empty() && sprays.empty()) return;
     auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
@@ -600,7 +691,7 @@ void render(uintptr_t level,Vec camera,double partial,void* context,Submit draw)
         else ++bloodFailures;
     }
 }
-bool start(bool breakable,float threshold,int mode,bool tagged,float intensity) {
+bool start(bool breakable,float threshold,int mode,bool tagged,float intensity,bool pvp) {
     if(!std::isfinite(threshold) || !std::isfinite(intensity)) return false;
     if(mode==-1) mode=breakable?6:0;
     if(mode<0 || mode>7 || mode==5) return false;
@@ -657,11 +748,19 @@ bool start(bool breakable,float threshold,int mode,bool tagged,float intensity) 
     }
     if(!hooked) hooked=Capture::hook()>=0;
     if(hooked && !replacement) replacement=Replace::hook()>=0;
-    enabled=hooked && replacement;
+    pvpEnabled=pvp;
+    std::error_code error;
+    traceRemovals=std::filesystem::is_regular_file(owner.getConfigDir()/"trace-removals.enabled",error);
+    if(hooked && replacement && !removeHook) removeHook=Removal::hook()>=0;
+    enabled=hooked && replacement && removeHook;
+    owner.getLogger().info("Removal effects active {} PvP {}",removeHook,pvpEnabled);
     return enabled;
 }
 bool stop() {
     enabled=false;
+    if(removeHook && !Removal::unhook()) return false;
+    removeHook=false;
+    ll::mod::NativeMod::current()->getLogger().info("Removal effects {} without a recent pose {}",removedEffects.load(),missedRemoval.load());
     if(replacement && !Replace::unhook()) return false;
     replacement=false;
     if(hooked && !Capture::unhook()) return false;
