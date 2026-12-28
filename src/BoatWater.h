@@ -120,6 +120,8 @@ class BoatWater {
     SurfaceClock clock;
     std::unique_ptr<fft::Contacts> contacts;
     fft::Frame spectral{};
+    WaveControls profileWaves{};
+    bool routed{};
     FppWaveApiV1 const* api{};
     int anchorX{}, anchorZ{};
     bool anchored{};
@@ -149,17 +151,29 @@ public:
             dimension = dimensionId;
             api = waves;
             api->initialize(&state);
+            // Captured once. Later changes wait for the next start.
+            routed=pack.controls && pack.tickClock && pack.fftSide;
+            if(routed) {
+                profileWaves=pack.waves;
+                state.height_multiplier=profileWaves.height;
+                state.base_speed=profileWaves.speed;
+                state.horizontal_scale=profileWaves.scale;
+            }
         }
         if(pack.tickClock) {
             anchorX=pack.originX; anchorZ=pack.originZ;
             anchored=true;
-            clock.update(state,*api,gameTime,rain,thunder);
+            clock.update(state,*api,gameTime,rain,thunder,routed ? &profileWaves : nullptr);
             if(pack.fftSide) {
                 if(!contacts) {
                     fft::Settings profile;
                     profile.resolution=int(pack.fftSide);
                     profile.heading(pack.heading);
-                    contacts=std::make_unique<fft::Contacts>(profile);
+                    if(routed) {
+                        profile.displacement=profileWaves.height;
+                        profile.area=profileWaves.scale;
+                    }
+                    contacts=std::make_unique<fft::Contacts>(profile,profileWaves);
                 }
                 spectral=contacts->advance(gameTime,rain,thunder);
             }

@@ -17,11 +17,11 @@ RECEIVE = "shaders/lib/fpp_ripple_receive.glsl"
 MARKERS = "FPP_RIPPLE_MARKERS"
 
 
-def wind_receiver(text):
+def wind_receiver(text, tunable=False):
     entry = "bool fppReceiveRipple() {"
     if text.count(entry) != 1:
         raise ValueError("Unknown particle receiver")
-    return text.replace(entry, """layout(rgba32f) uniform writeonly image2D fppWindSignal;
+    result = text.replace(entry, """layout(rgba32f) uniform writeonly image2D fppWindSignal;
 bool fppReceiveRipple() {
     vec4 tag=floor(gl_Color*255.0+0.5);
     bool syncTag=tag.r==251.0 && tag.g==140.0 && tag.b>=128.0 && (tag.a==252.0 || tag.a==253.0 || (tag.a==251.0 && tag.b==128.0));
@@ -43,6 +43,12 @@ bool fppReceiveRipple() {
         }
         return true;
     }""")
+
+    if tunable:
+        decoder = (SHADERS / "ocean_packets.glsl").read_text(encoding="utf-8")
+        body = (SHADERS / "ocean_receive.glsl").read_text(encoding="utf-8")
+        result = once(result, entry, decoder + entry + "\n" + body)
+    return result
 
 
 def helper(name):

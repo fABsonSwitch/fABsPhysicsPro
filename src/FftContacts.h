@@ -56,6 +56,7 @@ inline bool contact(Frame const& frame,FppWavePointV1 const& p,float amplitude,
 // and readers never wait on a transform or retain engine pointers.
 class Contacts {
     Settings settings;
+    WaveControls const waves;
     Clock clock{};
     int previous=-1;
     unsigned age{};
@@ -94,7 +95,7 @@ class Contacts {
         }
     }
 public:
-    explicit Contacts(Settings config):settings(config),worker([this]{run();}) {}
+    explicit Contacts(Settings config,WaveControls controls={}):settings(config),waves(controls),worker([this]{run();}) {}
     Contacts(Contacts const&)=delete;
     Contacts& operator=(Contacts const&)=delete;
     ~Contacts() {
@@ -115,8 +116,8 @@ public:
             clock={};
             clock.seconds=now*0.0385;
         } else {
-            float const weather=.75f*std::clamp(rain,0.f,1.f)+.25f*std::clamp(thunder,0.f,1.f);
-            for(int i=SurfaceClock::elapsed(now,previous);i>0;--i) clock.advance(.05,weather);
+            float const weather=waves.weather(std::clamp(rain,0.f,1.f),std::clamp(thunder,0.f,1.f));
+            for(int i=SurfaceClock::elapsed(now,previous);i>0;--i) clock.advance(.05,weather,waves.speed);
         }
         std::lock_guard lock(guard);
         if(now!=previous) {
@@ -127,7 +128,8 @@ public:
             changed.notify_one();
         }
         // Discard grids from the initial placeholder time or a stalled worker.
-        if(complete.active && std::abs(complete.clock.seconds-clock.seconds)<.20) return complete;
+        // Faster waves cover more phase per tick, so keep the same lag in ticks.
+        if(complete.active && std::abs(complete.clock.seconds-clock.seconds)<.20*std::max(1.f,waves.speed)) return complete;
         return {nullptr,settings,clock,0,true};
     }
 };

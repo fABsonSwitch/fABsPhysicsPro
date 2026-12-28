@@ -93,7 +93,7 @@ def adapt(src):
             if(fppRippleLayer>0.5) {""",2)
     changed = {
         bridge.PROPERTIES:props, bridge.RECEIVE:(
-            bridge.wind_receiver(helper("receive.glsl")) if "image.fppWindSignal" in props else helper("receive.glsl")),
+            bridge.wind_receiver(helper("receive.glsl"), b"FPP-holdFPP-tune1" in src.comment) if "image.fppWindSignal" in props else helper("receive.glsl")),
         program(5):helper("schedule.csh").replace("@GRID@",str(n)),
         program(6):helper("deposit.csh").replace("@GRID@",str(n)).replace("@PROFILE@",profile),
         WATER:water(read(WATER)),vertex:vs,

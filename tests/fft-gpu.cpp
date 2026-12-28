@@ -110,6 +110,8 @@ int main(int argc,char** argv) try {
         }
         return p;
     };
+    bool const tuned=read(root,"clock.fsh").find("#define FPP_TUNABLE")!=std::string::npos;
+    int const widthClock=tuned?4:2;
     auto clockShader=program({compile("clock.vsh",0x8b31),compile("clock.fsh",0x8b30)});
     program({compile("water.vsh",0x8b31),compile("water.fsh",0x8b30)});
     {
@@ -117,14 +119,14 @@ int main(int argc,char** argv) try {
         glGenFramebuffers(1,&framebuffer);
         glBindFramebuffer(0x8d40,framebuffer);
         glGenTextures(2,history);
-        float values[8]{};
+        float values[16]{};
         for(auto tex:history) {
             glBindTexture(GL_TEXTURE_2D,tex);
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-            glTexImage2D(GL_TEXTURE_2D,0,0x8814,2,1,0,GL_RGBA,GL_FLOAT,values);
+            glTexImage2D(GL_TEXTURE_2D,0,0x8814,widthClock,1,0,GL_RGBA,GL_FLOAT,values);
         }
-        glViewport(0,0,2,1);
+        glViewport(0,0,widthClock,1);
         glUseProgram(clockShader);
         glUniform1i(glGetUniformLocation(clockShader,"colortex22"),0);
         glUniform1f(glGetUniformLocation(clockShader,"frameTime"),.01f);
@@ -149,17 +151,18 @@ int main(int argc,char** argv) try {
             if(frame==0 || frame==2) {
                 clock={};
                 clock.seconds=now*.0385;
-            } else if(elapsed) clock.advance(.05,.75f*rain+.25f*thunder);
+            } else if(elapsed) clock.advance(.05,tuned ? .12f+1.25f*rain+.5f*thunder : .75f*rain+.25f*thunder,tuned ? 1.75f : 1.f);
             previous=now;
             bool const suspended=windLocation>=0 && frame>=40 && frame<60 && frame!=50;
             if(windLocation>=0) {
                 // Include immediate resume, stale pause and a frame-counter reset.
                 float const age=frame==60 ? 241.f : frame==61 ? -1.f : 0.f;
                 float const mode=suspended || age!=0.f ? -1.f : 1.f;
-                float const packet[]={0,0,0,0,mode<0 ? 0.f : float(clock.seconds),400.f-age,mode,732.f};
+                float const packet[]={0,0,0,0,mode<0 ? 0.f : float(clock.seconds),400.f-age,mode,732.f,
+                    1.25f,1.75f,.55f,751.f,.8f,.65f,0.f,752.f,.12f,1.25f,.5f,753.f};
                 glUniform1i(glGetUniformLocation(clockShader,"frameCounter"),400);
                 glActiveTexture(0x84c1);
-                glTexImage2D(GL_TEXTURE_2D,0,0x8814,2,1,0,GL_RGBA,GL_FLOAT,packet);
+                glTexImage2D(GL_TEXTURE_2D,0,0x8814,5,1,0,GL_RGBA,GL_FLOAT,packet);
                 glActiveTexture(0x84c0);
             }
             glUniform1i(glGetUniformLocation(clockShader,"worldTime"),now);
@@ -168,7 +171,14 @@ int main(int argc,char** argv) try {
             glBindTexture(GL_TEXTURE_2D,history[frame&1]);
             glFramebufferTexture2D(0x8d40,0x8ce0,GL_TEXTURE_2D,history[1-(frame&1)],0);
             glRectf(-1,-1,1,1);
-            glReadPixels(0,0,2,1,GL_RGBA,GL_FLOAT,values);
+            glReadPixels(0,0,widthClock,1,GL_RGBA,GL_FLOAT,values);
+            if(tuned && frame==0) {
+                std::cout<<"Clock relay";
+                for(float f:values) std::cout<<" "<<f;
+                std::cout<<"\n";
+            }
+            if(tuned) ensure(values[8]==1.25f && values[9]==1.75f && values[10]==.55f &&
+                values[11]==751.f && values[12]==.8f && values[13]==.65f && values[15]==752.f,"Ocean controls");
             ensure(glGetError()==0,"Clock FBO");
             ensure(values[3]==(suspended ? 620.f : 619.f) && int(values[4])==now &&
                std::abs(clock.seconds-values[0])<.0001 && std::abs(clock.speed-values[1])<.00001f &&
@@ -186,7 +196,7 @@ int main(int argc,char** argv) try {
     int const stride=n+2;
     std::vector<float> atlas(16*stride*stride);
     for(int i=0;i<5;++i) {
-        int width=i<2?n:i<4?stride:2, height=i<2?4*n:i<4?4*stride:1;
+        int width=i<2?n:i<4?stride:widthClock, height=i<2?4*n:i<4?4*stride:1;
         glBindTexture(GL_TEXTURE_2D,texture[i]);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -214,9 +224,9 @@ int main(int argc,char** argv) try {
     int frame=0;
     for(float seconds:{0.f,1.75f,43.25f,900.f}) {
         ensure(ref.update(seconds),"reference");
-        float const state[]={seconds,1.f,2.5f,619.f,0,0,0,437.f};
+        float const state[]={seconds,1.f,2.5f,619.f,0,0,0,437.f,1,1,1,751,.8f,.5f,0,752};
         glBindTexture(GL_TEXTURE_2D,texture[4]);
-        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,2,1,GL_RGBA,GL_FLOAT,state);
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,widthClock,1,GL_RGBA,GL_FLOAT,state);
         for(int k=0;k<5;++k) {
             auto p=programs[k];
             glUseProgram(p);

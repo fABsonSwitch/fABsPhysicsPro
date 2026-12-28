@@ -41,7 +41,9 @@ inline bool readOceanTag(std::istream& pack,ExportedOcean& output) {
         offset+=tag.size();
         return true;
     };
+    result.controls=fft && prefix("FPP-tune1");
     result.pauseSignal=fft && prefix("FPP-hold");
+    if(result.controls && !result.pauseSignal) return false;
     result.phaseSignal=fft && prefix("FPP-sync");
     if(result.pauseSignal && !result.phaseSignal) return false;
     result.windHeading=fft && prefix("FPP-wind");

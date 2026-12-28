@@ -181,7 +181,7 @@ def _verify(raw, cfg, family):
             info["export_tag"] != cfg.mode):
         raise ValueError("Unexpected adapter profile")
     prefix = ((b"FPP-tris-v2" if cfg.debris else b"") + (b"FPP-liquid" if cfg.liquid != "off" else b"") +
-              (b"FPP-layeredFPP-ripples" if cfg.ripple_size else b"") + (b"FPP-windFPP-syncFPP-hold" if cfg.wind else b""))
+              (b"FPP-layeredFPP-ripples" if cfg.ripple_size else b"") + (b"FPP-windFPP-syncFPP-holdFPP-tune1" if cfg.wind else b""))
     if name != "bliss":
         prefix = ("FPP-"+name).encode("ascii")
     if cfg.mode == "fft":

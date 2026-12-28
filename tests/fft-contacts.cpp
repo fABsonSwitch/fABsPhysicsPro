@@ -32,6 +32,9 @@ int main() {
     assert(!check("FPP-sync"+tag(128).substr(11),pack));
     assert(check("FPP-layeredFPP-ripplesFPP-windFPP-sync"+tag(256).substr(11),pack)
         && pack.phaseSignal && pack.windHeading && pack.relay && !pack.pauseSignal);
+    assert(!check("FPP-ripplesFPP-windFPP-syncFPP-tune1"+tag(256).substr(11),pack));
+    assert(check("FPP-ripplesFPP-windFPP-syncFPP-holdFPP-tune1"+tag(256).substr(11),pack) && pack.controls);
+    assert(check(tag(64),pack) && !pack.controls);
     assert(!check("FPP-ripplesFPP-windFPP-hold"+tag(256).substr(11),pack));
     assert(check("FPP-layeredFPP-ripplesFPP-windFPP-syncFPP-hold"+tag(256).substr(11),pack)
         && pack.phaseSignal && pack.windHeading && pack.relay && pack.pauseSignal);

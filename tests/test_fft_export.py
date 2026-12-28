@@ -108,11 +108,14 @@ def check(source, jars, gpu):
         wind = folder/"wind.zip"
         fft.export(source, wind, resolution=128, ripple_size=512, wind=True)
         with ZipFile(wind) as z:
-            assert z.comment.startswith(b"FPP-ripplesFPP-windFPP-syncFPP-hold")
+            assert z.comment.startswith(b"FPP-ripplesFPP-windFPP-syncFPP-holdFPP-tune1")
             assert b"tag.a==251.0" in z.read(fft.ripples.RECEIVE)
             assert b".w==619.0 && state.z" in z.read("shaders/lib/fpp_ripple_water.glsl")
             assert b"stamp.z<0.5" in z.read("shaders/world0/deferred4.fsh")
-            assert b"RGBA32F FLOAT false false 2 1" in z.read(fft.PROPS)
+            assert b"RGBA32F FLOAT false false 5 1" in z.read(fft.PROPS)
+            assert b"size.buffer.colortex22 = 4 1" in z.read(fft.PROPS)
+            assert b"fppOceanPacket(oceanTag,oceanTile)" in z.read(fft.ripples.RECEIVE)
+            assert b"motion.w!=751.0" in z.read("shaders/world0/deferred4.fsh")
             assert b"imageStore(fppWindSignal" in z.read(fft.ripples.RECEIVE)
             assert b"image.fppWindSignal" in z.read(fft.PROPS)
             assert sum(b"#define FPP_WIND" in z.read(n) for n in z.namelist() if n.endswith(".csh")) == 1

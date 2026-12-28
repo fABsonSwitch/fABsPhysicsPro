@@ -210,6 +210,10 @@ struct OceanWind {
             return;
         }
         submit(marker->packet());
+        if(pack.controls) {
+            if(auto const signals=ocean_packets::packets(pack.waves))
+                for(auto const& packet:*signals) submit(packet);
+        }
         if(pack.phaseSignal) {
             if(auto const stamp=ripple::phaseMarker(seconds,enhanced)) submit(*stamp);
         }

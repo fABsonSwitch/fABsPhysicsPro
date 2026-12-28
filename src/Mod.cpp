@@ -40,7 +40,7 @@ public:
     }
     bool load() {
         auto& mod=*ll::mod::NativeMod::current();
-        constexpr auto version="0.1.0-dev.194";
+        constexpr auto version="0.1.0-dev.195";
         mod.getLogger().info("fABs’ Physics Pro | Boat API v1 | {}",version);
 #ifdef LL_PLAT_C
         try {
@@ -74,6 +74,14 @@ public:
             bool oceanTessellation = true;
             int oceanTessellationDistance = 64;
             bool enhancedSeafoam = true;
+            float oceanWaveHeightMultiplier = 1.0f;
+            float oceanBaseSpeed = 1.0f;
+            float oceanHorizontalWaveScale = 1.0f;
+            float oceanWeatherClear = 0.0f;
+            float oceanWeatherRain = 0.75f;
+            float oceanWeatherThunder = 0.25f;
+            float oceanFoamAmount = 0.8f;
+            float oceanFoamOpacity = 0.5f;
         } detail;
         struct Targeting {
             int version = 1;
@@ -213,8 +221,28 @@ public:
             mod.getLogger().error("Error reading client settings: {}", e.what());
             return false;
         }
+        auto const tuned=ocean_packets::snapped({
+            detail.oceanWaveHeightMultiplier,
+            detail.oceanBaseSpeed,
+            detail.oceanHorizontalWaveScale,
+            detail.oceanWeatherClear,
+            detail.oceanWeatherRain,
+            detail.oceanWeatherThunder,
+            detail.oceanFoamAmount,
+            detail.oceanFoamOpacity,
+        });
+        if(!tuned) {
+            mod.getLogger().error("Invalid wave settings in ocean-detail.json. File left unchanged.");
+            return false;
+        }
         ExportedOcean pack{};
         if (config.oceanPhysics && enableOceanTerrain(mod.getModDir(),pack)) {
+            if(pack.controls) {
+                pack.waves=*tuned;
+                mod.getLogger().info("FFT controls height {} speed {} scale {} foam {} opacity {} weather {} {} {}",
+                    tuned->height,tuned->speed,tuned->scale,tuned->foamAmount,tuned->foamOpacity,
+                    tuned->clear,tuned->rain,tuned->thunder);
+            }
             mod.getLogger().info("{} water enabled for the selected Arke pack, ripple events {}",pack.fftSide ? "FFT" : "Classic",pack.ripples);
             if(pack.tickClock && (!enableWaterCamera() || !enableBoatRender(BoatRenderMode::Tilt))) {
                 disableWaterCamera();

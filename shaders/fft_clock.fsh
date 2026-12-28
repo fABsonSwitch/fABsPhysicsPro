@@ -30,7 +30,24 @@ void main() {
     if(elapsed>20) elapsed=1;
     t.w=min(441.0,t.w+float(elapsed));
     float lightning=rainStrength>0.0001 ? clamp(thunderStrength/rainStrength,0.0,1.0) : 0.0;
+#ifdef FPP_TUNABLE
+    // Relay to the existing clock texture so the water material needs no
+    // additional sampler. A partial set must never drive the simulation.
+    vec4 motion=texelFetch(fppWindHeading,ivec2(2,0),0);
+    vec4 foam=texelFetch(fppWindHeading,ivec2(3,0),0);
+    vec4 climate=texelFetch(fppWindHeading,ivec2(4,0),0);
+    if(motion.w!=751.0 || foam.w!=752.0 || climate.w!=753.0) {
+        fppState=vec4(0.0);
+        return;
+    }
+    if(gl_FragCoord.x>=2.0) {
+        fppState=gl_FragCoord.x<3.0 ? motion : foam;
+        return;
+    }
+    float weather=max(0.0,climate.x+climate.y*rainStrength+climate.z*lightning);
+#else
     float weather=max(0.0,0.75*rainStrength+0.25*lightning);
+#endif
     vec2 goal=vec2(0.98+0.12*weather,1.45+0.35*(3.0+weather));
     for(int i=0;i<elapsed;++i) {
         s.yz+=(goal-s.yz)*(1.0-exp(-0.2));

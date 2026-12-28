@@ -1,7 +1,7 @@
 // The atlas has one mirrored edge texel on each side for periodic filtering.
 varying vec2 fppFftPoint;
 const float fppFftN=@N@.0;
-const vec4 fppFftDomains=vec4(5.0,20.0,100.0,600.0)*@AREA@;
+#define fppFftDomains (vec4(5.0,20.0,100.0,600.0)*@AREA@)
 vec4 fppFftFade(vec2 point) {
     float horizontal=length(point-(cameraPosition.xz-FPP_ORIGIN));
     vec4 a=clamp(horizontal/vec4(40.0,160.0,800.0,1000.0),0.0,1.0);

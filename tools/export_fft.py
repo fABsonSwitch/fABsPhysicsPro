@@ -28,7 +28,7 @@ def normalized(degrees):
     return struct.unpack("<f", struct.pack("<f", degrees % 360.0))[0] % 360.0
 
 
-def expand(name, n, heading, row=0, controls=(.8, .5)):
+def expand(name, n, heading, row=0, controls=(.8, .5), tunable=False):
     if n not in (64, 128, 256):
         raise ValueError("Expected 64, 128 or 256 FFT cells")
     angle = math.radians(normalized(heading))
@@ -38,6 +38,20 @@ def expand(name, n, heading, row=0, controls=(.8, .5)):
                      COS=math.cos(angle), SIN=math.sin(angle),
                      FOAM_STRENGTH=round(controls[0]*.4375, 10), FOAM_AMOUNT=controls[0], FOAM_OPACITY=controls[1])
     source = (SHADERS / ("fft_" + name)).read_text(encoding="utf-8")
+    if tunable:
+        # Use the same decoded hundredths as BoatWater. Samples 0 and 1
+        # remain the clock, 2 holds motion and 3 holds the foam controls.
+        fetch = "texelFetch2D" if name.endswith(".glsl") else "texelFetch"
+        motion = f"{fetch}(colortex22,ivec2(2,0),0)"
+        foam = f"{fetch}(colortex22,ivec2(3,0),0)"
+        constants.update(HEIGHT=motion+".x", AREA=motion+".z", SPEED=motion+".y",
+                         FOAM_STRENGTH=f"min({foam}.x*0.4375,0.875)",
+                         FOAM_AMOUNT=foam+".x", FOAM_OPACITY=foam+".y")
+        if name == "clock.fsh":
+            constants["SPEED"] = "motion.y"
+            source = sub(source, "#ifdef FPP_TUNABLE", "#define FPP_TUNABLE\n#ifdef FPP_TUNABLE", 1)
+        if name == "surface.csh":
+            source = sub(source, "uniform int frameCounter;", "uniform int frameCounter;\nuniform sampler2D colortex22;", 1)
     return re.sub(r"@([A-Z_]+)@", lambda m: str(constants[m[1]]), source)
 
 
@@ -133,7 +147,7 @@ def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5), wind=F
     if "CUSTOM_IMAGES" not in props or "fppFft" in props or ("fppRippleA" in props) != waves:
         raise ValueError("Unexpected custom image declarations")
     def render(name, row=0):
-        text = expand(name, n, heading, row, controls)
+        text = expand(name, n, heading, row, controls, wind)
         if wind and name == "clock.fsh":
             return text.replace("#version 400 compatibility", "#version 400 compatibility\n#define FPP_SYNC")
         if wind and row and name == "transform.csh":
@@ -145,8 +159,9 @@ def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5), wind=F
         # Recover the wave-height factor used by the native layer predicate.
         deposit = "shaders/world0/deferred5.csh"
         text = sub(src.read(deposit).decode(), "sea.w==127.0", "sea.w==619.0", 1)
-        changed[deposit] = sub(text, "6.5*sea.z",
-            "6.5*(0.7+0.4*clamp((sea.z-2.5)/0.35,0.0,1.0))", 1)
+        amplitude = ("6.5*texelFetch(colortex22,ivec2(2,0),0).x*(0.7+0.4*max((sea.z-2.5)/0.35,0.0))"
+                     if wind else "6.5*(0.7+0.4*clamp((sea.z-2.5)/0.35,0.0,1.0))")
+        changed[deposit] = sub(text, "6.5*sea.z", amplitude, 1)
         helper = "shaders/lib/fpp_ripple_water.glsl"
         changed[helper] = sub(src.read(helper).decode(),
             "return h*smoothstep(0.0,0.035,edge);", "return h;", 1)
@@ -188,8 +203,9 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
         props += foam_mips.BIND
         props += "customTexture.fppFftFoam = texture/fpp-fft-foam.png\n"
     if wind:
-        props += "\nimage.fppWindSignal = fppWindHeading RGBA RGBA32F FLOAT false false 2 1\n"
-        changed[ripples.RECEIVE] = ripples.wind_receiver(src.read(ripples.RECEIVE).decode())
+        props = sub(props, "size.buffer.colortex22 = 2 1", "size.buffer.colortex22 = 4 1", 1)
+        props += "\nimage.fppWindSignal = fppWindHeading RGBA RGBA32F FLOAT false false 5 1\n"
+        changed[ripples.RECEIVE] = ripples.wind_receiver(src.read(ripples.RECEIVE).decode(), tunable=True)
     changed[PROPS] = props
     for stage in ("vsh", "fsh"):
         vertex = stage == "vsh"
@@ -230,7 +246,7 @@ def export(source, destination, origin=(0, 0), heading=122., resolution=256,
             with ZipFile(result, "w", compression=ZIP_DEFLATED) as out:
                 marker = b"FPP-ripples" if ripple_size is not None else b""
                 if wind:
-                    marker += b"FPP-windFPP-syncFPP-hold"
+                    marker += b"FPP-windFPP-syncFPP-holdFPP-tune1"
                 out.comment = marker + struct.pack("<iifI", *origin, heading, resolution) + SIGNATURE
                 for path in src.namelist():
                     out.writestr(path, changed.pop(path) if path in changed else src.read(path))
