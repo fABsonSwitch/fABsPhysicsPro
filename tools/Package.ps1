@@ -11,6 +11,8 @@ try {
     $out = New-Item -ItemType Directory -Path dist -Force
     $hashes = foreach ($side in "client","server") {
         $folder = (Resolve-Path "$side/bin/$id").Path
+        $binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$folder/$id.dll"))
+        if ($binary -match '\bQA[0-9]{3,}\s') { throw "Test instrumentation found in $side DLL. Rebuild before packaging." }
         $manifest = Get-Content "$folder/manifest.json" -Raw -Encoding utf8 | ConvertFrom-Json
         if ($manifest.name -cne $id -or $manifest.entry -cne "$id.dll" -or $manifest.version -cne $version -or
             $manifest.type -cne 'native' -or $manifest.platform -cne $side -or $manifest.modmenu.name -cne "fABs’ Physics Pro" -or
@@ -44,7 +46,7 @@ try {
         if ($side -eq "client") {
             # A mod resource directory is discovered by LeviLamina. Never bundle a private pack.
             $pack = Join-Path $out.FullName "effects-$([guid]::NewGuid().ToString('N')).tmp"
-            & $Python -B tools/export_effects.py $pack
+            & $Python -B tools/export_effects.py $pack --signals
             if ($LASTEXITCODE) { throw "Effect pack export failed" }
             $effects = [IO.Compression.ZipFile]::OpenRead($pack)
             try {
@@ -67,7 +69,10 @@ try {
                     throw 'Effects pack icon must match the mod icon'
                 }
                 if ($rp.header.uuid -ne 'ac9581cb-a1cb-4ec9-b68b-8a75eb7f73c3' -or
-                    $rp.modules[0].type -ne 'resources' -or !$files.Contains($prefix + 'particles/ocean_splash.json')) {
+                    $rp.modules[0].type -ne 'resources' -or !$files.Contains($prefix + 'particles/ocean_splash.json') -or
+                    !$files.Contains($prefix + 'particles/liquid_surface.json') -or
+                    !$files.Contains($prefix + 'textures/particle/fpp_solid.png') -or
+                    !$files.Contains($prefix + 'particles/ripple_signal.json')) {
                     throw 'Missing Physics Pro resource pack'
                 }
             } finally { $effects.Dispose(); [IO.File]::Delete($pack) }

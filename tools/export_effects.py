@@ -55,8 +55,10 @@ def export(destination, jar=None, signals=False):
     files.update(contact_files(files))
     from blast_effects import blast_files
     files.update(blast_files(files))
-    from liquid_effect import liquid_files
+    from liquid_effect import liquid_files, rgba_png
     files.update(liquid_files())
+    # Particle colour and shader data must not depend on a menu texture.
+    files["textures/particle/fpp_solid.png"] = rgba_png(1, 1, b"\x00\xff\xff\xff\xff")
     files[weather_atlas] = (PACK/weather_atlas).read_bytes()
     files["textures/fpp/smoke.png"] = (PACK / "textures/fpp/smoke.png").read_bytes()
     files["textures/fpp/fire.png"] = (PACK / "textures/fpp/fire.png").read_bytes()

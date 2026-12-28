@@ -6,9 +6,14 @@ import struct
 import zlib
 
 
-def drop():
+def rgba_png(width, height, data):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind+data))
+    header = struct.pack(">IIBBBBB",width,height,8,6,0,0,0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR",header) + chunk(b"IDAT",zlib.compress(data,9)) + chunk(b"IEND",b"")
+
+
+def drop():
     # Analytic normal and edge coverage for one camera-facing water droplet.
     data = bytearray()
     for y in range(32):
@@ -23,8 +28,7 @@ def drop():
             for base in (.13, .50, .76):
                 data.append(round(255*min(1., base+.32*rim+.82*highlight)))
             data.append(round(255*opacity))
-    header = struct.pack(">IIBBBBB",32,32,8,6,0,0,0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR",header) + chunk(b"IDAT",zlib.compress(data,9)) + chunk(b"IEND",b"")
+    return rgba_png(32,32,data)
 
 
 def liquid_files():

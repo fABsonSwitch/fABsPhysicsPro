@@ -3,7 +3,7 @@
   "particle_effect": {
     "description": {
       "identifier": "fabsphysicspro:liquid_surface",
-      "basic_render_parameters": { "material": "particles_blend", "texture": "textures/ui/white" }
+      "basic_render_parameters": { "material": "particles_blend", "texture": "textures/particle/fpp_solid" }
     },
     "components": {
       "minecraft:emitter_local_space": { "position": true, "rotation": true },

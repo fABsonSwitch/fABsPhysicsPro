@@ -1,5 +1,6 @@
 """Check atlas dimensions, coverage, padding, and effects ZIP inclusion."""
 from pathlib import Path
+import json
 import struct
 import sys
 from tempfile import TemporaryDirectory
@@ -49,6 +50,12 @@ def check():
             path=Path(tmp)/f"effects-{signals}.zip"
             export_effects.export(path,signals=signals)
             with ZipFile(path) as z:
+                pixel=z.read("textures/particle/fpp_solid.png")
+                assert zlib.decompress(pixel[41:-16])==bytes([0,255,255,255,255])
+                for name in z.namelist():
+                    if not name.startswith("particles/"): continue
+                    texture=json.loads(z.read(name))["particle_effect"]["description"]["basic_render_parameters"]["texture"]
+                    assert texture=="textures/particle/particles" or texture+".png" in z.namelist(), (name,texture)
                 assert z.testzip() is None and z.read(atlas.ASSET)==content
         for i,jar in enumerate(sys.argv[1:]):
             path=Path(tmp)/f"private-{i}.zip"

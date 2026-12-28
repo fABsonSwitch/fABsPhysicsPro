@@ -5,7 +5,7 @@
       "identifier": "fabsphysicspro:rain_streak",
       "basic_render_parameters": {
         "material": "particles_blend",
-        "texture": "textures/ui/white"
+        "texture": "textures/particle/fpp_solid"
       }
     },
     "components": {

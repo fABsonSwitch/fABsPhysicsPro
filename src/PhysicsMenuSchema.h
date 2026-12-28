@@ -96,7 +96,7 @@ inline constexpr Option options[]={
     {"Blocks","block-debris.json","/client/blockSettings/Lifetime Variance","Lifetime variance (s)",variance},
     {"Blocks","block-debris.json","/client/blockSettings/Scale","Fragment scale",slider(1,.05,8)},
 
-    {"Mobs","mobs.json","/ragdolls","Mob death physics",toggle(false),"Enables local death effects for supported models."},
+    {"Mobs","mobs.json","/ragdolls","Mob death physics",toggle(true),"Enables local death effects for supported models."},
     {"Mobs","mobs.json","/pvpServerCompatibility","PvP server compatibility",toggle(false),"Use death effects for nearby visible mobs and players removed by the server. Ordinary despawns can trigger effects too."},
     {"Mobs","mobs.json","/mobPhysicsType","Death effect",mobType},
     {"Mobs","mobs.json","/jointBreakForce","Joint break force",strength,"For breakable ragdolls."},
@@ -162,7 +162,7 @@ inline constexpr Option options[]={
     {"Projectiles","projectiles.json","/enderpearl/shade","Ender pearl shading",toggle(false)},
 
     {"Snow","snow.json","/snowPhysics","Snow physics",toggle(true)},
-    {"Snow","snow-render.json","/renderSnow","Render snow terrain",toggle(false),"Experimental. Turn on to see the simulated surface."},
+    {"Snow","snow-render.json","/renderSnow","Render snow terrain",toggle(true),"Experimental. Turn on to see the simulated surface."},
     {"Snow","snow.json","/snowTracks","Snow tracks",toggle(true)},
     {"Snow","snow.json","/snowTrackEntities","Tracked entities",integer(6,1,60)},
     {"Snow","snow.json","/snowTrackDistance","Track range (blocks)",slider(48,4,240,1)},
@@ -176,7 +176,7 @@ inline constexpr Option options[]={
 
     {"Weather","weather.json","/weatherParticles","Weather particles",toggle(true)},
     {"Weather","surface.json","/nativePrecipitation","Draw weather particles",toggle(true),"Turn off for an external renderer."},
-    {"Weather","weather-overlay.json","/replaceStockPrecipitation","Replace Minecraft weather",toggle(false),"Requires the effects pack and weather particles."},
+    {"Weather","weather-overlay.json","/replaceStockPrecipitation","Replace Minecraft weather",toggle(true),"Requires the effects pack and weather particles."},
     {"Weather","weather.json","/weatherRainParticleAmount","Rain density",integer(5,0,1000)},
     {"Weather","weather.json","/weatherThunderParticleAmount","Extra storm density",integer(2,0,1000)},
     {"Weather","weather.json","/extraParticlesPerTick","Fallback particles per tick",integer(12,0,128),"Zero disables weather particles."},

@@ -223,6 +223,10 @@ inline void save(Path const& path,Json const& value) {
     out<<value.dump(2)<<'\n';
     out.close();
 }
+inline RuleBook loadOrCreate(Path const& path) {
+    if(!std::filesystem::exists(path)) save(path,defaults());
+    return load(path);
+}
 inline void importJava(Path const& source,Path const& destination) {
     auto data=fromJava(source);
     fresh(destination);

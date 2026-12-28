@@ -121,9 +121,17 @@ int main(int argc,char** argv) {
     if(argc==3) {
         cfg::Path source=argv[1],test=argv[2],native=test/"native",exported=test/"java";
         cfg::fresh(test);
+        auto clean=test/cfg::nativeName;
+        auto first=cfg::loadOrCreate(clean);
+        assert(first.grabKeyCode==0 && cfg::read(clean)==cfg::defaults());
+        assert(!std::filesystem::exists(test/"collapse.json"));
+        auto broken=test/"invalid.json";
+        cfg::save(broken,Json::object());
+        rejects([&]{(void)cfg::loadOrCreate(broken);});
+        assert(cfg::read(broken)==Json::object());
         cfg::importJava(source,native);
         auto path=native/cfg::nativeName;
-        auto actual=cfg::load(path);
+        auto actual=cfg::loadOrCreate(path);
         assert(actual.grabKeyCode==0);
         assert(close(actual.soundVolume,cfg::read(source/cfg::clientName).value("soundVolume",1.)));
         cfg::exportJava(path,source,exported);

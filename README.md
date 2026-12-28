@@ -1,6 +1,6 @@
 # fABs’ Physics Pro
 
-A physics mod for Minecraft Bedrock on Windows. The client adds water splashes, weather particles and debris while sprinting. The dedicated server exposes boat registration, wave sampling and wind data to other mods.
+A physics mod for Minecraft Bedrock on Windows. Break a block into tumbling fragments, leave tracks in snow and watch mobs fall on impact. The dedicated server exposes boat registration, wave sampling and wind data to other mods.
 
 **Development branch** · LeviLamina 26.60.14 · Windows x64
 
@@ -16,14 +16,14 @@ Minecraft keeps its usual gravity rules by default. Sand and gravel still fall. 
 
 ## Trying the development build
 
-Use an isolated instance. Build the target you need, close Minecraft and extract the matching archive under `mods`. The installed folder should be `mods/fABsPhysicsPro`. Client and server DLLs have different targets. Use only one per installation.
+Use an isolated instance. Build the target you need, close Minecraft and extract the matching archive under `mods`. The installed folder should be `mods/fABsPhysicsPro`. Client and server DLLs have different targets. Use only one per installation. On the client, open ModMenuBE with F8 to change settings, or edit the JSON files under `mods/fABsPhysicsPro/config/` while the game is closed. Keep that directory when updating. The client works without ModMenuBE.
 
 LeviLamina loads spray, rain, snow and dust automatically from `mods/fABsPhysicsPro/resource_packs/PhysicsPro/`. If you previously activated the effects pack manually, deactivate that copy to avoid duplicate definitions. The DLL falls back to built-in effects when a definition is missing. Set `oceanParticleAlpha` in `water-effects.json` to control spray opacity. The default is 0.5.
 
 If you have a compatible v190b archive, you can build a local version of the effects pack with the original spray textures. Extract it in place of the bundled PhysicsPro pack, keeping the manifest at the same path. Keep it private.
 
 ```powershell
-python tools/export_effects.py "PhysicsPro-Local.mcpack" --local-jar "path/to/your.jar"
+python tools/export_effects.py "PhysicsPro-Local.mcpack" --local-jar "path/to/your.jar" --signals
 ```
 
 For the optional [splash audio pack](reference/WATER-AUDIO.md), enable the separate pack and set `localSplashPack` to `true` in `water-effects.json`. The volume multiplier is `oceanSplashVolumeNew`. Audio can play with spray turned off.
@@ -44,7 +44,7 @@ The [liquid shader exporter](reference/LIQUID-RENDER.md) adds depth shading to s
 
 ## Water detail
 
-The [FFT exporter](reference/FFT-GPU.md) and [layered ripple exporter](reference/RIPPLE-LAYERS.md) work with a local copy of Bliss 2.1.2 3LR. Select the exported pack in Arke and restart Minecraft before entering a world. Use the effects exporter with `--signals` for layered ripples. Other shaders need their own adapters.
+The [FFT exporter](reference/FFT-GPU.md) and [layered ripple exporter](reference/RIPPLE-LAYERS.md) work with a local copy of Bliss 2.1.2 3LR. Select the exported pack in Arke and restart Minecraft before entering a world. The client ZIP includes the ripple and liquid particle definitions. Other shaders need their own adapters.
 
 For finer water surfaces, turn on `oceanTessellation` in `config/ocean-detail.json`. The distance defaults to 64 blocks. Leave it off if you see gaps or frame drops. See [water mesh tests](reference/OCEAN-SUBDIVISION.md).
 
@@ -58,9 +58,9 @@ Under **Ocean** in ModMenuBE, **Rain splash particles** adds droplets where rain
 
 [Surface API v1](include/SurfaceApi.h) returns up to 512 representative rain, snow and dust particles per frame, plus ripple impulses. Use `surface.json` to control opacity and water impacts. A mod drawing its own weather can disable `nativePrecipitation` to stop the bundled emitter.
 
-The client computes snow deformation beneath nearby living actors every two ticks. [Snow API v1](include/SnowApi.h) exposes changed density records to renderers. An experimental snow renderer is available through `renderSnow` in `snow-render.json`. The simulation leaves blocks, collisions and saves untouched. In `snow.json`, `snowPhysics` and `snowTracks` default on. `snowTrackDistance` defaults to 48 and `snowTrackEntities` to 6. `snowQuality` selects two samples per axis with 0 and four with 1.
+The client computes snow deformation beneath nearby living actors every two ticks. [Snow API v1](include/SnowApi.h) exposes changed density records to renderers. New installations have `renderSnow` enabled in `snow-render.json`. The simulation leaves blocks, collisions and saves untouched. In `snow.json`, `snowPhysics` and `snowTracks` default on. `snowTrackDistance` defaults to 48 and `snowTrackEntities` to 6. `snowQuality` selects two samples per axis with 0 and four with 1.
 
-Rain, snow and desert dust follow local conditions. Bedrock weather remains active by default. To try replacement weather, set `replaceStockPrecipitation` in `weather-overlay.json`. In `weather.json`, `weatherParticles` controls the effects and `extraParticlesPerTick` limits the fallback emitter. Set it to zero to disable emission. See [wind and weather tests](reference/WEATHER-FIELD.md).
+Rain, snow and desert dust follow local conditions. New installations enable replacement precipitation. Set `replaceStockPrecipitation` to `false` in `weather-overlay.json` to restore Bedrock precipitation. In `weather.json`, `weatherParticles` controls the effects and `extraParticlesPerTick` limits the fallback emitter. Set it to zero to disable emission. See [wind and weather tests](reference/WEATHER-FIELD.md).
 
 Sprinting actors can kick up debris on loaded solid ground. The client creates a separate `debris.json` with `sprintingPhysicsParticles` enabled and `blockPhysicsRange` set to 96 blocks. Set the range to zero or disable the switch to suppress these effects. The range uses the camera actor's eye position.
 
@@ -78,7 +78,7 @@ The client creates `config.json` in its LeviLamina config directory. Version 1 h
 
 ## Current limits
 
-Water depth checks cover loaded, stationary water. For the tests with Arke and Bliss 3LR see [wave detail](reference/FFT-GPU.md), [boat spray](reference/BOAT-SPRAY.md) and [ripple layers](reference/RIPPLE-LAYERS.md). Other shaders need independent testing. The server package exposes integration APIs. It does not run the client renderer. Falling structures, ragdolls, cloth and an in-game settings screen remain in development.
+Water depth checks cover loaded, stationary water. For the tests with Arke and Bliss 3LR see [wave detail](reference/FFT-GPU.md), [boat spray](reference/BOAT-SPRAY.md) and [ripple layers](reference/RIPPLE-LAYERS.md). Other shaders need independent testing. The server package exposes integration APIs. It does not run the client renderer. Local mob death physics is on for new profiles. Set `ragdolls` to `false` in `mobs.json` to turn it off. Multiplayer behaviour and cloth clipping are still being tested.
 
 [Feature coverage](reference/COVERAGE.md), [Java defaults](reference/DEFAULTS.md) and [verification](reference/NOTES.md) describe the private Java inputs, implementation differences and outstanding checks. No Java binaries or assets are required to build or use the DLLs.
 
@@ -104,7 +104,7 @@ foreach ($side in "client", "server") {
 
 For the verified offline build, dot-source `./tools/LocalSdk.ps1 <tool-root> $side` inside the loop before Push-Location in a fresh VS shell. The tool root contains xmake, llvm and xg/.xmake/packages. This reads installed package metadata, headers, libraries and tools, and stages xmake rules and local paths in this project's ignored build folder. Leave FPP_LOCAL_SDK unset for normal xmake dependency resolution.
 
-The packager validates the architecture, expected DLL exports, imports, manifest and ZIP entries. It writes separate client and server ZIPs to `dist/` along with SHA256SUMS.txt. Each contains only `fABsPhysicsPro/manifest.json` and `fABsPhysicsPro/fABsPhysicsPro.dll`.
+The packager validates the architecture, expected DLL exports, imports, manifest and ZIP entries. It writes separate client and server ZIPs to `dist/` along with SHA256SUMS.txt. Both archives contain the manifest, icon and DLL under `fABsPhysicsPro/`. Only the client ZIP includes `resource_packs/PhysicsPro/`. Neither ZIP ships a world, shader pack or user config.
 
 ## Integrating a future boat mod
 

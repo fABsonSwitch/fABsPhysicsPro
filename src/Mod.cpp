@@ -40,7 +40,7 @@ public:
     }
     bool load() {
         auto& mod=*ll::mod::NativeMod::current();
-        constexpr auto version="0.1.0-dev.202";
+        constexpr auto version="0.1.0-dev.205";
         mod.getLogger().info("fABs’ Physics Pro | Boat API v1 | {}",version);
 #ifdef LL_PLAT_C
         try {
@@ -61,7 +61,7 @@ public:
         } config;
         struct Mobs {
             int version=1;
-            bool ragdolls=false;
+            bool ragdolls=true;
             bool pvpServerCompatibility=false;
             bool breakable=false;
             int mobPhysicsType=-1;
@@ -93,11 +93,11 @@ public:
         } buoyancy;
         struct Overlay {
             int version = 1;
-            bool replaceStockPrecipitation = false;
+            bool replaceStockPrecipitation = true;
         } overlay;
         struct SnowDisplay {
             int version = 1;
-            bool renderSnow = false;
+            bool renderSnow = true;
         } display;
         WaterEffects water;
         liquid::Settings liquids;
@@ -192,12 +192,9 @@ public:
                 return false;
             }
             auto const blockFile=mod.getConfigDir() / debris::config::nativeName;
-            if(std::filesystem::exists(blockFile)) {
-                auto loaded=std::make_shared<debris::RuleBook>(debris::config::load(blockFile));
-                mod.getLogger().info("Block rules {} animations {} aliases {}",loaded->blocks.size(),
-                                     loaded->animations.size(),loaded->aliases.size());
-                blocks=std::move(loaded);
-            }
+            blocks=std::make_shared<debris::RuleBook>(debris::config::loadOrCreate(blockFile));
+            mod.getLogger().info("Block rules {} animations {} aliases {}",blocks->blocks.size(),
+                                 blocks->animations.size(),blocks->aliases.size());
             // Version 1 predates short mouse clicks. Upgrade in memory, preserving
             // the existing file and validating every original field as before.
             bool upgradedLiquid=false;
