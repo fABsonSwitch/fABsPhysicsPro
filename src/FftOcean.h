@@ -90,8 +90,12 @@ struct Random {
 struct Mode {
     Complex forward,backward;
     float omega{},kx{},kz{};
-    Bin phase(float t) const {
-        float const angle=omega*t,c=std::cos(angle),s=std::sin(angle);
+    Complex turn(float t) const {
+        float const angle=omega*t;
+        return {std::cos(angle),std::sin(angle)};
+    }
+    Bin phase(Complex turned) const {
+        float const c=turned.r,s=turned.i;
         Complex const h=forward*Complex{c,-s}+backward*Complex{c,s};
         // Conjugate all three fields once before the horizontal pass.
         return {{-h.i*kx,-h.r*kx},{h.r,-h.i},{-h.i*kz,-h.r*kz}};
@@ -263,7 +267,28 @@ public:
         float const time=fftSeconds*1.5f;
         if(!std::isfinite(time) || !std::isfinite(time*64.f)) return false;
         for(int l=0;l<4;++l) {
-            for(int k=0;k<area;++k) work[k]=modes[l*area+k].phase(time);
+            // Mirroring x or z leaves the frequency unchanged. Compute each
+            // rotation once, retaining each cell's own amplitude and direction.
+            auto const* layer=modes.data()+l*area;
+            int const half=n/2;
+            for(int z=0;z<=half;++z) {
+                int const row=z*n, opposite=(n-z)*n;
+                bool const pair=z>0 && z<half;
+                for(int x : {0,half}) {
+                    auto const turn=layer[row+x].turn(time);
+                    work[row+x]=layer[row+x].phase(turn);
+                    if(pair) work[opposite+x]=layer[opposite+x].phase(turn);
+                }
+                for(int x=1;x<half;++x) {
+                    auto const turn=layer[row+x].turn(time);
+                    work[row+x]=layer[row+x].phase(turn);
+                    work[row+n-x]=layer[row+n-x].phase(turn);
+                    if(pair) {
+                        work[opposite+x]=layer[opposite+x].phase(turn);
+                        work[opposite+n-x]=layer[opposite+n-x].phase(turn);
+                    }
+                }
+            }
             for(int i=0;i<n;++i) transform(i*n,1);
             for(int i=0;i<n;++i) transform(i,n);
             for(int z=0;z<n;++z) for(int x=0;x<n;++x) {
