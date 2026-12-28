@@ -16,6 +16,8 @@ Minecraft keeps its usual gravity rules by default. Sand and gravel still fall. 
 
 ## Trying the development build
 
+Choose **client** for LeviLauncher, including when you host a world from the game. Choose **server** for a Windows dedicated server. Each player needs the client mod for visual effects. Installing the server build alone cannot add those visuals to connected players.
+
 Use an isolated instance. Build the target you need, close Minecraft and extract the matching archive under `mods`. The installed folder should be `mods/fABsPhysicsPro`. Client and server DLLs have different targets. Use only one per installation. On the client, open ModMenuBE with F8 to change settings, or edit the JSON files under `mods/fABsPhysicsPro/config/` while the game is closed. Keep that directory when updating. The client works without ModMenuBE.
 
 LeviLamina loads spray, rain, snow and dust automatically from `mods/fABsPhysicsPro/resource_packs/PhysicsPro/`. If you previously activated the effects pack manually, deactivate that copy to avoid duplicate definitions. The DLL falls back to built-in effects when a definition is missing. Set `oceanParticleAlpha` in `water-effects.json` to control spray opacity. The default is 0.5.
@@ -77,6 +79,8 @@ Set `oceanAdjustHitbox` in `targeting.json` to shift block targeting with the wa
 The client creates `config.json` in its LeviLamina config directory. Version 1 has two switches, `oceanPhysics` and `oceanParticles`, both on by default. Turn off `oceanParticles` to keep custom boat poses without extra splashes. Turn off `oceanPhysics` to disable the client ocean simulation. Snow, weather, wind and sprint debris have separate settings. Re-enable the mod after edits. Registration and standalone sampling stay available. An unreadable file or unknown version blocks enablement to preserve the existing file.
 
 ## Current limits
+
+Playback is optional. The client reads the [Playback SDK](https://github.com/wo55555/playback-sdk) to detect pause and seek events. A seek clears temporary physics objects. Earlier object positions are not stored in the recording. Smoke and debris after timeline edits are still under test.
 
 Water depth checks cover loaded, stationary water. For the tests with Arke and Bliss 3LR see [wave detail](reference/FFT-GPU.md), [boat spray](reference/BOAT-SPRAY.md) and [ripple layers](reference/RIPPLE-LAYERS.md). Other shaders need independent testing. The server package exposes integration APIs. It does not run the client renderer. Local mob death physics is on for new profiles. Set `ragdolls` to `false` in `mobs.json` to turn it off. Multiplayer behaviour and cloth clipping are still being tested.
 

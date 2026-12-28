@@ -1,0 +1,76 @@
+"""Validate both lip placements against the local archives without contacting GitHub."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+import tomllib
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+MOD = "fABsPhysicsPro"
+REPO = "github.com/fABsonSwitch/" + MOD
+DEST = f"mods/{MOD}/"
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def check(version, root=ROOT):
+    spec = tomllib.loads((root / "lip.toml").read_text("utf-8"))
+    require(spec["format"] == 4 and spec["id"] == REPO and spec["version"] == version, "package identity")
+    require(spec["info"]["logo"].replace("{{version}}", version) ==
+            f"https://raw.githubusercontent.com/fABsonSwitch/{MOD}/v{version}/icon.png", "icon URL")
+    entries = spec["variants"][""]
+    require(sorted(entry["side"] for entry in entries) == ["client", "server"], "missing or duplicate side")
+    dist = root / "dist"
+    sums = (dist / f"SHA256SUMS-{version}.txt").read_text("ascii").splitlines()
+    for entry in entries:
+        side = entry["side"]
+        client = side == "client"
+        require(entry["platform"] == "win-x64", "platform")
+        require(entry["deps"] == {"github.com/LiteLDev/LeviLamina": "26.60.14"}, "loader dependency")
+        protected = [DEST + "config/"]
+        if client:
+            protected += [DEST + "water-library/", DEST + "water-selection.json"]
+        require(set(entry["preserve"]) == set(protected), "update would discard settings")
+        asset, = entry["assets"]
+        place, = asset["place"]
+        require(asset["type"] == "zip" and place == {"src": MOD + "/", "dest": DEST}, "installation root")
+        url, = asset["urls"]
+        name = f"{MOD}-{version}-{side}-windows-x64.zip"
+        require(url.replace("{{id}}", REPO).replace("{{version}}", version) ==
+                f"https://{REPO}/releases/download/v{version}/{name}", "release URL")
+        path = dist / name
+        require(f"{sha256(path.read_bytes()).hexdigest().upper()}  {name}" in sums, "checksum")
+        with ZipFile(path) as archive:
+            files = {}
+            for source in archive.namelist():
+                require(source.startswith(place["src"]), "entry outside package")
+                dest = place["dest"] + source[len(place["src"]):]
+                require(all(item not in ("", ".", "..") for item in dest.split("/")) and
+                        not set("\\:").intersection(dest), "invalid path")
+                require(not any(dest.startswith(p) for p in protected), "overwrites private data")
+                files[dest] = source
+            require(len({d.casefold() for d in files}) == len(archive.namelist()), "duplicate target")
+            manifest = json.loads(archive.read(files[DEST + "manifest.json"]))
+            require((manifest["name"], manifest["platform"], manifest["version"], manifest["entry"]) ==
+                    (MOD, side, version, MOD + ".dll"), "manifest mismatch")
+            require(archive.read(files[DEST + "icon.png"]) == (root / "icon.png").read_bytes(), "icon")
+            require(archive.read(files[DEST + manifest["entry"]])[:2] == b"MZ", "native entry")
+            pack = DEST + "resource_packs/PhysicsPro/"
+            require((pack + "manifest.json" in files) == client, "pack location")
+            allowed = {DEST + file for file in ("manifest.json", "icon.png", MOD + ".dll")}
+            if client:
+                notice = DEST + "licenses/playback-sdk.txt"
+                require(archive.read(files[notice]) == (root / "src/third_party/playback/LICENSE").read_bytes(),
+                        "SDK notice")
+                allowed.add(notice)
+                allowed.update(file for file in files if file.startswith(pack))
+            require(set(files) == allowed, "unexpected installed file")
+            print(f"{side} {version} placed {len(files)} entries under {DEST}")
+
+
+if __name__ == "__main__":
+    check(sys.argv[1])

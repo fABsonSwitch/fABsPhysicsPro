@@ -44,6 +44,7 @@ try {
         }
         $files = [ordered]@{ "manifest.json" = "$folder/manifest.json"; "$id.dll" = "$folder/$id.dll"; "icon.png" = (Resolve-Path icon.png).Path }
         if ($side -eq "client") {
+            $files.Add("licenses/playback-sdk.txt", (Resolve-Path src/third_party/playback/LICENSE).Path)
             # A mod resource directory is discovered by LeviLamina. Never bundle a private pack.
             $pack = Join-Path $out.FullName "effects-$([guid]::NewGuid().ToString('N')).tmp"
             & $Python -B tools/export_effects.py $pack --signals
@@ -112,6 +113,8 @@ try {
         "$((Get-FileHash $path).Hash)  $name"
     }
     $hashes | Set-Content "$out/SHA256SUMS-$version.txt" -Encoding ascii
+    & $Python -B tools/check_install.py $version
+    if ($LASTEXITCODE) { throw "Installer metadata or placement failed" }
     Get-ChildItem "$out/SHA256SUMS-*.txt" | Sort-Object Name | Get-Content |
         Set-Content "$out/SHA256SUMS.txt" -Encoding ascii
     $hashes

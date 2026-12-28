@@ -1,0 +1,35 @@
+format = 4
+id = "github.com/fABsonSwitch/fABsPhysicsPro"
+version = "0.1.0-dev.207"
+
+[info]
+name = "fABs' Physics Pro"
+description = "Block debris, snow tracks, cloth, weather and mob physics for Bedrock. Includes a separate dedicated server build."
+tags = ["gameplay"]
+logo = "https://raw.githubusercontent.com/fABsonSwitch/fABsPhysicsPro/v{{version}}/icon.png"
+
+[[variants.""]]
+side = "client"
+platform = "win-x64"
+preserve = ["mods/fABsPhysicsPro/config/", "mods/fABsPhysicsPro/water-library/", "mods/fABsPhysicsPro/water-selection.json"]
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina" = "26.60.14"
+
+[[variants."".assets]]
+type = "zip"
+urls = ["https://{{id}}/releases/download/v{{version}}/fABsPhysicsPro-{{version}}-client-windows-x64.zip"]
+place = [{ src = "fABsPhysicsPro/", dest = "mods/fABsPhysicsPro/" }]
+
+[[variants.""]]
+side = "server"
+platform = "win-x64"
+preserve = ["mods/fABsPhysicsPro/config/"]
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina" = "26.60.14"
+
+[[variants."".assets]]
+type = "zip"
+urls = ["https://{{id}}/releases/download/v{{version}}/fABsPhysicsPro-{{version}}-server-windows-x64.zip"]
+place = [{ src = "fABsPhysicsPro/", dest = "mods/fABsPhysicsPro/" }]
