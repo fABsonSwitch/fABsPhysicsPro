@@ -17,6 +17,7 @@
 #include "RagdollPolicy.h"
 #include "RagdollFire.h"
 #include "client/PhysicsBurnClient.h"
+#include "client/FireClient.h"
 #include "MobRules.h"
 #include "BlockDebrisConfig.h"
 #include "MobFragments.h"
@@ -458,7 +459,12 @@ LL_TYPE_INSTANCE_HOOK(
             body->queued=true;
         }
     }
-    return origin(actor,renderer,shadow);
+    auto& fire=*mOnFireActors;
+    auto const before=fire.size();
+    bool const handled=origin(actor,renderer,shadow);
+    if(handled && fire.size()==before+1 && fire.back()==&actor && flames::replacesActor(actor))
+        fire.pop_back();
+    return handled;
 }
 LL_TYPE_INSTANCE_HOOK(
     Capture,ll::memory::HookPriority::Normal,DataDrivenRendererV2,&DataDrivenRendererV2::generateFrame,uint,

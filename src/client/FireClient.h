@@ -17,6 +17,7 @@ bool stop();
 bool active();
 float emberAmount();
 bool burnsBodies();
+bool replacesActor(Actor& actor);
 void reset();
 uintptr_t levelKey();
 void tick(LocalPlayer&,Dimension*,WeatherConfig const&,WindDomain&,

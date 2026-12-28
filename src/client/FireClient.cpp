@@ -6,6 +6,7 @@
 #include "ll/api/memory/Hook.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/legacy/ActorRuntimeID.h"
 #include "mc/client/renderer/block/BlockTessellator.h"
 #include "mc/client/renderer/chunks/RenderChunkCoordinator.h"
 #include "mc/client/renderer/game/LevelRenderer.h"
@@ -52,6 +53,15 @@ std::unique_ptr<World> world;
 std::atomic<std::shared_ptr<Frame const>> latest{};
 std::atomic_uint64_t draws{},quads{},failures{};
 std::atomic_uint64_t clock{},shown{},skippedMeshes{},rebuilds{};
+// Suppress only the vanilla flame pass for actors with a recent submitted
+// replacement. Keep player overlays, damage and the burning flag untouched.
+struct DrawnMobs {
+    uintptr_t level{};
+    uint64_t sequence{};
+    std::vector<uint64_t> ids;
+};
+std::atomic<std::shared_ptr<DrawnMobs const>> drawnMobs{};
+std::atomic_uint64_t skippedActorFlames{};
 
 struct Hidden {
     uintptr_t dimension{};
@@ -137,12 +147,24 @@ bool ready(mce::TexturePtr const& t) {
 }
 }
 bool active() {return bool(world);}
+bool replacesActor(Actor& actor) {
+    auto const drawn=drawnMobs.load();
+    if(!drawn || clock.load()-drawn->sequence>2 || !actor.hasRuntimeID() || actor.isPlayer() ||
+       drawn->level!=reinterpret_cast<uintptr_t>(&actor.getLevel())) return false;
+    auto const id=uint64_t(actor.getRuntimeID().rawID);
+    if(!std::binary_search(drawn->ids.begin(),drawn->ids.end(),id)) return false;
+    ++skippedActorFlames;
+    return true;
+}
 bool burnsBodies() {return world && world->domain.settings.burnsBodies();}
 uintptr_t levelKey() {
     auto frame=latest.load();
     return frame?frame->level:0;
 }
 void reset() {
+    drawnMobs.store({});
+    if(auto const count=skippedActorFlames.exchange(0))
+        ll::mod::NativeMod::current()->getLogger().info("Stock actor flames replaced {}",count);
     latest.store({});
     if(!world) return;
     auto& w=*world;
@@ -324,6 +346,10 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
     if(!native::position(eye)) return;
     static thread_local particles::Build batch;
     batch.faces.clear();
+    auto const prior=drawnMobs.load();
+    bool const collect=!prior || prior->sequence!=frame->sequence;
+    static thread_local std::vector<uint64_t> owners;
+    owners.clear();
     batch.faces.reserve(frame->rows.size());
     for(auto const& p:frame->rows) {
         auto const image=appearance(p,frame->settings,ctx.mFrameAlpha);
@@ -340,11 +366,20 @@ void render(uintptr_t level,BaseActorRenderContext& ctx) {
         double const inset=image.inset();
         particles::Sprite sprite{image.center,right,up,normal,image.color,image.width*.5,image.height*.5,image.alpha,
             {(x+inset)/256.,(y+inset)/288.},{(x+32.-inset)/256.,(y+32.-inset)/288.},{},15,15};
-        if(particles::valid(sprite)) batch.faces.push_back(sprite);
+        if(!particles::valid(sprite)) continue;
+        batch.faces.push_back(sprite);
+        if(collect && p.owner.kind==Kind::BurningActor && p.owner.id && flame(p.type))
+            owners.push_back(p.owner.id);
     }
     if(batch.faces.empty()) return;
     auto status=particles::submit(ctx.mScreenContext,ctx.mImpl->mCameraTargetPosition.get(),camera,frame->texture,model,batch);
-    if(status.result==particles::Result::Submitted) {shown=frame->sequence;++draws;quads+=status.count;}
-    else ++failures;
+    if(status.result==particles::Result::Submitted) {
+        shown=frame->sequence;++draws;quads+=status.count;
+        if(collect && !owners.empty() && status.count==batch.faces.size()) {
+            std::sort(owners.begin(),owners.end());
+            owners.erase(std::unique(owners.begin(),owners.end()),owners.end());
+            drawnMobs.store(std::make_shared<DrawnMobs>(frame->level,frame->sequence,owners));
+        } else if(collect && prior) drawnMobs.store({});
+    } else {drawnMobs.store({});++failures;}
 }
 }
