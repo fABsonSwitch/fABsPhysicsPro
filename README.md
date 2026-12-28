@@ -2,9 +2,9 @@
 
 A physics mod for Minecraft Bedrock on Windows. Break a block into tumbling fragments, leave tracks in snow and watch mobs fall on impact. The dedicated server supports opt-in block collapse and exposes boat registration, wave sampling and wind data to other mods.
 
-**v0.9.0 pre-release** · LeviLamina 26.60.14 · Windows x64
+**v0.9.5 pre-release** · LeviLamina 26.60.14 · Windows x64
 
-[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/fABsPhysicsPro-0.9.0-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/fABsPhysicsPro-0.9.0-server-windows-x64.zip) · [Release notes and checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v0.9.0)
+[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/fABsPhysicsPro-0.9.5-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/fABsPhysicsPro-0.9.5-server-windows-x64.zip) · [Release notes and checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v0.9.5)
 
 Both DLLs are unsigned and may be blocked by Windows policy. Back up worlds before testing. Two-player synchronisation, PvP and replay exports still need verification. Performance varies with resolution, shaders and scene complexity.
 
@@ -12,18 +12,18 @@ Both DLLs are unsigned and may be blocked by Windows policy. Back up worlds befo
 
 Choose one ZIP for **3LR distant terrain and Physics Pro Advanced water**.
 
-- **[Bliss 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Bliss_3LR_Physics_Pro.zip)**
-- **[Complementary Reimagined 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Complementary_Reimagined_3LR_Physics_Pro.zip)**
-- **[Complementary Unbound 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Complementary_Unbound_3LR_Physics_Pro.zip)**
-- **[Spooklementary 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Spooklementary_3LR_Physics_Pro.zip)**
-- **[Solas 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Solas_3LR_Physics_Pro.zip)**
-- **[Photon 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Photon_3LR_Physics_Pro.zip)**
-- **[Derivative 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Derivative_3LR_Physics_Pro.zip)**
-- **[MakeUp Ultrafast 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/MakeUp_Ultrafast_3LR_Physics_Pro.zip)**
+- **[Bliss 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/Bliss_3LR_Physics_Pro.zip)**
+- **[Complementary Reimagined 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/Complementary_Reimagined_3LR_Physics_Pro.zip)**
+- **[Complementary Unbound 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/Complementary_Unbound_3LR_Physics_Pro.zip)**
+- **[Spooklementary 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/Spooklementary_3LR_Physics_Pro.zip)**
+- **[Solas 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/Solas_3LR_Physics_Pro.zip)**
+- **[Photon 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/Photon_3LR_Physics_Pro.zip)**
+- **[Derivative 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/Derivative_3LR_Physics_Pro.zip)**
+- **[MakeUp Ultrafast 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/MakeUp_Ultrafast_3LR_Physics_Pro.zip)**
 
 Keep the ZIP intact in `mods/arke/shaderpacks/`. Select it in Arke, enable Ocean Physics and restart Minecraft. These are client downloads. The test setup used Arke 0.1.9 and LLLayerRidge 0.1.3-beta.1.
 
-[SHA-256 checksums for the client, server and all eight shaders](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/SHA256SUMS-Physics-Pro.txt)
+[SHA-256 checksums for the client, server and all eight shaders](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.5/SHA256SUMS-Physics-Pro.txt)
 
 The seven new packs were checked in an Overworld ocean scene on an RTX 2080 Ti. Bliss has the most testing and remains the recommended choice for the extra liquid and debris rendering passes. The new ports focus on waves, foam, ripples and distant terrain. Foam visibility, rain, underwater lighting and boat interiors can vary. Spooklementary has dense fog in rain. Derivative uses Physics Pro’s water simulation in place of its own. Other dimensions, graphics presets and hardware still need testing.
 
@@ -36,7 +36,7 @@ The seven new packs were checked in an Overworld ocean scene on an RTX 2080 Ti. 
 For the eight ready-to-use downloads, follow the instructions above. To prepare your own supported shader packs instead, follow these steps.
 
 1. Install Arke, select a supported original shader ZIP and close Minecraft.
-2. Download and extract the [matching source archive](https://github.com/fABsonSwitch/fABsPhysicsPro/archive/refs/tags/v0.9.0.zip). In PowerShell, open the extracted folder containing `common.lua`. Set the path below to your instance's `mods` folder. Move any existing `water-library` to a backup location first.
+2. Download and extract the [matching source archive](https://github.com/fABsonSwitch/fABsPhysicsPro/archive/refs/tags/v0.9.5.zip). In PowerShell, open the extracted folder containing `common.lua`. Set the path below to your instance's `mods` folder. Move any existing `water-library` to a backup location first.
 3. Run the following with Python 3.13. The tool scans your originals and writes a new library.
 
 ```powershell
@@ -157,7 +157,7 @@ foreach ($side in "client", "server") {
 
 For the verified offline build, dot-source `./tools/LocalSdk.ps1 <tool-root> $side` inside the loop before Push-Location in a fresh VS shell. The tool root contains xmake, llvm and xg/.xmake/packages. This reads installed package metadata, headers, libraries and tools, and stages xmake rules and local paths in this project's ignored build folder. Leave FPP_LOCAL_SDK unset for normal xmake dependency resolution.
 
-The packager validates the architecture, expected DLL exports, imports, manifest and ZIP entries. It writes separate client and server ZIPs to `dist/` along with a versioned checksum file such as `SHA256SUMS-0.9.0.txt`. Both archives contain the manifest, icon and DLL under `fABsPhysicsPro/`. Only the client ZIP includes `resource_packs/PhysicsPro/`. Neither ZIP ships a world, shader pack or user config.
+The packager validates the architecture, expected DLL exports, imports, manifest and ZIP entries. It writes separate client and server ZIPs to `dist/` along with a versioned checksum file such as `SHA256SUMS-0.9.5.txt`. Both archives contain the manifest, icon and DLL under `fABsPhysicsPro/`. Only the client ZIP includes `resource_packs/PhysicsPro/`. Neither ZIP ships a world, shader pack or user config.
 
 ## Integrating a future boat mod
 

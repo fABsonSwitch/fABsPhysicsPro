@@ -4,6 +4,13 @@
 
 namespace physics_pro::wearables::masking {
 namespace a=cloth::assignments;
+// Only the cape leaf is replaced. Never hide the body or a wing mount.
+inline bool capeBone(std::string_view name) {
+    return name=="cape" || name=="Cape";
+}
+inline bool replacesCape(cloth::Route route) {
+    return route==cloth::Route::AssignedBack;
+}
 // The client owns these maps. Walk the few active rigs by key so restoration
 // does not depend on the client's bucket layout or keep a stale iterator.
 template<class Rigs,class Key> auto findRig(Rigs& rigs,Key key) {
@@ -33,6 +40,7 @@ template<class Rig,class Name,class Origin> int playerRig(Rig const& bones,Name 
 // The articulated resource pack also uses secondary joints. Only normalize
 // their names for visibility. A peg still pins to the original upper leg.
 inline std::string_view part(std::string_view name) {
+    if(capeBone(name))return "cape";
     auto mapped=a::visibilityPart(name);
     if(mapped!=name)return mapped;
     bool left=name.starts_with("left");

@@ -248,9 +248,15 @@ bool drawMob(void* context,ragdoll::native::Batch const& batch) {
         if(batch.triangulated) {
             std::vector<particles::Build> chunks;
             if(!particles::mob::batches(chunks,v,batch.tagged)) return false;
-            for(auto const& chunk:chunks)
+            for(auto& chunk:chunks) {
+                if(!batch.tagged && (batch.sky!=15 || batch.blockLight!=0))
+                    for(auto& face:chunk.faces) {
+                        face.sky=batch.sky;
+                        face.blockLight=batch.blockLight;
+                    }
                 if(particles::submit(view.screen,view.target,view.camera,texture,batch.definition,chunk).result!=
                     particles::Result::Submitted) return false;
+            }
             return true;
         }
         particles::Build built;

@@ -1,4 +1,4 @@
-local version = "0.9.0"
+local version = "0.9.5"
 set_version(version)
 add_rules("mode.debug", "mode.release")
 set_runtimes("MD")

@@ -5,6 +5,7 @@
 #include "SkinCape.h"
 #include "ClothPlayer.h"
 #include "mc/world/level/material/Material.h"
+#include "mc/world/level/BlockSource.h"
 #include "mc/client/renderer/actor/ActorResourceDefinition.h"
 #include "mc/client/renderer/actor/ActorRenderData.h"
 #include "mc/util/MolangScriptArg.h"
@@ -63,7 +64,8 @@ struct Part {Pose pose;Box box;};
 using Rig=std::map<std::string,Part,std::less<>>;
 struct PlayerState {
     Actor const* owner{};
-    bool coveredBack{};
+    bool customBack{};
+    uint8_t sky=15,blockLight=0;
     Rig rig;
     std::map<std::pair<std::string,std::string>,Slot> slots;
 };
@@ -112,7 +114,7 @@ Mask maskFor(Actor& actor) {
     std::lock_guard lock(guard);
     auto found=states.find(uint64_t(actor.getRuntimeID().rawID));
     if(found==states.end() || found->second.owner!=&actor)return mask;
-    if(found->second.coveredBack)a::include(mask.bones,"cape");
+    if(found->second.customBack)a::include(mask.bones,"cape");
     static constexpr char const* armorNames[]={"head","chest","legs","feet"};
     for(auto const& [tag,slot]:found->second.slots) {
         auto stamp=slot.drawn->load();
@@ -178,6 +180,24 @@ struct PoseScope {
             for(auto const& edit:scope->edits)
                 if(edit.component.get()==component && edit.key==key && edit.index==index)return true;
         return false;
+    }
+    // The player can have a second, dedicated cape rig. Cover both cached
+    // matrices and scales rebuilt by the animator, only for this draw.
+    void hideCape(Actor& actor,Mask const& mask) {
+        if(!actor.mAnimationComponent || !a::includesPart(mask.bones,"cape"))return;
+        for(auto& [key,bones]:*actor.mAnimationComponent->mBoneOrientations) {
+            for(size_t i=0;i<bones.size();++i) {
+                auto& bone=bones[i];
+                if(!masking::capeBone(bone.mName->getString()) ||
+                   owned(actor.mAnimationComponent.get(),key,i))continue;
+                auto& matrix=*bone.mMatrix->_m;
+                Saved edit{actor.mAnimationComponent,key,i,matrix,{}};
+                if(!edit.rest.hide(restScale(bone),localScale(bone)))continue;
+                for(unsigned j=0;j<3;++j)matrix[j]*=masking::RestScale::factor;
+                edits.push_back(std::move(edit));
+                ++restEdits;++bonesHidden;
+            }
+        }
     }
     // Before the draw: hide a fully replaced leg and its outer skin layer.
     // Only a complete replacement hides the limb. An outer layer alone, held
@@ -289,6 +309,7 @@ LL_TYPE_INSTANCE_HOOK(ClothFrame,ll::memory::HookPriority::Normal,DataDrivenRend
         if(!actor || !actor->isPlayer())continue;
         ++playerFrames;
         auto const mask=maskFor(*actor);
+        pose.hideCape(*actor,mask);
         pose.hideLegs(*actor,mask);
         if(!geometryHook)pose.apply(*actor,mask);
     }
@@ -303,7 +324,9 @@ LL_TYPE_INSTANCE_HOOK(ClothModel,ll::memory::HookPriority::Normal,DataDrivenMode
     Busy inUse;
     PoseScope pose;
     ++individualFrames;
-    pose.hideLegs(*data.mActor,maskFor(*data.mActor));
+    auto const mask=maskFor(*data.mActor);
+    pose.hideCape(*data.mActor,mask);
+    pose.hideLegs(*data.mActor,mask);
     origin(std::move(renderer),data,pos,camera);
 }
 // The player pose is evaluated while V2 builds the frame. Hide the final
@@ -317,7 +340,9 @@ LL_TYPE_INSTANCE_HOOK(ClothGeometry,ll::memory::HookPriority::Normal,ClientAnima
     auto* actor=mRenderParams->mActor;
     if(!actor || !actor->isPlayer() || actor->mAnimationComponent.get()!=this)return bones;
     ++geometryCalls;
-    scope->apply(*actor,maskFor(*actor),&bones);
+    auto const mask=maskFor(*actor);
+    if(a::includesPart(mask.bones,"cape"))scope->hideCape(*actor,mask);
+    scope->apply(*actor,mask,&bones);
     return bones;
 }
 LL_TYPE_INSTANCE_HOOK(ClothArmor,ll::memory::HookPriority::Normal,DataDrivenModel,
@@ -442,7 +467,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
     auto group=client->getTextureGroup();
     debris::wind::Reader wind(*local,dimension,weather,field);
     for(auto& [id,state]:states) {
-        state.coveredBack=false;
+        state.customBack=false;
         for(auto& [tag,slot]:state.slots)slot.seen=false;
     }
     size_t active=0;
@@ -477,16 +502,13 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         // require a nonempty name and never override this internal slot.
         if(plan.cape==Route::DynamicCape || plan.cape==Route::StaticCape)
             plan.layers.push_back({"body","",plan.cape==Route::DynamicCape});
-        // Armour can cover an assigned Back item without releasing the stock
-        // cape. Keep this mask even when no cloth needs to be simulated.
-        bool coveredBack=equippedCape && plan.cape==Route::AssignedBack &&
-            std::none_of(plan.layers.begin(),plan.layers.end(),[&](auto const& layer){
-                return !layer.name.empty() && pieces.at(layer.name).mesh.rules.category=="Back";
-            });
-        if(plan.layers.empty() && !coveredBack){++stats.hidden;return true;}
+        // Back owns the cape from selection until removal, including the
+        // first frame, texture uploads, armour coverage and missed draws.
+        bool const customBack=masking::replacesCape(plan.cape);
+        if(plan.layers.empty() && !customBack){++stats.hidden;return true;}
         auto& state=states[uint64_t(player.getRuntimeID().rawID)];
         if(state.owner!=&player){state={};state.owner=&player;}
-        state.coveredBack=coveredBack;
+        state.customBack=customBack;
         if(plan.layers.empty()){++stats.hidden;return true;}
         auto rig=snapshot(player,feet);
         if(!rig.contains("body")) {
@@ -499,6 +521,17 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         ++stats.rigs;
         auto model=debris::particles::definition(player);
         if(!model)return true;
+        // One loaded-cell lookup per wearer on the simulation thread.
+        // Feed both channels to the light map. Pre-darkening vertex colours
+        // here would double the shading applied by a shader pack.
+        auto& blocks=dimension->getBlockSourceFromMainChunkSource();
+        BlockPos const cell{int(std::floor(feet.x)),int(std::floor(feet.y+(player.isSneaking()?1.:1.3))),
+                            int(std::floor(feet.z))};
+        if(cell.y>=blocks.getMinHeight() && cell.y<blocks.getMaxHeight() && blocks.hasChunksAt(cell,0,false)) {
+            auto const light=blocks.getBrightnessPair(cell);
+            state.sky=light.sky->mValue;
+            state.blockLight=light.block->mValue;
+        }
         std::vector<Box> boxes;
         struct Step {Slot* slot;Frame frame;std::vector<Collider> parts;bool ok=false;};
         std::vector<Step> steps;
@@ -602,7 +635,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         return true;
     });
     for(auto& [id,state]:states)std::erase_if(state.slots,[](auto const& s){return !s.second.seen;});
-    std::erase_if(states,[](auto const& s){return s.second.slots.empty() && !s.second.coveredBack;});
+    std::erase_if(states,[](auto const& s){return s.second.slots.empty() && !s.second.customBack;});
     visible=states.empty()?0:key;
 }
 
@@ -630,6 +663,7 @@ void render(Level& level,Vec camera,double partial,void* context,ragdoll::native
                 auto offset=feet-(slot.lastFeet+(slot.nowFeet-slot.lastFeet)*partial);
                 if(offset.sq()>64.) {slot.drawn->store(0);continue;}
                 Batch batch;
+                batch.sky=state.sky;batch.blockLight=state.blockLight;
                 batch.definition=slot.model;batch.texture=slot.texture;batch.triangulated=true;
                 auto const& piece=pieces.at(tag.second).mesh;
                 batch.vertices.reserve(piece.cloth->drawVertices());
@@ -655,6 +689,7 @@ void render(Level& level,Vec camera,double partial,void* context,ragdoll::native
                 std::optional<Batch> skin;
                 if(ok && piece.player) {
                     skin.emplace();
+                    skin->sky=state.sky;skin->blockLight=state.blockLight;
                     skin->definition=slot.model;skin->texture=slot.skin;skin->triangulated=true;
                     skin->vertices.reserve(piece.player->drawVertices());
                     target=&*skin;
@@ -710,10 +745,9 @@ bool start() {
         if(!pieces.empty()) {
             if(!frameHook)frameHook=ClothFrame::hook()>=0;
             if(!frameHook)return false;
-            bool const replacements=std::any_of(catalog.begin(),catalog.end(),[](auto const& row){
-                return !row.second.hideParts.empty();
-            });
-            if(replacements) {
+            // Even a plain cape with no hideParts needs the individual draw
+            // and late geometry paths. The built-in simulated cape does too.
+            {
                 if(!modelHook)modelHook=ClothModel::hook()>=0;
                 if(!modelHook)return false;
                 if(!geometryHook)geometryHook=ClothGeometry::hook()>=0;

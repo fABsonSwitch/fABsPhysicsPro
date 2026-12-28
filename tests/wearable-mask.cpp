@@ -5,6 +5,13 @@
 namespace m=physics_pro::wearables::masking;
 namespace a=physics_pro::cloth::assignments;
 int main(){
+    using physics_pro::cloth::Route;
+    assert(m::replacesCape(Route::AssignedBack));
+    for(auto r:{Route::Stock,Route::DynamicCape,Route::StaticCape,Route::AssignedElytra})
+        assert(!m::replacesCape(r));
+    for(auto name:{"cape","Cape"})assert(m::capeBone(name) && m::part(name)=="cape");
+    for(auto name:{"body","capeMount","leftWing","rightWing","elytra","jacket"})
+        assert(!m::capeBone(name));
     a::Names hide{"right_leg","right_pants"};
     for(auto name:{"rightLeg","rightPants","rightShin","rightKnee","rightKneeFront","rightHip",
                    "rightLowerPants","rightKneePants","rightKneeFrontPants","rightHipPants",

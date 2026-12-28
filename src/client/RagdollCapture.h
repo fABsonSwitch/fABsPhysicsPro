@@ -15,6 +15,7 @@ struct Batch {
     std::shared_ptr<mce::TexturePtr const> texture;
     std::vector<debris::draw::Vertex> vertices;
     bool triangulated{},tagged{},solid{};
+    uint8_t sky=15,blockLight=0;
 };
 bool start(bool breakable,float threshold,int mode,bool tagged,float intensity,bool pvp);
 bool stop();
