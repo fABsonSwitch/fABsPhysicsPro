@@ -84,6 +84,26 @@ void main(){
                 name=key+ext
                 source=expand("shaders/world0/"+name)
                 files[name]=source
+        # Exercise the pack's actual distortion calculation on the packed
+        # transmission target. Keep proprietary GLSL in the temporary directory.
+        consumer=read(liquid.REFRACTION)
+        def function(signature):
+            begin=consumer.index(signature)
+            return consumer[begin:consumer.index("}",begin)+1]+"\n"
+        start=consumer.index("vec4 data = texelFetch2D(colortex11")
+        stop=consumer.index(";",consumer.index("if(albedo.a < 0.01)",start))+1
+        files["transmit.fsh"]=common+"""
+#extension GL_EXT_gpu_shader4 : enable
+uniform sampler2D colortex11;
+#define RENDER_SCALE vec2(1)
+"""+function("vec2 decodeVec2(")+function("void ApplyDistortion(")+"""
+void main(){
+    vec2 uv=gl_FragCoord.xy/vec2(textureSize(colortex11,0));
+"""+consumer[start:stop]+"""
+    ApplyDistortion(uv,tangentNormals,1.2,false);
+    gl_FragColor=vec4(uv,albedo.a,1.0);
+}
+"""
     for path,name in zip(liquid.FILTER,("vertical.csh","horizontal.csh")):
         files[name]=read(path)
     field=[0.0]*4096
@@ -100,8 +120,7 @@ void main(){
         (folder/path).write_text(text,encoding="utf-8")
     subprocess.run([str(exe.resolve()),str(folder)],check=True)
     if full:
-        # The stock test harness reads target zero only. For a second local
-        # run, capture the third output and use the harness's nonzero base
+        # Validate the bytes before normalization using the nonzero base
         # texture as the old transmission layer. Signal failures by removing
         # color coverage, which the harness checks on every pixel.
         stage=files["composite.fsh"]
@@ -113,6 +132,7 @@ void main(){
 void main() {
     probe11=vec4(-1);
     probeMain();
+    gl_FragData[2]=fppLiquidPixel ? probe11 : vec4(0);
     bool valid=all(equal(probe11,texelFetch(colortex2,ivec2(gl_FragCoord.xy),0)));
 #ifdef Refraction
     if(fppLiquidPixel) {

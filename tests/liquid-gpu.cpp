@@ -246,12 +246,21 @@ int main(int argc,char** argv) try {
         header[0]=512;
         header[16]=2;header[17]=512;header[18]=1;header[19]=-4096;
         auto const horizon=texture(header,n);
-        GLuint outputs[2]{flat(0,0,0,0),flat(0,0,0,0)},fbo{};
+        // Use the same normalized 16-bit transmission format as the shader pack.
+        auto const refract=pair("resolve.vsh","transmit.fsh");
+        GLuint outputs[3]{flat(0,0,0,0),flat(0,0,0,0),flat(0,0,0,0)},fbo{},probe{};
+        glBindTexture(GL_TEXTURE_2D,outputs[2]);
+        glTexImage2D(GL_TEXTURE_2D,0,0x805b,n,n,0,GL_RGBA,GL_FLOAT,nullptr);
+        auto const pixels=flat(0,0,0,0);
+        glGenFramebuffers(1,&probe);
+        glBindFramebuffer(0x8d40,probe);
+        glFramebufferTexture2D(0x8d40,0x8ce0,GL_TEXTURE_2D,pixels,0);
+        ensure(glCheckFramebufferStatus(0x8d40)==0x8cd5,"transmission target");
         glGenFramebuffers(1,&fbo);
         glBindFramebuffer(0x8d40,fbo);
-        for(int i=0;i<2;++i) glFramebufferTexture2D(0x8d40,GLenum(0x8ce0+i),GL_TEXTURE_2D,outputs[i],0);
-        GLenum const targets[]{0x8ce0,0x8ce1};
-        glDrawBuffers(2,targets);
+        for(int i=0;i<3;++i) glFramebufferTexture2D(0x8d40,GLenum(0x8ce0+i),GL_TEXTURE_2D,outputs[i],0);
+        GLenum const targets[]{0x8ce0,0x8ce1,0x8ce2};
+        glDrawBuffers(3,targets);
         ensure(glCheckFramebufferStatus(0x8d40)==0x8cd5,"composite targets");
         auto bind=[&](GLuint p,float depth,bool active) {
             auto const scene=flat(depth,depth,depth,1);
@@ -341,6 +350,32 @@ int main(int argc,char** argv) try {
                 glReadBuffer(0x8ce0);
                 glReadPixels(0,0,n,n,GL_RGBA,GL_FLOAT,color.data());
                 ensure(!glGetError(),"composite readback");
+                glBindFramebuffer(0x8d40,probe);
+                glUseProgram(refract);
+                glActiveTexture(0x84c0);
+                glBindTexture(GL_TEXTURE_2D,outputs[2]);
+                glUniform1i(glGetUniformLocation(refract,"colortex11"),0);
+                glRectf(-1,-1,1,1);
+                std::vector<float> pattern(4*n*n);
+                glReadBuffer(0x8ce0);
+                glReadPixels(0,0,n,n,GL_RGBA,GL_FLOAT,pattern.data());
+                ensure(!glGetError(),"transmission readback");
+                glBindFramebuffer(0x8d40,fbo);
+                int shifts=0;
+                for(int i=0;i<n*n;++i) {
+                    auto const* pixel=pattern.data()+4*i;
+                    ensure(std::isfinite(pixel[0]) && std::isfinite(pixel[1]),"invalid refracted UV");
+                    bool const shifted=int(pixel[0]*n)!=i%n || int(pixel[1]*n)!=i/n;
+                    if(!raw[i] || depth<1) ensure(!shifted && pixel[2]==0,"distorted foreground or background");
+                    else {
+                        ensure(pixel[2]>.49f && pixel[2]<.51f,"lost transmission coverage");
+                        shifts+=shifted;
+                    }
+                }
+                if(depth==1) {
+                    std::cout<<"displaced liquid samples "<<shifts<<'\n';
+                    ensure(shifts>0,"no distortion over liquid");
+                }
                 return color;
             };
             auto const open=shade(1);
