@@ -8,6 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 PARTICLES = "shaders/dimensions/fpp_debris_particles.fsh"
 PASS = "shaders/dimensions/composite3.fsh"
+LIQUID = "shaders/include/horizon/fpp_liquid_water.glsl"
 DIGESTS = {
     PARTICLES: "3c44a1c899a1f14765a5d45f988e7bc5e27fb0378e6835b11446b56bf92a4011",
     PASS: "b0628875b1385a40d9bc05af5f08a4e17fc2c25325e04ad796775224c6dd09ab",
@@ -70,6 +71,27 @@ def adapt(src):
     """+early)
     stage = stage.replace(late,late+b"""
     color = color * (1.0 - fppFront.a) + fppFront.rgb * 10.0;""")
+    if LIQUID in names:
+        # The depth-tested stream is a forward layer too. Its particles
+        # discard before the regular particle mask is drawn. Reserve an
+        # interior range of the unblended transmission alpha (clear 0,
+        # native material 1), leaving refraction RGB and rain untouched.
+        water = src.read(LIQUID)
+        start = b"        gl_FragData[0]=vec4(shaded.rgb*shaded.a+(1.0-shaded.a)*base.rgb,"
+        if (water.count(start) != 1 or b"RENDERTARGETS:2,7,11" not in water or
+                b"fppLiquidPixel=fppFrontBall(" not in water):
+            raise ValueError("Unsupported liquid fog layout")
+        changed[LIQUID] = water.replace(start, b"""
+        float fppNearLiquid = 1.0 - smoothstep(16.0, 48.0, length(liquidView));
+        gl_FragData[2].a = 0.25 + 0.5 * clamp(shaded.a,0.0,1.0) * fppNearLiquid;
+""" + start)
+        flag = b"if(isEyeInWater == 0 && fppWeather.g > 0.0"
+        stage = stage.replace(flag, b"""
+        if(isWater && data.a >= 0.249 && data.a <= 0.751) {
+            float liquidAlpha = clamp((data.a - 0.25) * 2.0,0.0,1.0);
+            fppWeather.g = liquidAlpha + (1.0-liquidAlpha)*fppWeather.g;
+        }
+        """ + flag)
     changed[PASS] = stage.replace(rain, b"fppWeather.a - fppWeather.r")
     return changed
 

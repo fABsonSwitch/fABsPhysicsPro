@@ -127,6 +127,10 @@ void main(){
         stage=liquid.replace(stage,liquid.TRANSMISSION+"void main() {",
                              liquid.TRANSMISSION+"vec4 probe11;\nvoid probeMain() {")
         stage=liquid.replace(stage,"gl_FragData[2]=","probe11=",2)
+        fog="fppNearLiquid" in stage
+        if fog:
+            stage=liquid.replace(stage,"gl_FragData[2].a =","probe11.a =")
+            assert consumer.count("float liquidAlpha = clamp((data.a - 0.25) * 2.0")==2
         stage=liquid.replace(stage,"texelFetch(colortex11,p,0)","texelFetch(colortex2,p,0)")
         stage+="""
 void main() {
@@ -147,6 +151,10 @@ void main() {
     if(!valid) gl_FragData[0]=vec4(0);
 }
 """
+        if fog:
+            # The 64x64 scene is entirely inside the full-strength near band.
+            stage=liquid.replace(stage,"probe11.a==1.0",
+                                 "abs((probe11.a-0.25)*2.0-clamp(hbShaded.a,0.0,1.0))<0.0001")
         (folder/"composite.fsh").write_text(stage,encoding="utf-8")
         test=subprocess.run([str(exe.resolve()),str(folder)],check=True,stdout=subprocess.PIPE,text=True)
         print(test.stdout,end="")
