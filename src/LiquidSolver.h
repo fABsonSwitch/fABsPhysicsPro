@@ -7,7 +7,9 @@
 #if !defined(FPP_LIQUID_SCALAR) && (defined(_M_X64) || defined(__SSE2__))
 #define FPP_LIQUID_SSE2 1
 #include <emmintrin.h>
+#include "LiquidWide.h"
 #endif
+#include <atomic>
 
 namespace physics_pro::liquid {
 // Four independent IEEE operations. No reciprocal estimates, fused operations
@@ -150,7 +152,8 @@ class Solver {
     uint32_t cursor=0,sequence=0,segment=0,pending=0,overwritten=0;
     uint32_t firstCursor=0,firstSequence=0;
     std::vector<Batch> requests;
-    struct Node {BlockKey key;int slot;float lambda;V delta;uint32_t begin,end;};
+    struct Node {BlockKey key;int slot;};
+    struct Solve {uint32_t begin,end;V delta;}; // in cell order
     // Density and correction read identical positions within one iteration.
     // Reuse the exact accepted gradients and artificial-pressure terms, not
     // stale cell membership after the next position update.
@@ -159,15 +162,18 @@ class Solver {
     // This storage grows with actual overlap, never with the requested cap.
     static constexpr int stencilLimit=4096;
     static constexpr size_t neighborLimit=size_t(stencilLimit)*192;
-    static constexpr unsigned visitLimit=192,batchSize=visitLimit+4;
+    static constexpr unsigned visitLimit=192,batchSize=visitLimit+8;
     struct Nearby {float x[batchSize],y[batchSize],z[batchSize],d[batchSize];int index[batchSize];};
+    struct Run {unsigned first,last;};
     struct Scratch {
-        Nearby batch{};
         std::vector<Term> terms;
         std::vector<int> neighbors;
     };
     std::vector<Scratch> scratch;
     unsigned workers=1;
+#ifdef FPP_LIQUID_SSE2
+    bool wide=lanes8::supported();
+#endif
     VoxelFrame voxelFrame;
     std::vector<Particle> particles;
     std::vector<Node> grid;
@@ -221,10 +227,7 @@ class Solver {
         unsigned count;
         Row rows[9];
     };
-    struct Packed {
-        V p;int index;
-    };
-    static_assert(sizeof(Packed)==4*sizeof(float) && sizeof(Term)==4*sizeof(float));
+    static_assert(sizeof(Term)==4*sizeof(float));
     std::vector<Cell> cells;
     // Positions stay within 65,537 blocks and cells are at least 0.067 wide,
     // so each biased coordinate and its neighbors fit in 21 bits.
@@ -235,11 +238,22 @@ class Solver {
         return part(k.z)<<42 | part(k.y)<<21 | part(k.x);
     }
     std::vector<Stencil> stencils;
-    std::vector<Packed> packed;
+    // Particles in cell order. Neighbors in a run are next to each other, and
+    // both passes read positions and lambdas from these plain arrays.
+    std::vector<float> px,py,pz,lambda;
+    std::vector<int> member; // cell order to particle
+    std::vector<Solve> solved;
+    std::vector<V> shift; // in particle order
     int findCell(BlockKey key) const {
         for(int j=head[bucket(key)];j>=0;j=cells[j].next)
             if(cells[j].key==key) return j;
         return -1;
+    }
+    void refresh() {
+        for(size_t k=0;k<particles.size();++k) {
+            auto const p=particles[member[k]].position;
+            px[k]=p.x;py[k]=p.y;pz[k]=p.z;
+        }
     }
     void index() {
         size_t n=64;
@@ -248,7 +262,10 @@ class Solver {
         grid.resize(particles.size());
         if(cells.size()<particles.size()) cells.resize(particles.size());
         int used=0;
-        packed.resize(particles.size()+3); // whole blocks of four
+        // Whole blocks of eight.
+        for(auto* row:{&px,&py,&pz}) row->resize(particles.size()+7);
+        lambda.resize(particles.size());member.resize(particles.size());solved.resize(particles.size());
+        shift.resize(particles.size());
         for(int i=int(particles.size())-1;i>=0;--i) {
             auto& g=grid[i];
             g.key=gridCell(particles[i].position);
@@ -275,7 +292,8 @@ class Solver {
             slot.begin=slot.end=at;
         }
         for(int i=int(particles.size())-1;i>=0;--i)
-            packed[--cells[grid[i].slot].begin]={particles[i].position,i};
+            member[--cells[grid[i].slot].begin]=i;
+        refresh();
         auto const cached=std::min(stencilLimit,used);
         if(stencils.size()<size_t(cached)) stencils.resize(cached);
         // Each of the nine rows advances through the sorted cells once.
@@ -301,9 +319,9 @@ class Solver {
             }
         }
     }
-    // Collect up to 192 neighbors in visiting order.
-    unsigned gather(size_t i,Nearby& batch) const {
-        V const p=particles[i].position;
+    // Collect up to 192 neighbors of the k-th particle in visiting order.
+    unsigned gather(size_t k,Nearby& batch) const {
+        V const p{px[k],py[k],pz[k]};
         auto const q=gridCell(p);
         float dist[3][3]{};
         int const coord[]={q.x,q.y,q.z};
@@ -312,54 +330,56 @@ class Solver {
             float const d=p[axis]-std::clamp(p[axis],lo,lo+kernel.h);
             dist[axis][dir]=d*d;
         }
-        unsigned found=0;
-        auto const px=Lanes::all(p.x),py=Lanes::all(p.y),pz=Lanes::all(p.z),h2=Lanes::all(kernel.h2);
-        auto visit=[&](unsigned first,unsigned last) {
-            for(unsigned k=first;k<last;k+=4) {
-                auto const* row=&packed[k];
-                auto x=Lanes::load(&row[0].p.x),y=Lanes::load(&row[1].p.x),
-                     z=Lanes::load(&row[2].p.x),w=Lanes::load(&row[3].p.x);
-                Lanes::transpose(x,y,z,w);
-                x=px-x;y=py-y;z=pz-z;
-                auto const d=x*x+y*y+z*z;
-                unsigned mask=d.below(h2);
-                if(last-k<4) mask&=(1u<<(last-k))-1;
-                if(!mask) continue;
-                float out[4][4];
-                x.store(out[0]);y.store(out[1]);z.store(out[2]);d.store(out[3]);
-                for(unsigned lane=0;lane<4;++lane) {
-                    auto const j=row[lane].index;
-                    batch.x[found]=out[0][lane];batch.y[found]=out[1][lane];
-                    batch.z[found]=out[2][lane];batch.d[found]=out[3][lane];
-                    batch.index[found]=j;
-                    found+=(mask>>lane)&unsigned(size_t(j)!=i);
-                }
-                if(found>=visitLimit) {found=visitLimit;return false;}
-            }
-            return true;
-        };
+        Run runs[27];
+        unsigned count=0;
         // The pressure correction or collision sweep may have moved this
         // particle. Query the new center against the *original* index.
-        int const idx=q==grid[i].key?grid[i].slot:findCell(q);
+        auto const& node=grid[member[k]];
+        int const idx=q==node.key?node.slot:findCell(q);
         if(idx>=0 && idx<stencilLimit) {
             auto const& slot=stencils[idx];
-            for(unsigned k=0;k<slot.count;++k) {
-                auto const& row=slot.rows[k];
+            for(unsigned r=0;r<slot.count;++r) {
+                auto const& row=slot.rows[r];
                 // Join neighboring cells that overlap the kernel.
                 for(int x=0;x<3;++x) {
                     auto const overlaps=[&](int c){return dist[0][c]+dist[1][row.y]+dist[2][row.z]<kernel.h2;};
                     if(!overlaps(x)) continue;
                     int const first=x;
                     while(x<2 && overlaps(x+1)) ++x;
-                    if(!visit(row.at[first],row.at[x+1])) return found;
+                    if(row.at[first]<row.at[x+1]) runs[count++]={row.at[first],row.at[x+1]};
                 }
             }
         } else {
             for(int z=0;z<3;++z) for(int y=0;y<3;++y) for(int x=0;x<3;++x) {
                 if(dist[0][x]+dist[1][y]+dist[2][z]>=kernel.h2) continue;
                 int const j=findCell(plus(q,{x-1,y-1,z-1}));
-                if(j>=0 && !visit(cells[j].begin,cells[j].end)) return found;
+                if(j>=0) runs[count++]={cells[j].begin,cells[j].end};
             }
+        }
+#ifdef FPP_LIQUID_SSE2
+        if(wide) return lanes8::collect<visitLimit>(px.data(),py.data(),pz.data(),runs,count,unsigned(k),kernel.h2,batch);
+#endif
+        return collect(runs,count,unsigned(k),batch);
+    }
+    unsigned collect(Run const* runs,unsigned count,unsigned self,Nearby& batch) const {
+        unsigned found=0;
+        auto const cx=Lanes::all(px[self]),cy=Lanes::all(py[self]),cz=Lanes::all(pz[self]),h2=Lanes::all(kernel.h2);
+        for(unsigned r=0;r<count;++r) for(unsigned k=runs[r].first;k<runs[r].last;k+=4) {
+            auto const x=cx-Lanes::load(&px[k]),y=cy-Lanes::load(&py[k]),z=cz-Lanes::load(&pz[k]);
+            auto const d=x*x+y*y+z*z;
+            unsigned mask=d.below(h2);
+            if(runs[r].last-k<4) mask&=(1u<<(runs[r].last-k))-1;
+            if(self-k<4) mask&=~(1u<<(self-k));
+            if(!mask) continue;
+            float out[4][4];
+            x.store(out[0]);y.store(out[1]);z.store(out[2]);d.store(out[3]);
+            for(unsigned lane=0;lane<4;++lane) {
+                batch.x[found]=out[0][lane];batch.y[found]=out[1][lane];
+                batch.z[found]=out[2][lane];batch.d[found]=out[3][lane];
+                batch.index[found]=int(k+lane);
+                found+=(mask>>lane)&1u;
+            }
+            if(found>=visitLimit) return visitLimit;
         }
         return found;
     }
@@ -367,6 +387,9 @@ class Solver {
     // Evaluate the kernels four at a time, then add them one neighbor at a
     // time. Rounding therefore follows the visiting order.
     Sums evaluate(unsigned found,Term* out,Nearby const& batch) const {
+#ifdef FPP_LIQUID_SSE2
+        if(wide) return lanes8::evaluate<Sums>(kernel,found,&out->x,batch);
+#endif
         float const scale=kernel.mass/1000.f;
         auto const all=[](float x){return Lanes::all(x);};
         Sums sums{kernel.mass*kernel.density(0),0,{}};
@@ -400,62 +423,75 @@ class Solver {
         return sums;
     }
     void density(size_t first,size_t last,Scratch& local,size_t limit) {
-        auto& [batch,terms,neighbors]=local;
+        auto& [terms,neighbors]=local;
+        Nearby batch;
         Term overflow[batchSize];
         size_t used=0;
-        for(size_t i=first;i<last;++i) {
-            if(particles[i].life<=0) continue;
-            auto& node=grid[i];
+        for(size_t k=first;k<last;++k) {
             bool const remember=used+visitLimit<=limit;
-            unsigned const found=gather(i,batch);
+            unsigned const found=gather(k,batch);
             if(remember && terms.size()<used+batchSize) {
                 auto const size=std::min(limit+batchSize,std::max(used+batchSize,terms.size()*2));
-                terms.resize(size);neighbors.resize(size);
+                // terms.size() is the capacity check on the next step. Only
+                // increase it once the matching index storage is available.
+                neighbors.resize(size);terms.resize(size);
             }
             auto const sums=evaluate(found,remember?&terms[used]:overflow,batch);
-            node.begin=uint32_t(used);
+            auto& row=solved[k];
+            row.begin=uint32_t(used);
             if(remember) {
                 std::copy_n(batch.index,found,neighbors.data()+used);
                 used+=found;
             }
-            node.end=remember ? uint32_t(used) : UINT32_MAX;
+            row.end=remember ? uint32_t(used) : UINT32_MAX;
             float a=(1.f-sums.rho/1000.f)/(sums.squares+sums.gradient.square()+kernel.epsilon);
-            node.lambda=std::clamp(a,-kernel.limit,kernel.limit);
+            lambda[k]=std::clamp(a,-kernel.limit,kernel.limit);
         }
     }
-    void correct(size_t first,size_t last,Scratch& local) {
-        auto& [batch,terms,neighbors]=local;
+    void correct(size_t first,size_t last,Scratch const& local) {
+        auto const& [terms,neighbors]=local;
         float const scale=kernel.mass/1000.f;
-        Term overflow[batchSize];
-        for(size_t i=first;i<last;++i) {
-            if(particles[i].life<=0) continue;
-            auto const& node=grid[i];
+        for(size_t k=first;k<last;++k) {
+            auto& row=solved[k];
+            float const mine=lambda[k];
             auto sum=Lanes::all(0.f);
             auto add=[&](Term const* term,int const* index,unsigned found) {
-                for(unsigned k=0;k<found;++k)
-                    sum=sum+Lanes::load(&term[k].x)*Lanes::all(node.lambda+grid[index[k]].lambda-term[k].artificial);
+                for(unsigned n=0;n<found;++n)
+                    sum=sum+Lanes::load(&term[n].x)*Lanes::all(mine+lambda[index[n]]-term[n].artificial);
             };
-            if(node.end==UINT32_MAX) {
-                unsigned const found=gather(i,batch);
+            if(row.end==UINT32_MAX) {
+                Nearby batch;
+                Term overflow[batchSize];
+                unsigned const found=gather(k,batch);
                 evaluate(found,overflow,batch);
                 add(overflow,batch.index,found);
-            } else if(node.begin<node.end) add(&terms[node.begin],&neighbors[node.begin],node.end-node.begin);
+            } else if(row.begin<row.end) add(&terms[row.begin],&neighbors[row.begin],row.end-row.begin);
             float total[4];
             sum.store(total);
-            grid[i].delta=(V{total[0],total[1],total[2]}*scale).limited(.12f*kernel.h);
+            row.delta=(V{total[0],total[1],total[2]}*scale).limited(.12f*kernel.h);
         }
     }
+    // Every density part must finish before any neighbor's lambda is read. A
+    // part belongs to the thread that claimed it, so waiting for claimed parts
+    // cannot stall when the pool provides fewer threads than asked.
     void pressure() {
         size_t const n=particles.size();
         unsigned const count=std::min(workers,std::max(1u,unsigned(n/384)));
-        if(scratch.size()<count) scratch.resize(count);
-        // All density writes must finish before any neighbour's lambda is read.
-        // The same contiguous partition owns both passes and its private cache.
-        jobs::run(count,[&](unsigned i){
-            density(n*i/count,n*(i+1)/count,scratch[i],neighborLimit/count);
-        });
-        jobs::run(count,[&](unsigned i){
-            correct(n*i/count,n*(i+1)/count,scratch[i]);
+        // Crowded cells cost more. Small parts keep the threads even.
+        unsigned const parts=count==1?1u:std::min(count*8,unsigned(n/64));
+        if(scratch.size()<parts) scratch.resize(parts);
+        std::atomic<unsigned> nextDensity{0},nextCorrection{0},done{0};
+        std::atomic<bool> failed{false};
+        jobs::run(count,[&](unsigned) {
+            for(unsigned i;(i=nextDensity.fetch_add(1))<parts;) {
+                struct Done {std::atomic<unsigned>& n;~Done() {n.fetch_add(1,std::memory_order_release);}} mark{done};
+                try {density(n*i/parts,n*(i+1)/parts,scratch[i],neighborLimit/parts);}
+                catch(...) {failed=true;throw;}
+            }
+            for(unsigned spins=0;done.load(std::memory_order_acquire)<parts;++spins) jobs::relax(spins);
+            if(failed) return;
+            for(unsigned i;(i=nextCorrection.fetch_add(1))<parts;)
+                correct(n*i/parts,n*(i+1)/parts,scratch[i]);
         });
     }
     void compact() {
@@ -502,6 +538,10 @@ class Solver {
     }
 public:
     explicit Solver(Config settings={}) :config(validate(settings)),kernel(config.radius) {}
+#ifdef FPP_LIQUID_SSE2
+    // Same results either way. For tests and fault finding.
+    void setWide(bool value) {wide=value && lanes8::supported();}
+#endif
     void setThreads(int value) {workers=jobs::lanes(value,4);}
     void clear() {particles.clear();requests.clear();cursor=sequence=segment=pending=overwritten=0;anchor={};}
     Config const& settings() const {return config;}
@@ -562,12 +602,13 @@ public:
         index();
         for(int iteration=0;iteration<2;++iteration) {
             // Keep the Java step's cell membership, refresh only positions.
-            if(iteration) for(size_t i=0;i<particles.size();++i) packed[i].p=particles[packed[i].index].position;
+            if(iteration) refresh();
             pressure();
+            for(size_t k=0;k<particles.size();++k) shift[member[k]]=solved[k].delta;
             for(size_t i=0;i<particles.size();++i) {
                 auto& p=particles[i];
                 auto old=p.position;
-                p.position=p.position+grid[i].delta;
+                p.position=p.position+shift[i];
                 // The reference enables these colliders in the last pass only.
                 if(iteration==1) collision::resolvePartials(p.position,old,radius(p),anchor,read);
                 collision::process<Stage::Apply>(p.position,old,radius(p),anchor,read);

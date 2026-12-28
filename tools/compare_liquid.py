@@ -7,6 +7,12 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def shared(text):
+    for line in ('#include "PhysicsJobs.h"\n', '#include "LiquidWide.h"\n', "#include <atomic>\n"):
+        text = text.replace(line, "")
+    return text
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path, help="Unmodified dev.131 LiquidSolver.h")
@@ -16,8 +22,7 @@ def main():
     before = args.baseline.read_text(encoding="utf-8")
     after = args.candidate.read_text(encoding="utf-8")
     index = before.index("class Solver {")
-    declarations = after[:after.index("class Solver {")].replace('#include "PhysicsJobs.h"\n', '')
-    if before == after or before[:index].replace('#include "PhysicsJobs.h"\n', '') != declarations:
+    if before == after or shared(before[:index]) != shared(after[:after.index("class Solver {")]):
         parser.error("Expected different solver classes with identical shared declarations")
     legacy = "namespace physics_pro::liquid {\n" + before[index:].replace("Solver", "LegacySolver")
     with TemporaryDirectory() as temp:

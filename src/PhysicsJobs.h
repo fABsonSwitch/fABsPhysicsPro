@@ -5,12 +5,23 @@
 #include <execution>
 #include <numeric>
 #include <thread>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace physics_pro::jobs {
 inline constexpr int maximum=32;
 inline unsigned lanes(int setting,unsigned divisor,unsigned processors=std::thread::hardware_concurrency()) {
     unsigned const n=setting>0?unsigned(setting):processors/divisor;
     return std::clamp(n,1u,unsigned(maximum));
+}
+// Short wait for work that another running thread has already claimed.
+inline void relax(unsigned spins) {
+#if defined(_M_X64) || defined(__SSE2__)
+    if(spins<4096) {_mm_pause();return;}
+#endif
+    (void)spins;
+    std::this_thread::yield();
 }
 // A synchronous batch on the platform pool. Only pass independent numeric
 // state here. All actor, world, and renderer access stays on the owner thread.
