@@ -8,9 +8,11 @@ Open **ModMenuBE → fABs’ Physics Pro → Controls**. Choose **Unbound** befo
 | Menu physics | F6 | While paused, let the menu buttons move. Press again to return them to the original layout. |
 | Grab debris | Unbound | Hold while aiming at a loose physical block fragment. Release to drop. Changing the key releases the current grip. |
 | Toggle debug overlay | Unbound | Toggles the session display once per press. |
-| Toggle client physics | Unbound | Clears local effects. Press again to resume with your saved settings. Server rules and menu physics stay active. Independently loaded shaders may keep animating water. |
+| Toggle client physics | Unbound | Clears local effects. Press again to resume with your saved settings. Server rules and menu physics stay active. |
 
 These controls use LeviLamina keyboard events. They do not consume keys or edit Minecraft’s settings. Choose keys that other mods and Minecraft leave free. The picker prevents duplicates within this tab and keeps existing custom Windows virtual key codes. It omits F8 from the standard list. Mouse buttons, controllers, chords and the Minecraft controls screen are outside this implementation.
+
+The Advanced Bliss 3LR adapter can pause waves, foam and ripples in place. Rebuild older water libraries to enable this. Shaders without the pause signal can keep drawing their own water while local effects are off.
 
 ## Files
 

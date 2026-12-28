@@ -31,7 +31,12 @@ int main() {
     assert(!pack.phaseSignal);
     assert(!check("FPP-sync"+tag(128).substr(11),pack));
     assert(check("FPP-layeredFPP-ripplesFPP-windFPP-sync"+tag(256).substr(11),pack)
-        && pack.phaseSignal && pack.windHeading && pack.relay);
+        && pack.phaseSignal && pack.windHeading && pack.relay && !pack.pauseSignal);
+    assert(!check("FPP-ripplesFPP-windFPP-hold"+tag(256).substr(11),pack));
+    assert(check("FPP-layeredFPP-ripplesFPP-windFPP-syncFPP-hold"+tag(256).substr(11),pack)
+        && pack.phaseSignal && pack.windHeading && pack.relay && pack.pauseSignal);
+    auto const hold=ripple::pauseMarker();
+    assert(std::round(hold.a*255)==251 && std::round(hold.b*255)==128 && std::round(hold.g*255)==140);
     for(double t : {0.,.0385,521.2345,4095.99,4096.,98765.4,524287.75}) {
         for(bool enabled : {false,true}) {
             auto const p=ripple::phaseMarker(t,enabled);

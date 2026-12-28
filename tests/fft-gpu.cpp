@@ -128,6 +128,17 @@ int main(int argc,char** argv) try {
         glUseProgram(clockShader);
         glUniform1i(glGetUniformLocation(clockShader,"colortex22"),0);
         glUniform1f(glGetUniformLocation(clockShader,"frameTime"),.01f);
+        auto const windLocation=glGetUniformLocation(clockShader,"fppWindHeading");
+        if(windLocation>=0) {
+            GLuint signal{};
+            glGenTextures(1,&signal);
+            glActiveTexture(0x84c1);
+            glBindTexture(GL_TEXTURE_2D,signal);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            glUniform1i(windLocation,1);
+            glActiveTexture(0x84c0);
+        }
         Clock clock;
         int previous=-1;
         for(int frame=0;frame<160;++frame) {
@@ -140,6 +151,17 @@ int main(int argc,char** argv) try {
                 clock.seconds=now*.0385;
             } else if(elapsed) clock.advance(.05,.75f*rain+.25f*thunder);
             previous=now;
+            bool const suspended=windLocation>=0 && frame>=40 && frame<60 && frame!=50;
+            if(windLocation>=0) {
+                // Include immediate resume, stale pause and a frame-counter reset.
+                float const age=frame==60 ? 241.f : frame==61 ? -1.f : 0.f;
+                float const mode=suspended || age!=0.f ? -1.f : 1.f;
+                float const packet[]={0,0,0,0,mode<0 ? 0.f : float(clock.seconds),400.f-age,mode,732.f};
+                glUniform1i(glGetUniformLocation(clockShader,"frameCounter"),400);
+                glActiveTexture(0x84c1);
+                glTexImage2D(GL_TEXTURE_2D,0,0x8814,2,1,0,GL_RGBA,GL_FLOAT,packet);
+                glActiveTexture(0x84c0);
+            }
             glUniform1i(glGetUniformLocation(clockShader,"worldTime"),now);
             glUniform1f(glGetUniformLocation(clockShader,"rainStrength"),rain);
             glUniform1f(glGetUniformLocation(clockShader,"thunderStrength"),rain*thunder);
@@ -148,7 +170,7 @@ int main(int argc,char** argv) try {
             glRectf(-1,-1,1,1);
             glReadPixels(0,0,2,1,GL_RGBA,GL_FLOAT,values);
             ensure(glGetError()==0,"Clock FBO");
-            ensure(values[3]==619.f && int(values[4])==now &&
+            ensure(values[3]==(suspended ? 620.f : 619.f) && int(values[4])==now &&
                std::abs(clock.seconds-values[0])<.0001 && std::abs(clock.speed-values[1])<.00001f &&
                std::abs(clock.scale-values[2])<.00001f,"Clock drift");
         }

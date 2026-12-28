@@ -24,7 +24,7 @@ def wind_receiver(text):
     return text.replace(entry, """layout(rgba32f) uniform writeonly image2D fppWindSignal;
 bool fppReceiveRipple() {
     vec4 tag=floor(gl_Color*255.0+0.5);
-    bool syncTag=tag.r==251.0 && tag.g==140.0 && tag.b>=128.0 && (tag.a==252.0 || tag.a==253.0);
+    bool syncTag=tag.r==251.0 && tag.g==140.0 && tag.b>=128.0 && (tag.a==252.0 || tag.a==253.0 || (tag.a==251.0 && tag.b==128.0));
     if (syncTag || all(equal(tag,vec4(251,139,243,253)))) {
         vec2 uv=gl_MultiTexCoord0.xy*2048.0;
         vec2 q=floor(uv+0.5);

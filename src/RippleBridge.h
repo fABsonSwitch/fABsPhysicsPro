@@ -27,6 +27,12 @@ inline std::optional<Marker> phaseMarker(double seconds,bool enhanced) {
                   float(128u+(code>>20))/255.f,(enhanced?253.f:252.f)/255.f};
 }
 
+// Only sent to adapters that advertise a pause receiver. UV and blue
+// encode time zero. Alpha 251 decodes to a negative mode in the receiver.
+inline constexpr Marker pauseMarker() {
+    return {0.f,0.f,251.f/255.f,140.f/255.f,128.f/255.f,251.f/255.f};
+}
+
 // One texel per Surface v1 slot and a separate bank for adjacent sequences.
 // The first protocol accepts only the three existing Java profile pairs.
 inline std::optional<Marker> marker(FppRippleV1 const& p,uint64_t sequence,uint32_t slot) {

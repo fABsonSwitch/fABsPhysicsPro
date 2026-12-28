@@ -21,7 +21,7 @@ void main() {
     // avoids another bound sampler in the translucent water pass.
     t.w=abs(t.w);
     int now=(worldTime%24000+24000)%24000;
-    bool fresh=s.w!=619.0 || !(t.w>=438.0 && t.w<=441.0) || !(s.x>=0.0);
+    bool fresh=(s.w!=619.0 && s.w!=620.0) || !(t.w>=438.0 && t.w<=441.0) || !(s.x>=0.0);
     if(fresh || (t.w<441.0 && t.x<4.0 && now>20)) {
         s=vec4(float(now)*0.0385,1.0,2.5,619.0);
         t=vec4(float(now),0.0,0.0,fresh ? 438.0 : t.w+1.0);
@@ -44,9 +44,12 @@ void main() {
     // integrating weather and ignores time commands. Recover its phase once
     // a new signal arrives, without retriggering on ordinary tick jitter.
     vec4 stamp=texelFetch(fppWindHeading,ivec2(1,0),0);
-    if(stamp.w==732.0 && stamp.z<0.5) t.w=-t.w;
     float age=float(frameCounter)-stamp.y;
-    if(stamp.w==732.0 && age>=0.0 && age<=1.0 && stamp.x>=0.0 && stamp.x<524288.0 &&
+    // Expire the pause if the client leaves without sending a resume.
+    bool hold=stamp.w==732.0 && stamp.z< -0.5 && age>=0.0 && age<=240.0;
+    s.w=hold ? 620.0 : 619.0;
+    if(stamp.w==732.0 && stamp.z>=0.0 && stamp.z<0.5) t.w=-t.w;
+    if(stamp.w==732.0 && stamp.z>=0.0 && age>=0.0 && age<=1.0 && stamp.x>=0.0 && stamp.x<524288.0 &&
        abs(s.x-stamp.x)>0.12) {
         s.x=stamp.x;
         t.yz=vec2(0.0);

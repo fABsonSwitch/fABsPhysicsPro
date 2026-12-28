@@ -18,7 +18,7 @@ def supported(comment):
     ripples = comment.startswith(b"FPP-ripples")
     comment = comment.removeprefix(b"FPP-ripples")
     if ripples and comment.startswith(b"FPP-wind") and comment.endswith(b"fABsPhysicsPro/Bliss-fft-v1"):
-        comment = comment.removeprefix(b"FPP-wind").removeprefix(b"FPP-sync")
+        comment = comment.removeprefix(b"FPP-wind").removeprefix(b"FPP-sync").removeprefix(b"FPP-hold")
     return any(comment.endswith(sig) and len(comment) == len(sig)+size for sig, size in
                ((b"fABsPhysicsPro/Bliss-depth-v2", 8), (b"fABsPhysicsPro/Bliss-fft-v1", 16)))
 

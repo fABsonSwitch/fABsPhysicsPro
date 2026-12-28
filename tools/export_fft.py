@@ -150,6 +150,9 @@ def adapt(src, n, heading, waves=False, foam_jar=None, controls=(.8, .5), wind=F
         helper = "shaders/lib/fpp_ripple_water.glsl"
         changed[helper] = sub(src.read(helper).decode(),
             "return h*smoothstep(0.0,0.035,edge);", "return h;", 1)
+        if wind:
+            changed[helper] = sub(changed[helper], "return state.z>0.0",
+                "return texelFetch2D(colortex22,ivec2(0),0).w==619.0 && state.z>0.0", 1)
     def add(path, content):
         if path in names or path in changed:
             raise ValueError(f"Conflicting FFT shader resource {path}")
@@ -227,7 +230,7 @@ def export(source, destination, origin=(0, 0), heading=122., resolution=256,
             with ZipFile(result, "w", compression=ZIP_DEFLATED) as out:
                 marker = b"FPP-ripples" if ripple_size is not None else b""
                 if wind:
-                    marker += b"FPP-windFPP-sync"
+                    marker += b"FPP-windFPP-syncFPP-hold"
                 out.comment = marker + struct.pack("<iifI", *origin, heading, resolution) + SIGNATURE
                 for path in src.namelist():
                     out.writestr(path, changed.pop(path) if path in changed else src.read(path))

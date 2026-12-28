@@ -186,10 +186,11 @@ struct OceanWind {
         if(!marker) return;
         pack.heading=marker->degrees();
     }
-    void send(Level& level,Actor& camera,Vector eye,ExportedOcean const& pack,double seconds,bool enhanced) {
+    void send(Level& level,Actor& camera,Vector eye,ExportedOcean const& pack,double seconds,bool enhanced,bool pause=false) {
         if(!marker || !pack.windHeading || !pack.fftSide) return;
         static HashedString const signal(ripple::markerEffect);
-        if(++ticks>30 && ticks%10!=0) return;
+        ++ticks;
+        if(pause ? (!pack.pauseSignal || (ticks>3 && ticks%5!=0)) : (ticks>30 && ticks%10!=0)) return;
         auto const forward=camera.getViewVector(1.f);
         auto const proxy=ripple::carrier({eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z});
         if(!proxy) return;
@@ -203,6 +204,11 @@ struct OceanWind {
             set("variable.fpp_rb",packet.b); set("variable.fpp_ra",packet.a);
             level.addParticleEffect(signal,Vec3{float(proxy->x),float(proxy->y),float(proxy->z)},vars);
         };
+        if(pause) {
+            submit(ripple::pauseMarker());
+            ++submitted;
+            return;
+        }
         submit(marker->packet());
         if(pack.phaseSignal) {
             if(auto const stamp=ripple::phaseMarker(seconds,enhanced)) submit(*stamp);
@@ -374,7 +380,21 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                 coordinator->_setAllDirty(false,false);
         }
     }
-    if(paused) return;
+    if(paused) {
+        if(settings.pack.pauseSignal) {
+            if(auto* eye=cameraActor(level)) {
+                auto pack=settings.pack;
+                auto pos=vector(eye->getEyePos());
+                oceanWind.update(level,*eye,pos,pack);
+                oceanWind.send(level,*eye,pos,pack,0.,false,true);
+            }
+        }
+        return;
+    }
+    if(wasPaused) {
+        ll::mod::NativeMod::current()->getLogger().info("FFT suspension signals {}",oceanWind.submitted);
+        oceanWind={};
+    }
     bool const custom = hasCustomBoats();
     bool const particlesEnabled = settings.oceanParticles && settings.oceanPhysics;
     bool const snowEnabled=settings.snow.snowPhysics && settings.snow.snowTracks;
