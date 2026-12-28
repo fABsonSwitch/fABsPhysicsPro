@@ -1,4 +1,5 @@
 #include "Wearables.h"
+#include "PhysicsJobs.h"
 #include "WearableMask.h"
 #include "client/WearableSelection.h"
 #include "SkinCape.h"
@@ -316,7 +317,7 @@ void applyAssignments(a::Book next) {
 }
 void reset(){std::lock_guard lock(guard);clear();}
 uintptr_t levelKey(){return visible.load();}
-void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDomain& field,bool smoothShading) {
+void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDomain& field,bool smoothShading,int clothThreads) {
     if(!enabled)return;
     auto client=ll::service::getClientInstance();
     auto* local=client?client->getLocalPlayer():nullptr;
@@ -397,6 +398,9 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         auto scene=terrain.begin(dimension->getBlockSourceFromMainChunkSource());
         std::vector<Box> boxes;
         scene.visit({feet-Vec{1.5,.5,1.5},feet+Vec{1.5,2.5,1.5}},[&](Box b){if(boxes.size()<256)boxes.push_back(b);});
+        struct Step {Slot* slot;Frame frame;std::vector<Collider> parts;bool ok=false;};
+        std::vector<Step> steps;
+        steps.reserve(std::min<size_t>(16,plan.layers.size()));
         for(auto const& layer:plan.layers) {
             if(active>=16)break;
             auto const& piece=pieces.at(layer.name);
@@ -438,6 +442,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                 ++stats.badTexture;++stats.missing;continue;
             }
             auto& slot=state.slots[{layer.part,layer.name}];
+            if(slot.seen)continue;
             auto const pose=it->second.pose;
             bool fresh=!slot.live || slot.dynamic!=layer.dynamic || detached(slot.now.origin,pose.origin);
             slot.last=fresh?pose:slot.now;slot.now=pose;
@@ -463,9 +468,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                     frame.windStrength=effect->physicalStrength;
                     if(frame.windStrength>0)++stats.wind;
                 }
-                if(!slot.sim.step(frame)){++stats.failed;continue;}
-                ++stats.steps;
-                stats.touches+=slot.sim.stats().bodyContacts;stats.terrain+=slot.sim.stats().worldContacts;
+                steps.push_back({&slot,frame,std::move(parts)});
             }
             if(rules.category=="Elytra")++stats.wingSteps;
             if(layer.name.empty())++stats.skinSteps;
@@ -473,6 +476,17 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             slot.texture=std::move(tex);slot.skin=std::move(skin);
             slot.live=slot.seen=true;
             ++active;
+        }
+        jobs::clothBatch(unsigned(steps.size()),clothThreads,[&](unsigned i) {
+            auto& job=steps[i];
+            job.frame.parts=job.parts;
+            job.ok=job.slot->sim.step(job.frame);
+        });
+        for(auto const& job:steps) {
+            if(!job.ok){job.slot->seen=false;--active;++stats.failed;continue;}
+            ++stats.steps;
+            stats.touches+=job.slot->sim.stats().bodyContacts;
+            stats.terrain+=job.slot->sim.stats().worldContacts;
         }
         state.rig=std::move(rig);
         return true;

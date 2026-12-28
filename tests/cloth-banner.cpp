@@ -1,4 +1,5 @@
 #include "ClothBanner.h"
+#include "PhysicsJobs.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -83,7 +84,29 @@ static void layers() {
     layers[2].u1=0;
     assert(!draw(false));
 }
+static void parallelMotion() {
+    constexpr unsigned count=12;
+    std::array<b::Banner,count> serial,parallel;
+    physics_pro::WindNoise const noise(88);
+    for(unsigned i=0;i<count;++i) {
+        b::Placement at{int(i)*2,75,34};
+        assert(serial[i].initialize(at) && parallel[i].initialize(at));
+    }
+    for(int tick=0;tick<60;++tick) {
+        b::Environment env{};
+        env.gameTime=tick;
+        env.windStrength=.45f;
+        env.windDirection={1,0,0};
+        for(auto& flag:serial) assert(flag.step(env,noise));
+        physics_pro::jobs::clothBatch(count,tick%5,[&](unsigned i){
+            assert(parallel[i].step(env,noise));
+        });
+        for(unsigned i=0;i<count;++i) for(unsigned j=0;j<153;++j)
+            assert((*serial[i].position(j)-*parallel[i].position(j)).sq()==0);
+    }
+    std::puts("12 banners x 60 ticks x 153 matching nodes with live worker changes.");
+}
 int main(){
-    shape();motion();layers();
+    shape();motion();layers();parallelMotion();
     std::puts("Banners passed: 153 points, 536 sticks, standing/wall, wind, collisions, 17 layers.");
 }

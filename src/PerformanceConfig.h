@@ -18,6 +18,8 @@ inline Limits parse(Json const& data) {
     };
     (void)integer("version",1,1,1);
     Limits result;
+    result.cpuThreads=integer("cpuThreads",0,0,jobs::maximum);
+    result.clothThreads=integer("clothThreads",0,0,jobs::maximum);
     result.cleanupOutsideRange=data.value("cleanupOutsideRange",false);
     result.collisionChecksPerBody=integer("collisionChecksPerBody",pairMaximum,0,pairMaximum);
     result.activeBanners=integer("activeBanners",bannerMaximum,0,bannerMaximum);

@@ -17,6 +17,10 @@ consteval Binding bindSetting(std::string_view file,std::string_view path,void (
 }
 template<class T> void assign(T& field,double value){field=static_cast<T>(value);}
 inline constexpr Binding bindings[]={
+    bindSetting("performance.json","/cpuThreads",
+        [](ClientEffects& s,double v){assign(s.performanceLimits.cpuThreads,v);}),
+    bindSetting("performance.json","/clothThreads",
+        [](ClientEffects& s,double v){assign(s.performanceLimits.clothThreads,v);}),
     bindSetting("performance.json","/cleanupOutsideRange",
         [](ClientEffects& s,double v){assign(s.performanceLimits.cleanupOutsideRange,v);}),
     bindSetting("performance.json","/collisionChecksPerBody",

@@ -73,6 +73,7 @@ static void compare(int mode,uint32_t size,float radius,int warm,int runs,uint64
     if(mode==4) {c.gravity={};c.viscosity=.68f;c.friction=1.f;}
     if(mode==5) {c.shrink=.09f;c.lifetime=.95f;c.variance=.1f;}
     Solver b(c);
+    b.setThreads(4);
     Scene y{mode};
 #if __has_include("LiquidPerfBaseline.h")
     LegacySolver a(c);
@@ -103,7 +104,7 @@ static void compare(int mode,uint32_t size,float radius,int warm,int runs,uint64
         y.render(b);
 #endif
     }
-    if(expected && y.trace!=expected) throw std::runtime_error("dev.131 render or callback digest mismatch");
+    if(expected && y.trace!=expected) throw std::runtime_error("Liquid render or callback digest mismatch");
 #if __has_include("LiquidPerfBaseline.h")
     std::sort(oldTime.begin(),oldTime.end());
     std::sort(newTime.begin(),newTime.end());
@@ -117,13 +118,14 @@ static void compare(int mode,uint32_t size,float radius,int warm,int runs,uint64
 }
 int main(){
     compare(0,3072,.075f,74,41,0x87ee3c7a95d579a9ull);
-    compare(1,3072,.075f,74,41,0x248616fa93459f55ull);
-    compare(2,3072,.075f,74,41,0x99e59e8038c57bbdull);
+    // Floor and wall traces include the box-local contact rounding from v190b.
+    compare(1,3072,.075f,74,41,0x2b542973a13e0297ull);
+    compare(2,3072,.075f,74,41,0x144a8b4eba90ffffull);
     compare(3,3072,.075f,74,41,0x53c887290afd6fd3ull);
     compare(4,3072,.25f,3,11,0x37822265ba53d995ull);
     compare(5,3072,.075f,26,31,0x8692a4dea4bd4633ull);
     compare(0,4096,.025f,82,21,0x3c799482709936ceull);
-    compare(2,1024,.145f,23,21,0x4bc666b4e5217f11ull);
+    compare(2,1024,.145f,23,21,0xfc7b5aa04405921full);
     compare(3,6144,.025f,120,9,0x0b0f7ca585b73cd7ull);
     compare(6,2048,.025f,45,11,0xe09eba2d1183b7e8ull);
     std::puts("Liquid render and callback digests passed.");

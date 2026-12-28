@@ -100,7 +100,10 @@ void menuChanges(){
         assert(edits.set(i,option.control.kind==menu::Kind::Toggle?1:option.control.low));
     }
     ClientEffects settings{};
-    assert(edits.dirty.count()==5);
+    assert(edits.dirty.count()==7);
+    assert(jobs::lanes(0,4,16)==4 && jobs::lanes(0,8,16)==2);
+    assert(jobs::lanes(0,4,0)==1 && jobs::lanes(1,8,16)==1);
+    assert(jobs::lanes(8,4,16)==8 && jobs::lanes(99,4)==jobs::maximum);
     edits.apply(settings);
     auto const& limits=settings.performanceLimits;
     assert(limits.weatherParticles==1 && limits.weatherSpawnsPerTick==1);
@@ -115,6 +118,8 @@ void profile(){
     assert(fs::create_directory(root));
     auto const path=root/performance::fileName;
     assert(performance::load(root).activeBanners==24);
+    auto const explicitLimits=performance::parse({{"cpuThreads",4},{"clothThreads",3}});
+    assert(explicitLimits.cpuThreads==4 && explicitLimits.clothThreads==3);
     menu::Store store;
     unsigned errors=0;
     auto report=[&](std::string_view,char const*){++errors;};

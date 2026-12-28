@@ -167,8 +167,9 @@ bool stop() {
     airHook=false;
     return true;
 }
-void update(Level& level,WeatherScene& scene,bool ripples,bool shading,debris::RuleBook const* rules) {
+void update(Level& level,WeatherScene& scene,bool ripples,bool shading,debris::RuleBook const* rules,int cpuThreads) {
     if(!sim) return;
+    sim->setThreads(cpuThreads);
     auto client=ll::service::getClientInstance();
     auto* player=client?client->getLocalPlayer():nullptr;
     if(!player || &player->getLevel()!=&level) {

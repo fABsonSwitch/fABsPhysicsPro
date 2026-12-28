@@ -1,5 +1,6 @@
 #pragma once
 #include "LiquidCollision.h"
+#include "PhysicsJobs.h"
 #include <numbers>
 #include <stdexcept>
 #include <vector>
@@ -160,9 +161,13 @@ class Solver {
     static constexpr size_t neighborLimit=size_t(stencilLimit)*192;
     static constexpr unsigned visitLimit=192,batchSize=visitLimit+4;
     struct Nearby {float x[batchSize],y[batchSize],z[batchSize],d[batchSize];int index[batchSize];};
-    Nearby batch{};
-    std::vector<Term> terms;
-    std::vector<int> neighbors;
+    struct Scratch {
+        Nearby batch{};
+        std::vector<Term> terms;
+        std::vector<int> neighbors;
+    };
+    std::vector<Scratch> scratch;
+    unsigned workers=1;
     VoxelFrame voxelFrame;
     std::vector<Particle> particles;
     std::vector<Node> grid;
@@ -297,7 +302,7 @@ class Solver {
         }
     }
     // Collect up to 192 neighbors in visiting order.
-    unsigned gather(size_t i) {
+    unsigned gather(size_t i,Nearby& batch) const {
         V const p=particles[i].position;
         auto const q=gridCell(p);
         float dist[3][3]{};
@@ -361,7 +366,7 @@ class Solver {
     struct Sums {float rho,squares;V gradient;};
     // Evaluate the kernels four at a time, then add them one neighbor at a
     // time. Rounding therefore follows the visiting order.
-    Sums evaluate(unsigned found,Term* out) const {
+    Sums evaluate(unsigned found,Term* out,Nearby const& batch) const {
         float const scale=kernel.mass/1000.f;
         auto const all=[](float x){return Lanes::all(x);};
         Sums sums{kernel.mass*kernel.density(0),0,{}};
@@ -394,20 +399,20 @@ class Solver {
         sums.rho=total[3];
         return sums;
     }
-    void pressure() {
-        float const scale=kernel.mass/1000.f;
+    void density(size_t first,size_t last,Scratch& local,size_t limit) {
+        auto& [batch,terms,neighbors]=local;
         Term overflow[batchSize];
         size_t used=0;
-        for(size_t i=0;i<particles.size();++i) {
+        for(size_t i=first;i<last;++i) {
             if(particles[i].life<=0) continue;
             auto& node=grid[i];
-            bool const remember=used+visitLimit<=neighborLimit;
-            unsigned const found=gather(i);
+            bool const remember=used+visitLimit<=limit;
+            unsigned const found=gather(i,batch);
             if(remember && terms.size()<used+batchSize) {
-                auto const size=std::max(used+batchSize,terms.size()*2);
+                auto const size=std::min(limit+batchSize,std::max(used+batchSize,terms.size()*2));
                 terms.resize(size);neighbors.resize(size);
             }
-            auto const sums=evaluate(found,remember?&terms[used]:overflow);
+            auto const sums=evaluate(found,remember?&terms[used]:overflow,batch);
             node.begin=uint32_t(used);
             if(remember) {
                 std::copy_n(batch.index,found,neighbors.data()+used);
@@ -417,7 +422,12 @@ class Solver {
             float a=(1.f-sums.rho/1000.f)/(sums.squares+sums.gradient.square()+kernel.epsilon);
             node.lambda=std::clamp(a,-kernel.limit,kernel.limit);
         }
-        for(size_t i=0;i<particles.size();++i) {
+    }
+    void correct(size_t first,size_t last,Scratch& local) {
+        auto& [batch,terms,neighbors]=local;
+        float const scale=kernel.mass/1000.f;
+        Term overflow[batchSize];
+        for(size_t i=first;i<last;++i) {
             if(particles[i].life<=0) continue;
             auto const& node=grid[i];
             auto sum=Lanes::all(0.f);
@@ -426,14 +436,27 @@ class Solver {
                     sum=sum+Lanes::load(&term[k].x)*Lanes::all(node.lambda+grid[index[k]].lambda-term[k].artificial);
             };
             if(node.end==UINT32_MAX) {
-                unsigned const found=gather(i);
-                evaluate(found,overflow);
+                unsigned const found=gather(i,batch);
+                evaluate(found,overflow,batch);
                 add(overflow,batch.index,found);
             } else if(node.begin<node.end) add(&terms[node.begin],&neighbors[node.begin],node.end-node.begin);
             float total[4];
             sum.store(total);
             grid[i].delta=(V{total[0],total[1],total[2]}*scale).limited(.12f*kernel.h);
         }
+    }
+    void pressure() {
+        size_t const n=particles.size();
+        unsigned const count=std::min(workers,std::max(1u,unsigned(n/384)));
+        if(scratch.size()<count) scratch.resize(count);
+        // All density writes must finish before any neighbour's lambda is read.
+        // The same contiguous partition owns both passes and its private cache.
+        jobs::run(count,[&](unsigned i){
+            density(n*i/count,n*(i+1)/count,scratch[i],neighborLimit/count);
+        });
+        jobs::run(count,[&](unsigned i){
+            correct(n*i/count,n*(i+1)/count,scratch[i]);
+        });
     }
     void compact() {
         auto const dead=[](auto const& p){return !(p.life>0);};
@@ -479,6 +502,7 @@ class Solver {
     }
 public:
     explicit Solver(Config settings={}) :config(validate(settings)),kernel(config.radius) {}
+    void setThreads(int value) {workers=jobs::lanes(value,4);}
     void clear() {particles.clear();requests.clear();cursor=sequence=segment=pending=overwritten=0;anchor={};}
     Config const& settings() const {return config;}
     bool setGravity(V value) {

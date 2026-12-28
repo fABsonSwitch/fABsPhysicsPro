@@ -68,6 +68,10 @@ inline constexpr Option options[]={
     {"General","block-debris.json","/client/crackPhysicsParticles","Mining crack particles",toggle(true)},
     {"General","block-debris.json","/client/serverBlockPhysicsParticles","Server block particles",toggle(true)},
 
+    {"Performance","performance.json","/cpuThreads","Physics threads",integer(0,0,jobs::maximum),
+        "Parallel liquid pressure calculations. Zero uses one thread per four logical processors. One runs serially."},
+    {"Performance","performance.json","/clothThreads","Cloth threads",integer(0,0,jobs::maximum),
+        "Parallel cloth simulations. Zero uses one thread per eight logical processors. One runs serially."},
     {"Performance","performance.json","/cleanupOutsideRange","Remove distant debris",toggle(false),
         "Use the Blocks activation range for existing debris. Keeps a held fragment until release."},
     {"Performance","performance.json","/collisionChecksPerBody","Debris collision checks",

@@ -16,7 +16,8 @@ def main():
     before = args.baseline.read_text(encoding="utf-8")
     after = args.candidate.read_text(encoding="utf-8")
     index = before.index("class Solver {")
-    if before == after or before[:index] != after[:after.index("class Solver {")]:
+    declarations = after[:after.index("class Solver {")].replace('#include "PhysicsJobs.h"\n', '')
+    if before == after or before[:index].replace('#include "PhysicsJobs.h"\n', '') != declarations:
         parser.error("Expected different solver classes with identical shared declarations")
     legacy = "namespace physics_pro::liquid {\n" + before[index:].replace("Solver", "LegacySolver")
     with TemporaryDirectory() as temp:

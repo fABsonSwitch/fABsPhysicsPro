@@ -534,7 +534,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     };
     timings.begin();
     liquid::update(level,weatherScene,settings.oceanPhysics && settings.surface.oceanRipples,
-                   settings.pack.tickClock && settings.pack.liquid,settings.blocks.get());
+                   settings.pack.tickClock && settings.pack.liquid,settings.blocks.get(),settings.performanceLimits.cpuThreads);
     timings.end(controls::Liquid);
     if(timings.active) {
         timings.sample.bodies=blocksClient.world.bodies().size();
@@ -560,8 +560,8 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     }
     if(plants && !plantTick) vegetation::reset();
     if(smoke::active() && !smokeTick) smoke::reset();
-    banners::tick(level,dimensionHere,settings.weather,field,settings.performanceLimits.activeBanners);
-    wearables::tick(level,dimensionHere,settings.weather,field,settings.fabric.clothSmoothShading);
+    banners::tick(level,dimensionHere,settings.weather,field,settings.performanceLimits.activeBanners,settings.performanceLimits.clothThreads);
+    wearables::tick(level,dimensionHere,settings.weather,field,settings.fabric.clothSmoothShading,settings.performanceLimits.clothThreads);
     throwable::tick(level,dimensionHere,actors);
     if (!scan) {
         publishBlocks();

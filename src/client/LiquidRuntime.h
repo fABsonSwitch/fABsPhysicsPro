@@ -32,7 +32,7 @@ struct Settings {
 };
 void setVolume(float value);
 bool start(Settings const&);
-void update(Level&,WeatherScene&,bool,bool,debris::RuleBook const* rules=nullptr);
+void update(Level&,WeatherScene&,bool,bool,debris::RuleBook const* rules=nullptr,int cpuThreads=0);
 void reset();
 bool stop();
 }

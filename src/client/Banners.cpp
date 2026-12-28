@@ -165,7 +165,7 @@ LL_TYPE_INSTANCE_HOOK(FlagPass,ll::memory::HookPriority::Normal,BlockActorRender
 }
 }
 void reset(){std::lock_guard lock(guard);clear();}
-void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& field,int maximum) {
+void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& field,int maximum,int clothThreads) {
     if(!enabled)return;
     auto client=ll::service::getClientInstance();
     auto* player=client?client->getLocalPlayer():nullptr;
@@ -186,6 +186,14 @@ void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& fi
     static WindNoise const noise(windSeed("overworld"));
     debris::wind::Reader wind(*player,dim,config,field);
     unsigned reads=0;
+    struct Input {
+        Flag* flag;
+        b::Environment env;
+        std::vector<cloth::Box> boxes;
+        std::vector<cloth::Collider> parts;
+    };
+    std::vector<Input> inputs;
+    inputs.reserve(flags.size());
     for(auto& [key,flag]:flags) {
         auto const& at=flag.site;
         if(flag.signature.count) {
@@ -211,7 +219,6 @@ void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& fi
         }
         std::vector<cloth::Box> boxes;
         scene.visit({at.block()-Vec{2,1,2},at.block()+Vec{2,3,2}},[&](cloth::Box box){if(boxes.size()<256)boxes.push_back(box);});
-        env.world=boxes;
         double nearest=100.;
         Player* closest=nullptr;
         auto const pinned=*flag.cloth.position(0);
@@ -225,8 +232,16 @@ void tick(Level& level,Dimension* dim,WeatherConfig const& config,WindDomain& fi
         });
         std::vector<cloth::Collider> colliders;
         if(closest)wearables::colliders(*closest,*env.nearestPlayer,colliders);
-        env.parts=colliders;
-        flag.initialized=flag.cloth.step(env,noise);
+        inputs.push_back({&flag,env,std::move(boxes),std::move(colliders)});
+    }
+    jobs::clothBatch(unsigned(inputs.size()),clothThreads,[&](unsigned i){
+        auto& input=inputs[i];
+        input.env.world=input.boxes;
+        input.env.parts=input.parts;
+        input.flag->initialized=input.flag->cloth.step(input.env,noise);
+    });
+    for(auto const& input:inputs) {
+        auto const& flag=*input.flag;
         if(flag.initialized){++stats.steps;stats.hits+=flag.cloth.stats().worldContacts;}
     }
 }

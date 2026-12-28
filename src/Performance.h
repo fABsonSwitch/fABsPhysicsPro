@@ -1,4 +1,5 @@
 #pragma once
+#include "PhysicsJobs.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +15,7 @@ struct Limits {
     int weatherParticles=weatherMaximum;
     int weatherSpawnsPerTick=weatherMaximum;
     int activeBanners=bannerMaximum;
+    int cpuThreads=0,clothThreads=0;
 
     int weatherTarget(int target) const {
         return std::clamp(target,0,weatherParticles);
