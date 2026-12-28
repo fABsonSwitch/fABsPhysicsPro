@@ -624,20 +624,30 @@ public:
                 consume(p,contact);continue;
             }
             auto projection=((p.position-p.previous)*(1.f/timeStep)-p.velocity).limited(2.4f);
-            auto touching=[&](auto&& apply) {
+            // The velocity pass sees the same position, band and voxel
+            // snapshot as the projection pass. Keep the first partial
+            // normal and rescan only for multi-face contacts, in order.
+            V partialNormal{};
+            int partialCount=0;
+            auto touching=[&](bool reuse,auto&& apply) {
                 float const band=r+1.2413794f*config.radius;
-                collision::partials(p.position,p.position,band,anchor,read,[&](Box b) {
+                if(reuse && partialCount<=1) {
+                    if(partialCount==1) apply(partialNormal);
+                } else collision::partials(p.position,p.position,band,anchor,read,[&](Box b) {
                     V n;
-                    if(collision::touch(p.position,b,band,n)) apply(n);
+                    if(collision::touch(p.position,b,band,n)) {
+                        if(!reuse && ++partialCount==1) partialNormal=n;
+                        apply(n);
+                    }
                 });
                 for(int k=0;k<normals.count;++k) apply(normals.data[k]);
             };
-            touching([&](V n) {
+            touching(false,[&](V n) {
                 auto const normal=n*projection.dot(n);
                 projection=normal+(projection-normal)*response.tangent;
             });
             auto velocity=(p.velocity+projection*(1.f-response.historyBlend))*response.damping;
-            touching([&](V n) {
+            touching(true,[&](V n) {
                 float const speed=velocity.dot(n);
                 velocity=velocity+n*(std::clamp(speed,0.f,2.f)-speed);
             });

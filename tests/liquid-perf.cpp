@@ -25,6 +25,7 @@ struct Scene {
             if(k.y<0) return Voxel::Missing;
             return Voxel::Empty;
         }
+        if(mode==7 && k.y<0) return Voxel::Partial;
         if(k.y<0 || (mode==2 && k.x>=3 && k.y<4)) return Voxel::Solid;
         return Voxel::Empty;
     }
@@ -43,9 +44,18 @@ struct Scene {
             if(n==0) add(solver.enqueue({{0,1,0},Outlet::East,3072}));
             else add(solver.enqueue({{0,1,0},Outlet::East,320}));
         } else add(solver.enqueue({{0,1,0},Outlet::East,52}));
-        auto t=solver.advance([&](BlockKey k){return read(k);},[&](Contact c,Vector p){
+        auto sink=[&](Contact c,Vector p){
             ++sinks;key(c.key);add(uint32_t(c.type));position(p);
-        });
+        };
+        struct Shapes {
+            Scene& owner;
+            Voxel operator()(BlockKey k) {return owner.read(k);}
+            std::span<Box const> boxes(BlockKey) const {
+                static constexpr Box steps[]{{{0,0,0},{1,.5f,1}},{{.5f,.5f,0},{1,1,1}}};
+                return steps;
+            }
+        } shapes{*this};
+        auto t=mode>=7 ? solver.advance(shapes,sink) : solver.advance([&](BlockKey k){return read(k);},sink);
         add(t.admitted);add(t.expired);add(t.water);add(t.magma);add(t.missing);add(t.retired);
     }
     template<class Sim>
@@ -77,6 +87,8 @@ static void compare(int mode,uint32_t size,float radius,int warm,int runs,uint64
     Scene y{mode};
 #if __has_include("LiquidPerfBaseline.h")
     LegacySolver a(c);
+    auto matchThreads=[]<class S>(S& s) {if constexpr(requires {s.setThreads(4);}) s.setThreads(4);};
+    matchThreads(a);
     Scene x{mode};
     std::vector<double> oldTime,newTime;
     size_t compared=0;
@@ -109,7 +121,7 @@ static void compare(int mode,uint32_t size,float radius,int warm,int runs,uint64
     std::sort(oldTime.begin(),oldTime.end());
     std::sort(newTime.begin(),newTime.end());
     auto const middle=runs/2,high=runs*9/10;
-    char const* names[]={"air","floor","wall","wide","dense","sinks","far"};
+    char const* names[]={"air","floor","wall","wide","dense","sinks","far","steps","cubes"};
     std::printf("%-5s %4u %.3f checked %zu  median %.3f -> %.3f  p90 %.3f -> %.3f  speedup %.2fx  hash %llx\n",
         names[mode],size,radius,compared,oldTime[middle],newTime[middle],oldTime[high],newTime[high],
         oldTime[middle]/newTime[middle],x.trace);
@@ -128,5 +140,7 @@ int main(){
     compare(2,1024,.145f,23,21,0xfc7b5aa04405921full);
     compare(3,6144,.025f,120,9,0x0b0f7ca585b73cd7ull);
     compare(6,2048,.025f,45,11,0xe09eba2d1183b7e8ull);
+    compare(7,3072,.075f,74,61,0xdd90ec8422f27a91ull);
+    compare(8,3072,.075f,74,61,0xb1f287d5eec6c072ull);
     std::puts("Liquid render and callback digests passed.");
 }
