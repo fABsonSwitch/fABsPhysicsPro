@@ -8,31 +8,32 @@ A physics mod for Minecraft Bedrock on Windows. Break a block into tumbling frag
 
 Both DLLs are unsigned and may be blocked by Windows policy. Back up worlds before testing. Two-player synchronisation, PvP and replay exports still need verification. Performance varies with resolution, shaders and scene complexity.
 
-## Shader support
+## Shader downloads
 
-**[Download Bliss 2.1.2 3LR for Physics Pro (Chocapic13' Shaders edit)](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Bliss-2.1.2-3LR-PhysicsPro-0.9.0-Chocapic13-Shaders-edit.zip)**
-This is the exact shader ZIP used for the v0.9.0 benchmark. Install Arke and LLLayerRidge first. Keep the ZIP intact in `mods/arke/shaderpacks/`, select it in Arke, enable Ocean Physics and restart Minecraft. The tested setup used Arke 0.1.9 and LLLayerRidge 0.1.3-beta.1. No exporter or Java installation is needed for this download.
+Choose one ZIP for **3LR distant terrain and Physics Pro Advanced water**.
 
-**Why doesn't Advanced water work with every shader?** Physics Pro calculates wave motion, but each shader decides where to draw the surface and how to light it. Packs use different water passes, coordinate systems and texture slots. The adapter must move the surface and line up the lighting, foam and reflections with that motion. Even an update to a supported shader can change those details. Physics Pro leaves unrecognised packs alone so you can keep their original water.
+- **[Bliss 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Bliss_3LR_Physics_Pro.zip)**
+- **[Complementary Reimagined 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Complementary_Reimagined_3LR_Physics_Pro.zip)**
+- **[Complementary Unbound 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Complementary_Unbound_3LR_Physics_Pro.zip)**
+- **[Spooklementary 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Spooklementary_3LR_Physics_Pro.zip)**
+- **[Solas 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Solas_3LR_Physics_Pro.zip)**
+- **[Photon 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Photon_3LR_Physics_Pro.zip)**
+- **[Derivative 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/Derivative_3LR_Physics_Pro.zip)**
+- **[MakeUp Ultrafast 3LR](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/MakeUp_Ultrafast_3LR_Physics_Pro.zip)**
 
-| Shader | Advanced water support |
-| --- | --- |
-| Bliss 2.1.2 3LR | Ready-to-use download above. Most extensively tested in-game, including seafoam and rain ripples. |
-| Bliss 2.1.2 | Local adapter. GPU checks passed. |
-| Photon 1.4 and Photon 1.4 3LR | Local adapters. GPU checks passed for both. |
-| Complementary Reimagined and Unbound r5.10.1 | Local adapters. Both loaded in-game. Waves and reflections observed in Reimagined. |
-| MakeUp Ultra Fast 9.6b | Local adapter. Loaded in-game. Close-up foam needs more testing. |
-| Spooklementary 2.0.4 | Local adapter. GPU checks passed. |
+Keep the ZIP intact in `mods/arke/shaderpacks/`. Select it in Arke, enable Ocean Physics and restart Minecraft. These are client downloads. The test setup used Arke 0.1.9 and LLLayerRidge 0.1.3-beta.1.
 
-For the other packs, follow the [local setup guide](https://github.com/fABsonSwitch/fABsPhysicsPro/blob/v0.9.0/README.md#enable-advanced-water). The checks cover specific pack versions. Foam, underwater lighting, rain rings and other effects can vary by pack.
+[SHA-256 checksums for the client, server and all eight shaders](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v0.9.0/SHA256SUMS-Physics-Pro.txt)
 
-Shader credits go to [X0nk for Bliss](https://github.com/X0nk/Bliss-Shader), [Chocapic13 for the original shaders](https://www.curseforge.com/minecraft/customization/chocapic13-shaders) and the contributors in `CREDITS.txt`. The shader ZIP retains its original credits and licence.
+The seven new packs were checked in an Overworld ocean scene on an RTX 2080 Ti. Bliss has the most testing and remains the recommended choice for the extra liquid and debris rendering passes. The new ports focus on waves, foam, ripples and distant terrain. Foam visibility, rain, underwater lighting and boat interiors can vary. Spooklementary has dense fog in rain. Derivative uses Physics Pro’s water simulation in place of its own. Other dimensions, graphics presets and hardware still need testing.
 
-Advanced water uses a [locally prepared library](tools/prepare_water.py) for matching Arke shader packs. Adapters cover selected versions of Bliss and Photon with and without 3LR, Complementary Reimagined, Complementary Unbound, MakeUp Ultra Fast and Spooklementary. Bliss 3LR has the most in-game testing. Other packs may differ in foam, lighting and underwater effects. The ready-to-use shader is a separate download. An unmatched pack keeps its own water.
+**Why does Advanced water need a compatible shader?** Physics Pro calculates the waves. Each shader decides where the water surface sits and how to light it. These adaptations connect the wave data to each pack’s water geometry, reflections, foam and distant terrain. A different shader or even a newer revision can change those connections.
+
+**Credits** · [Bliss 3LR (Chocapic13' Shaders edit)](https://github.com/X0nk/Bliss-Shader) by X0nk, based on [Chocapic13’s shaders](https://www.curseforge.com/minecraft/customization/chocapic13-shaders). Thanks to the original authors of [Complementary](https://www.complementary.dev/), Spooklementary, [Solas](https://modrinth.com/shader/solas-shader/version/3.10), Photon, [Derivative](https://www.curseforge.com/minecraft/shaders/derivative-remastered/files/10283166), MakeUp and LLLayerRidge. Each pack retains its own terms.
 
 ### Enable Advanced water
 
-For the ready-to-use Bliss download, follow the instructions above. To prepare your own supported shader packs instead, follow these steps.
+For the eight ready-to-use downloads, follow the instructions above. To prepare your own supported shader packs instead, follow these steps.
 
 1. Install Arke, select a supported original shader ZIP and close Minecraft.
 2. Download and extract the [matching source archive](https://github.com/fABsonSwitch/fABsPhysicsPro/archive/refs/tags/v0.9.0.zip). In PowerShell, open the extracted folder containing `common.lua`. Set the path below to your instance's `mods` folder. Move any existing `water-library` to a backup location first.
