@@ -3,6 +3,7 @@
 #include "client/LocalWind.h"
 #include "WeatherField.h"
 #include "WeatherScene.h"
+#include "RainImpacts.h"
 #include "WindAudio.h"
 #include "WindDomain.h"
 #include "ll/api/service/TargetedBedrock.h"
@@ -177,6 +178,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     };
     // v190b counts each weather particle at tick entry, even on its final tick.
     int const tickPopulation=scene.liveCount();
+    RainImpacts impacts(settings.surface.rainSplashesPerTick);
     scene.advance(eye,settings.surface,settings.oceanPhysics,[&](Vector p, Vector q) {
         if(p.y<bottom || q.y<bottom || p.y>=top || q.y>=top) return WeatherHit::Solid;
         if(batched && heights.above(p,q,topAt)) return WeatherHit::None;
@@ -203,7 +205,8 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         })) return WeatherHit::Water;
         return WeatherHit::None;
     },unit,[&](Vector p) {
-        level.addParticle(ParticleType::RainSplash,{float(p.x),float(p.y),float(p.z)},Vec3{},0,nullptr,false);
+        if(impacts.take(p.x,p.z))
+            level.addParticle(ParticleType::RainSplash,{float(p.x),float(p.y),float(p.z)},Vec3{},0,nullptr,false);
     });
     int const density=state->density;
     if (!density) { budget = {}; return; }

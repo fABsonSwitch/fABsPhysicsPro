@@ -12,6 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import export_bliss as base
 import export_ripples as ripples
 import foam_mips
+import fft_fallback
 
 SIGNATURE = b"fABsPhysicsPro/Bliss-fft-v1"
 SHADERS = base.ROOT / "shaders"
@@ -50,6 +51,8 @@ def expand(name, n, heading, row=0, controls=(.8, .5), tunable=False):
         if name == "clock.fsh":
             constants["SPEED"] = "motion.y"
             source = sub(source, "#ifdef FPP_TUNABLE", "#define FPP_TUNABLE\n#ifdef FPP_TUNABLE", 1)
+        if name == "water.glsl":
+            source = "#define FPP_NORMAL_FALLBACK\n" + source
         if name == "surface.csh":
             source = sub(source, "uniform int frameCounter;", "uniform int frameCounter;\nuniform sampler2D colortex22;", 1)
     return re.sub(r"@([A-Z_]+)@", lambda m: str(constants[m[1]]), source)
@@ -217,6 +220,8 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
                 defines += "\n#define FPP_SYNC"
         changed[entry] = sub(src.read(entry).decode(), "#define FPP_DEPTH", "#define FPP_DEPTH"+defines, 1)
         changed[program] = water(src.read(program).decode(), vertex, waves, bool(foam_jar), paths)
+        if vertex and wind:
+            changed[program] = fft_fallback.bliss_vertex(changed[program], paths)
     return changed
 
 

@@ -28,8 +28,8 @@ OceanColumn measureColumn(int x,int y,int z,int range,bool visible,Read&& read) 
     if(kind<=0 && kind!=-2) return {};
     int const level=kind==-2?8:kind;
     auto drop=[&](int a,int b) {
-        int const near=read(a,y,b);
-        return near==-2?level-8:near>0?level-near:0;
+        int const adjacent=read(a,y,b);
+        return adjacent==-2?level-8:adjacent>0?level-adjacent:0;
     };
     bool const flow=drop(x-1,z)!=drop(x+1,z) || drop(x,z-1)!=drop(x,z+1);
     if(flow) return {0,kind>0};

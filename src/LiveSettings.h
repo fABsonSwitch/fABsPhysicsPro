@@ -57,6 +57,8 @@ inline constexpr Binding bindings[]={
         [](ClientEffects& s,double v){assign(s.surface.oceanRainPuddleAmount,v);}),
     bindSetting("surface.json","/oceanRainDropParticles",
         [](ClientEffects& s,double v){assign(s.surface.oceanRainDropParticles,v);}),
+    bindSetting("surface.json","/rainSplashesPerTick",
+        [](ClientEffects& s,double v){assign(s.surface.rainSplashesPerTick,v);}),
     bindSetting("surface.json","/particleRainOpacity",
         [](ClientEffects& s,double v){assign(s.surface.particleRainOpacity,v);}),
     bindSetting("surface.json","/particleSnowOpacity",

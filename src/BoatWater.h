@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 
 namespace physics_pro {
@@ -118,6 +119,7 @@ class BoatWater {
     std::uintptr_t dimension{};
     FppWaveStateV1 state{};
     SurfaceClock clock;
+    OceanTicks oceanTicks;
     std::unique_ptr<fft::Contacts> contacts;
     fft::Frame spectral{};
     WaveControls profileWaves{};
@@ -144,7 +146,7 @@ public:
     }
 
     void begin(std::uintptr_t dimensionId, FppWaveApiV1 const* waves, float rain, float thunder,
-               ExportedOcean pack={},int gameTime=0) {
+               ExportedOcean pack={},int gameTime=0,std::optional<uint64_t> levelTick={}) {
         if (!waves) { *this = {}; return; }
         if (dimension != dimensionId || !api) {
             *this = {};
@@ -161,6 +163,7 @@ public:
             }
         }
         if(pack.tickClock) {
+            if(routed && pack.phaseSignal && levelTick) gameTime=oceanTicks.sample(gameTime,*levelTick);
             anchorX=pack.originX; anchorZ=pack.originZ;
             anchored=true;
             clock.update(state,*api,gameTime,rain,thunder,routed ? &profileWaves : nullptr);

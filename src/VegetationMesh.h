@@ -42,6 +42,43 @@ inline std::pair<int,int> offset(unsigned n) {
     default:return {-r,-along};
     }
 }
+// Preserve all 24 close probes at eye height and the outer ring. Eight of
+// the wider probes visit the two adjacent height bands in the near square.
+struct Discovery {
+    unsigned nearby{},lower{},upper{},farther{},outer{};
+    static constexpr int half=12,band=half*2+1;
+    static constexpr unsigned middle=145,nearArea=17*17;
+    Cell next(unsigned n,unsigned width,int eyeY,int low,int high) {
+        int dy=0;
+        unsigned sample;
+        if(n<24) sample=nearby++%nearArea;
+        else if(n<28 && eyeY-half>low) {
+            dy=-band;
+            sample=lower++%nearArea;
+        } else if(n>=28 && n<32 && eyeY+half+1<high) {
+            dy=band;
+            sample=upper++%nearArea;
+        } else if(width<=middle) sample=farther++%(width*width);
+        else if(n<48) sample=farther++%(middle*middle);
+        else sample=middle*middle+outer++%(width*width-middle*middle);
+        auto const [x,z]=offset(sample);
+        return {x,dy,z};
+    }
+};
+
+// A terrain request can predate an available section. Coalesce retries by
+// section on the same world ticks, at most twice for a newly selected stem.
+// After one fast retry a consistently missing model uses the normal cooldown.
+struct CaptureRetry {
+    bool deferred{};
+    bool probe(uint64_t age,uint64_t elapsed) const {
+        return !deferred && elapsed>=12 && elapsed<52 && age%20==0;
+    }
+    uint64_t cooldown(bool missing) {
+        if(missing && !std::exchange(deferred,true)) return 20;
+        return 220;
+    }
+};
 // A render thread can lag the tick thread. Keep a short grace period only
 // after this model has completed a successful submission. Fail closed when
 // the render pass explicitly rejects a batch or the source ceases to exist.

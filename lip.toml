@@ -1,6 +1,6 @@
 format = 4
 id = "github.com/fABsonSwitch/fABsPhysicsPro"
-version = "0.9.5"
+version = "1.0.0"
 
 [info]
 name = "fABs' Physics Pro"

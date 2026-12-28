@@ -13,6 +13,15 @@ vec2 fppFftTexel(vec2 uv,float layer) {
 }
 #ifdef FPP_FFT_VERTEX
 uniform sampler2D fppFftOffsets;
+#ifdef FPP_NORMAL_FALLBACK
+// A source face with no native alpha tag may receive normals, never a
+// guessed water depth. Explicit shallow and sheltered faces keep their tag.
+bool fppUnmarkedSource(float clearance,float y) {
+    if((clearance>=0.0 && clearance<=32.0) || abs(fract(y)-0.888)>=0.05) return false;
+    vec4 flags=texelFetch2D(colortex22,ivec2(3,0),0);
+    return flags.w==752.0 && flags.z==1.0 && texelFetch2D(colortex22,ivec2(0),0).w==619.0;
+}
+#endif
 vec3 fppFftVertex(vec2 p,float weight) {
     vec4 state=texelFetch2D(colortex22,ivec2(0),0);
     if(weight<=0.0 || state.w!=619.0) return vec3(0.0);
@@ -58,7 +67,10 @@ vec3 fppFftCubic(vec2 uv,float layer,float lod) {
 vec3 fppFftNormal(vec2 p,float weight,out float crest) {
     crest=0.0;
     vec4 state=texelFetch2D(colortex22,ivec2(0),0);
-    if(weight<0.0 || state.w!=619.0) return vec3(0.0,1.0,0.0);
+    // The -1 sentinel must cover the entire face. Interpolation on a
+    // boundary must not promote an unmeasured edge to geometric depth.
+    bool normalsOnly=weight<=-0.999;
+    if((weight<=0.0 && !normalsOnly) || state.w!=619.0) return vec3(0.0,1.0,0.0);
     vec4 fade=min(fppFftFade(p)+vec4(0.15,0.20,0.25,0.25),vec4(1.0));
     vec2 slope=vec2(0.0);
     for(int i=0;i<4;++i) {
@@ -69,9 +81,9 @@ vec3 fppFftNormal(vec2 p,float weight,out float crest) {
         slope+=fade[i]*(channel.xz*2.0-1.0);
         crest+=channel.y;
     }
-    crest=clamp(crest,0.0,1.0);
+    crest=normalsOnly ? 0.0 : clamp(crest,0.0,1.0);
     vec2 xz=normalize(vec3(slope*(state.z/1.45),1.0)).xy;
-    xz*=mix(0.1,1.0,clamp(weight,0.0,1.0));
+    xz*=normalsOnly ? 0.25 : mix(0.1,1.0,clamp(weight,0.0,1.0));
     return normalize(vec3(xz.x,1.0,xz.y));
 }
 #endif

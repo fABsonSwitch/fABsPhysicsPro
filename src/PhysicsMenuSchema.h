@@ -128,6 +128,7 @@ inline constexpr Option options[]={
     {"Ocean","surface.json","/oceanRipples","Water ripples",toggle(true)},
     {"Ocean","surface.json","/oceanRainPuddleAmount","Rain ripple probability",slider(.5),"Requires weather particles and water ripples."},
     {"Ocean","surface.json","/oceanRainDropParticles","Rain splash particles",toggle(true),"Show droplets when rain strikes water. Independent of rain ripple probability."},
+    {"Ocean","surface.json","/rainSplashesPerTick","Rain splash limit",integer(10,0,128),"Maximum water impacts per tick. Lower values reduce rain spray without changing waves, rain streaks or ripples."},
 
     {"Liquids","liquids.json","/liquidPhysics","Liquid physics",toggle(true),"Simulate droplets locally on the CPU."},
     {"Liquids","liquids.json","/cpuParticleBudget","Live droplet limit",integer(3072,1,liquid::maxCpuDroplets)},

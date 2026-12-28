@@ -269,6 +269,7 @@ struct Candidate {
     Cell bottom{};
     int top{};
     uint64_t seen{},retry{};
+    CaptureRetry capture;
     std::optional<uint64_t> trial;
     bool needsModel{};
     vines::Box box() const {
@@ -300,7 +301,7 @@ struct World {
     std::vector<Stem> loose,pending;
     std::set<Key> dirty,restore;
     std::set<std::pair<int,int>> recheck;
-    unsigned nearIndex{},farIndex{},outerIndex{};
+    Discovery discovery;
     uint32_t seed=0x271ac5bu;
     void touch(Cell p) {dirty.insert(section(p));}
     void fallback(Cell p) {
@@ -339,7 +340,8 @@ struct World {
         if(owner && reinterpret_cast<uintptr_t>(&owner->getDimension())==dimension)
             drain(owner->getDimension(),dirty.size()+restore.size());
         candidates.clear();live.clear();loose.clear();pending.clear();dirty.clear();restore.clear();recheck.clear();
-        level=dimension=age=nearIndex=farIndex=outerIndex=0;
+        level=dimension=age=0;
+        discovery={};
     }
     db::Rule const* lookup(Block const& block) const {return lookupState(rules,block);}
     static db::Rule const* lookupState(db::Catalog const& table,Block const& block) {
@@ -395,10 +397,9 @@ struct World {
         };
         int const low=source.getMinHeight(),high=source.getMaxHeight();
         unsigned const width=unsigned(std::ceil(rules.global().range)+8)*2+1;
-        constexpr unsigned middle=145;
         int fuel=1800;
         for(int n=0;n<64 && fuel>0;++n) {
-            int x=eye.x,z=eye.z;
+            int x=eye.x,z=eye.z,center=eye.y;
             if(n<8 && !recheck.empty()) {
                 auto const [columnX,columnZ]=*recheck.begin();
                 recheck.erase(recheck.begin());
@@ -407,23 +408,22 @@ struct World {
             } else {
                 // Keep near discovery responsive even with a 400-block setting.
                 // Reuse the same probe budget for the outer ring.
-                unsigned const sample=n<24?nearIndex++%289:
-                    width<=middle?farIndex++%(width*width):
-                    n<48?farIndex++%(middle*middle):
-                    middle*middle+outerIndex++%(width*width-middle*middle);
-                auto const [dx,dz]=offset(sample);
-                x+=dx;z+=dz;
+                auto const delta=discovery.next(n,width,eye.y,low,high);
+                x+=delta.x;z+=delta.z;center+=delta.y;
             }
             if(!vines::inRange(eye,x>>4,z>>4,rules.global()) || !source.hasChunksAt({x,eye.y,z},0,false)) continue;
             auto get=[&](int y)->Block const& {--fuel;++stats.probes;return source.getBlock({x,y,z});};
-            for(int y=std::max(low,eye.y-12);y<std::min(high,eye.y+13) && fuel>0;++y) {
+            for(int y=std::max(low,center-Discovery::half);y<std::min(high,center+Discovery::half+1) && fuel>0;++y) {
                 auto const& block=get(y);
                 auto const* rule=cache.find(block,classify);
                 if(!rule) continue;
                 if(rule->type!=db::Type::Vine) {
-                    fixtures.discover(*this,source,{x,y,z},block,rule);
+                    if(center==eye.y) fixtures.discover(*this,source,{x,y,z},block,rule);
                     continue;
                 }
+                // Reserve the possible full linked walk and root read. A
+                // partial walk would incorrectly split a taller plant.
+                if(fuel<int(maxColumn)+2) return;
                 int bottom=y,top=y;
                 while(bottom>low && y-bottom<int(maxColumn) && linked(*rule,get(bottom-1))) --bottom;
                 while(top<high-1 && top-bottom<int(maxColumn) && linked(*rule,get(top+1))) ++top;
@@ -448,7 +448,7 @@ struct World {
             auto const bottom=s.parts.front().cell,top=s.parts.back().cell;
             bool keep=vines::inRange(eye,bottom.x>>4,bottom.z>>4,rules.global()) &&
                       source.hasChunksAt(at(bottom),0,false);
-            bool reject=false;
+            bool reject=false,missing=false;
             if(keep) {
                 // Visit the anchored end first. A complete hanging cut can
                 // erase several lower cells before the next simulation tick.
@@ -479,7 +479,18 @@ struct World {
                     keep=false;
                 if(keep && top.y<source.getMaxHeight()-1 && linked(*s.rule,source.getBlock({top.x,top.y+1,top.z})))
                     keep=false;
-                if(!s.complete() && age-s.first>60) reject=true;
+                if(keep && !reject && !s.complete()) {
+                    bool const expired=age-s.first>60;
+                    if(!s.trial && s.parts.front().slot->kind==Fixture::None &&
+                       (expired || candidates[it->first].capture.probe(age,age-s.first))) {
+                        for(auto const& piece:s.parts) {
+                            if(piece.slot->read() || piece.slot->rejected()) continue;
+                            missing=true;
+                            if(!expired) touch(piece.cell);
+                        }
+                    }
+                    reject=expired;
+                }
                 if(reject && s.trial && !s.complete() && ledger.missed(*s.trial,age))
                     ll::mod::NativeMod::current()->getLogger().info(
                         "Dynamic block {} keeps its normal model. The terrain renderer did not supply a usable model",s.rule->id);
@@ -487,10 +498,15 @@ struct World {
             if(keep && !reject) {
                 auto& c=candidates[it->first];
                 c.bottom=bottom;c.top=top.y;c.seen=age;c.trial=s.trial;
+                if(s.complete()) c.capture={};
                 ++it;
             } else {
                 retire(s);
-                if(reject) {++stats.declined;candidates[it->first].retry=age+220;}
+                if(reject) {
+                    ++stats.declined;
+                    auto& candidate=candidates[it->first];
+                    candidate.retry=age+candidate.capture.cooldown(missing);
+                }
                 else {
                     candidates.erase(it->first);
                     // Side connection requests a local state recheck after a

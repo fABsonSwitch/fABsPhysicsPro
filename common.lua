@@ -1,4 +1,4 @@
-local version = "0.9.5"
+local version = "1.0.0"
 set_version(version)
 add_rules("mode.debug", "mode.release")
 set_runtimes("MD")
@@ -16,7 +16,7 @@ end
 target("fABsPhysicsPro")
     local prefix = sdk and "" or "@levibuildscript/"
     add_rules(prefix .. "linkrule")
-    add_rules(prefix .. "modpacker", {modName = "fABsPhysicsPro", modVersion = version})
+    add_rules(prefix .. "modpacker", {modName = "fABsPhysicsPro", modVersion = version, modPlatform = side})
     if sdk then
         includes(path.join(sdk, side .. ".lua"))
     else

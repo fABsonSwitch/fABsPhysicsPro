@@ -96,7 +96,7 @@ image.fppFftSurface = fppFftNormals RGBA RGBA16F HALF_FLOAT false false {n+2} {4
 
 
 def export_pack(source, destination, profiles, prefix, adapt, *, origin=(0, 0), heading=122., resolution=256,
-                foam_jar=None, foam_amount=.8, foam_opacity=.5, clock=4):
+                foam_jar=None, foam_amount=.8, foam_opacity=.5, clock=4, terrain_adapter=None):
     """adapt(files, defines, ocean, foam) returns wrappers and private water program(s)."""
     import shader_profile
 
@@ -114,6 +114,11 @@ def export_pack(source, destination, profiles, prefix, adapt, *, origin=(0, 0), 
         if any("colortex22" in body or "fppFft" in body for body in files.values()):
             raise ValueError("Reserved FFT texture or binding already used")
         changes = prepare_fft_changes(src, resolution, heading, foam_jar, foam_amount, foam_opacity, clock=clock)
+        if terrain_adapter is not None:
+            terrain = terrain_adapter(files, changes[fft.PROPS])
+            if not terrain.keys() <= files.keys():
+                raise ValueError("Expected existing terrain shader entries")
+            changes.update(terrain)
         # FPP_CLASSIC_SURFACE is the common native depth bridge marker for both modes.
         defines = f"""
 #define FPP_CLASSIC_SURFACE

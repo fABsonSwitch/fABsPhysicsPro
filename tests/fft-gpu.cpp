@@ -41,6 +41,7 @@ struct Context {
     }
 };
 #define API(ret,name,...) auto name=reinterpret_cast<ret (APIENTRY *)(__VA_ARGS__)>(wglGetProcAddress(#name));ensure(name!=nullptr,#name)
+#include "fft-vertex.h"
 static std::string read(std::filesystem::path const& dir,char const* file) {
     std::ifstream input(dir/file,std::ios::binary);
     ensure(input.good(),file);
@@ -49,7 +50,7 @@ static std::string read(std::filesystem::path const& dir,char const* file) {
     return text.str();
 }
 int main(int argc,char** argv) try {
-    ensure(argc==4,"Usage fft-gpu ROOT SIDE HEADING");
+    ensure(argc==4 || argc==5,"Usage fft-gpu ROOT SIDE HEADING [WATER_MATERIAL]");
     std::filesystem::path root=argv[1];
     Settings cfg;
     int const n=cfg.resolution=std::stoi(argv[2]);
@@ -112,6 +113,7 @@ int main(int argc,char** argv) try {
     };
     bool const tuned=read(root,"clock.fsh").find("#define FPP_TUNABLE")!=std::string::npos;
     int const widthClock=tuned?4:2;
+    float fallbackClock[16]{};
     auto clockShader=program({compile("clock.vsh",0x8b31),compile("clock.fsh",0x8b30)});
     program({compile("water.vsh",0x8b31),compile("water.fsh",0x8b30)});
     {
@@ -146,14 +148,14 @@ int main(int argc,char** argv) try {
         for(int frame=0;frame<160;++frame) {
             int const now=frame<2?0:frame<100?(23997+frame/2)%24000:6000+frame/2;
             float const rain=frame>18?.6f:0.f,thunder=frame>30?.4f:0.f;
+            bool const suspended=windLocation>=0 && frame>=40 && frame<60 && frame!=50;
             int elapsed=(now-previous+24000)%24000;
             if(elapsed>20) elapsed=1;
             if(frame==0 || frame==2) {
                 clock={};
                 clock.seconds=now*.0385;
-            } else if(elapsed) clock.advance(.05,tuned ? .12f+1.25f*rain+.5f*thunder : .75f*rain+.25f*thunder,tuned ? 1.75f : 1.f);
+            } else if(elapsed && !suspended) clock.advance(.05,tuned ? .12f+1.25f*rain+.5f*thunder : .75f*rain+.25f*thunder,tuned ? 1.75f : 1.f);
             previous=now;
-            bool const suspended=windLocation>=0 && frame>=40 && frame<60 && frame!=50;
             if(windLocation>=0) {
                 // Include immediate resume, stale pause and a frame-counter reset.
                 float const age=frame==60 ? 241.f : frame==61 ? -1.f : 0.f;
@@ -183,6 +185,59 @@ int main(int argc,char** argv) try {
             ensure(values[3]==(suspended ? 620.f : 619.f) && int(values[4])==now &&
                std::abs(clock.seconds-values[0])<.0001 && std::abs(clock.speed-values[1])<.00001f &&
                std::abs(clock.scale-values[2])<.00001f,"Clock drift");
+        }
+        if(tuned) {
+            // Drop each subset of the three particle markers. The same
+            // resulting clock drives the real first FFT dispatch below.
+            for(int mask=0;mask<8;++mask) {
+                float const packet[]={0,0,0,0, 0,0,0,0, 0,0,1.5f,mask&1?751.f:0.f,
+                                      0,0,0,mask&2?752.f:0.f, .9f,.1f,.2f,mask&4?753.f:0.f};
+                glActiveTexture(0x84c1);
+                glTexImage2D(GL_TEXTURE_2D,0,0x8814,5,1,0,GL_RGBA,GL_FLOAT,packet);
+                glActiveTexture(0x84c0);
+                glBindTexture(GL_TEXTURE_2D,history[0]);
+                float const empty[16]{};
+                glTexSubImage2D(GL_TEXTURE_2D,0,0,0,4,1,GL_RGBA,GL_FLOAT,empty);
+                glFramebufferTexture2D(0x8d40,0x8ce0,GL_TEXTURE_2D,history[1],0);
+                glUniform1i(glGetUniformLocation(clockShader,"worldTime"),0);
+                glUniform1f(glGetUniformLocation(clockShader,"frameTime"),0.f);
+                glRectf(-1,-1,1,1);
+                glReadPixels(0,0,4,1,GL_RGBA,GL_FLOAT,values);
+                ensure(glGetError()==0 && values[0]==0 && values[3]==619 && values[14]==0,
+                       "Missing particles or stale normal fallback");
+                if(mask==7) {
+                    ensure(values[8]==0 && values[9]==0 && values[10]==1.5f &&
+                           values[12]==0 && values[13]==0,"Zero controls lost");
+                } else {
+                    ensure(values[8]==1 && values[9]==1 && values[10]==1 && values[11]==751 &&
+                           values[12]==.8f && values[13]==.5f && values[15]==752,"Mixed controls");
+                    if(mask==0) std::copy_n(values,16,fallbackClock);
+                }
+            }
+            // Frozen daylight still permits simulation. Check 20 Hz integration
+            // and the intervening 80 Hz frames, including an explicit pause.
+            Clock frozen;
+            glUniform1f(glGetUniformLocation(clockShader,"frameTime"),.0125f);
+            glUniform1f(glGetUniformLocation(clockShader,"rainStrength"),0.f);
+            for(int i=0;i<128;++i) {
+                bool const paused=i>=40 && i<56;
+                float const speed=i>=112 ? 0.f : 1.f;
+                float const packet[]={0,0,0,0, 0,400,-1.f,paused?732.f:0.f,
+                                      1,speed,1,751, .8f,.5f,0,752, 0,.75f,.25f,753};
+                glActiveTexture(0x84c1);
+                glTexImage2D(GL_TEXTURE_2D,0,0x8814,5,1,0,GL_RGBA,GL_FLOAT,packet);
+                glActiveTexture(0x84c0);
+                glBindTexture(GL_TEXTURE_2D,history[i&1]);
+                glFramebufferTexture2D(0x8d40,0x8ce0,GL_TEXTURE_2D,history[1-(i&1)],0);
+                glRectf(-1,-1,1,1);
+                glReadPixels(0,0,4,1,GL_RGBA,GL_FLOAT,values);
+                if(!paused && i%4==3) frozen.advance(.05,0.f,speed);
+                float const sub=paused ? 0.f : ((i+1)%4)*.0125f;
+                ensure(values[3]==(paused ? 620.f : 619.f) &&
+                       std::abs(values[0]-frozen.seconds)<.0001 && std::abs(values[6]-sub)<.00001f,
+                       "Frozen daylight tick, pause, zero speed or interpolation");
+            }
+            std::cout<<"Frozen daylight, interpolation, pause and zero speed passed\n";
         }
         glBindFramebuffer(0x8d40,0);
     }
@@ -226,7 +281,8 @@ int main(int argc,char** argv) try {
         ensure(ref.update(seconds),"reference");
         float const state[]={seconds,1.f,2.5f,619.f,0,0,0,437.f,1,1,1,751,.8f,.5f,0,752};
         glBindTexture(GL_TEXTURE_2D,texture[4]);
-        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,widthClock,1,GL_RGBA,GL_FLOAT,state);
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,widthClock,1,GL_RGBA,GL_FLOAT,
+                        tuned && frame==0 ? fallbackClock : state);
         for(int k=0;k<5;++k) {
             auto p=programs[k];
             glUseProgram(p);
@@ -241,6 +297,8 @@ int main(int argc,char** argv) try {
             glMemoryBarrier(0xffffffff);
             ensure(glGetError()==0,"Compute dispatch");
         }
+        if(argc==5 && frame==0)
+            captureWater(compile("water.vsh",0x8b31),std::stof(argv[4]),texture[4],texture[2]);
         ++frame;
         std::cout<<n<<" side, "<<seconds<<" s";
         for(int type:{2,3}) {

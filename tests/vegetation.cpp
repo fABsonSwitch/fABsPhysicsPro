@@ -82,6 +82,46 @@ static void permissions() {
     Slot bad(1);
     assert(!bad.observe(1,{}) && bad.rejected() && !bad.observe(1,capture(changed)));
 }
+static void discovery() {
+    Discovery scan;
+    std::set<Key> nearCells,lower,upper;
+    for(unsigned tick=0;tick<73;++tick) {
+        unsigned probes=0;
+        for(unsigned n=0;n<64;++n) {
+            auto p=scan.next(n,81,64,-64,320);
+            probes+=Discovery::band;
+            if(n<24) {
+                assert(p.y==0);
+                if(tick<13) nearCells.insert(key(p));
+            } else if(n<32) {
+                assert(std::abs(p.x)<=8 && std::abs(p.z)<=8);
+                assert(p.y==(n<28?-25:25));
+                (p.y<0?lower:upper).insert(key(p));
+            } else assert(p.y==0);
+        }
+        assert(probes==1600 && probes<=1800);
+    }
+    assert(nearCells.size()==289 && lower.size()==289 && upper.size()==289);
+    assert(lower.contains({-8,-25,8}) && upper.contains({8,25,-8}));
+    assert(scan.next(24,81,-62,-64,320).y==0 && scan.next(28,81,319,-64,320).y==0);
+    for(unsigned i=48;i<64;++i) {
+        auto p=scan.next(i,817,64,-64,320);
+        assert(std::max(std::abs(p.x),std::abs(p.z))>72);
+    }
+    // Staggered plants in one section share the same two retry windows.
+    for(uint64_t first=0;first<20;++first) {
+        CaptureRetry retry;
+        unsigned requests=0;
+        for(uint64_t i=0;i<=60;++i) if(retry.probe(first+i,i)) {
+            assert((first+i)%20==0 && i>=12 && i<52);
+            ++requests;
+        }
+        assert(requests==2 && retry.cooldown(true)==20);
+        assert(!retry.probe(100,20) && retry.cooldown(true)==220);
+        retry={};
+        assert(retry.cooldown(false)==220);
+    }
+}
 static void draw() {
     auto mesh=std::make_shared<Mesh const>(*capture(crossed()));
     Sample sample{mesh,{{3,4,5},{}},{{4,5,6},pp::hardware::rotation(pp::hardware::Axis::Y,std::numbers::pi/2.)},
@@ -200,6 +240,6 @@ int main() {
     assert(!door.observe(4,capture(crossed())));
     assert(door.permit(door.read()) && door.covers(5) && door.covers(4) && !door.covers(6));
     assert(door.retire() && !door.covers(4) && !door.covers(5));
-    geometry();permissions();draw();custom();suspended();
+    geometry();permissions();discovery();draw();custom();suspended();
     std::puts("Vegetation capture, fallback, custom columns, chains and hanging lanterns passed");
 }

@@ -1,4 +1,5 @@
 #include "WeatherScene.h"
+#include "RainImpacts.h"
 #include "WeatherField.h"
 #include "WindDomain.h"
 #include <cassert>
@@ -7,6 +8,19 @@
 using namespace physics_pro;
 
 int main() {
+    {
+        SurfaceConfig defaults;
+        RainImpacts burst(defaults.rainSplashesPerTick);
+        int emitted=0;
+        for(int i=0;i<9492;++i) emitted+=burst.take((i%16)-8.25,(i/16)%16-8.25);
+        assert(emitted==10);
+        RainImpacts fresh(2);
+        assert(fresh.take(-.2,-.7) && !fresh.take(-.8,-.1));
+        assert(fresh.take(.1,-.9) && !fresh.take(3,1));
+        assert(!RainImpacts(0).take(0,0));
+        defaults.rainSplashesPerTick=129;
+        assert(!validSurface(defaults));
+    }
     auto target=[](int x,int y,int z){return x==2 && y==62 && z==-2;};
     assert(crossesWater({1.5,64,-.9},{2.7,62.7,-1.2},target));
     assert(!crossesWater({2.,63.,-1.5},{2.,62.9,-1.5},target));

@@ -8,6 +8,123 @@ PROFILES = {
 POSITION = "shaders/src/position_vertex_water.glsl"
 PRIVATE_VERTEX = "shaders/common/fpp_makeup_vertex.glsl"
 PRIVATE_FRAGMENT = "shaders/common/fpp_makeup_fragment.glsl"
+SOLID_VERTEX = "shaders/common/solid_blocks_vertex.glsl"
+
+
+def separate_ao(files, properties):
+    """Keep Arke's water clearance byte separate from RGB on Advanced packs."""
+    anchor = '#include "/src/light_vertex.glsl"'
+    # The same solid vertex source also renders hands, entities and particles.
+    # Only terrain gets vertex AO. MakeUp disables vanilla AO under its SSAO.
+    solid = once(files[SOLID_VERTEX], anchor, anchor + """
+    #ifdef GBUFFER_TERRAIN
+        #if AO == 0
+            tintColor.rgb *= gl_Color.a;
+        #endif
+        tintColor.a = 1.0;
+    #endif""")
+    return {"shaders/shaders.properties": once(properties, "separateAo = false", "separateAo = true"),
+            SOLID_VERTEX: solid}
+
+def native_water(vertex):
+    """Use the same source classification for displacement and water shading."""
+    start = """if (mc_Entity.x == ENTITY_WATER && fppClearance > 2.0 && fppClearance <= 32.0
+            && abs(fract(worldposition.y) - 0.888) < 0.05) {"""
+    vertex = once(vertex, start, """// Bedrock source vertices carry clearance in the alpha byte. Some
+    // material tables leave the Java block ID unset. Require both the tag
+    // and the source-height signature before recovering an unclassified face.
+    bool fppSourceY = abs(fract(worldposition.y) - 0.888) < 0.05
+                   || abs(fract(gl_Vertex.y) - 0.888) < 0.05;
+    bool fppTagged = fppClearance >= 0.0 && fppClearance <= 32.0 && fppSourceY;
+    bool fppWater = mc_Entity.x == ENTITY_WATER ||
+                    (fppTagged && mc_Entity.x != ENTITY_STAINED && mc_Entity.x != ENTITY_PORTAL);
+    if (fppWater && fppTagged && fppClearance > 2.0) {""")
+    return once(vertex, "if(mc_Entity.x == ENTITY_WATER) {  // Water", "if(fppWater) {  // Water")
+
+
+def measured_depth(vertex):
+    """Recover a missing alpha tag from the same opaque depth MakeUp samples.
+
+    This applies to the four-texel 3LR adapter only. The fourth texel carries
+    the live signal flag. Vanilla or disabled oceans never enable this branch.
+    """
+    vertex = once(vertex, "uniform sampler2D colortex22;", """uniform sampler2D colortex22;
+uniform sampler2D depthtex1;""")
+    gate = "if (fppWater && fppTagged && fppClearance > 2.0) {"
+    return once(vertex, gate, """// Only a tagged live clock can rescue a missing depth channel. Work
+    // in world-up distance, not ray length: grazing views of shallow water
+    // must not gain large waves just because the bottom is far ahead.
+    if(!fppTagged && fppSourceY && mc_Entity.x==ENTITY_WATER && isEyeInWater==0) {
+        vec4 status=texelFetch(colortex22,ivec2(3,0),0);
+        vec4 clip=gl_ProjectionMatrix*viewSpacePos4D;
+        if(status.z==1.0 && status.w==752.0 && clip.w>0.0 &&
+           texelFetch(colortex22,ivec2(0),0).w==619.0) {
+            vec2 ndc=clip.xy/clip.w;
+            vec2 sampleNdc=ndc;
+            #if AA_TYPE > 1
+            sampleNdc+=taaOffset;
+            #endif
+            if(all(lessThan(abs(sampleNdc),vec2(1.0)))) {
+                float z=texture2DLod(depthtex1,sampleNdc*0.5+0.5,0.0).r;
+                vec4 floorView=gbufferProjectionInverse*vec4(ndc,z*2.0-1.0,1.0);
+                if(z>0.0 && z<1.0 && floorView.w>0.0) {
+                    vec3 gap=viewSpacePos4D.xyz-floorView.xyz/floorView.w;
+                    float below=(mat3(gbufferModelViewInverse)*gap).y;
+                    fppClearance=clamp(below,0.0,32.0);
+                    fppTagged=fppClearance>2.0;
+                }
+            }
+        }
+    }
+    """ + gate)
+
+
+def fft_reflections(fragment):
+    """Use FFT normals directly in view space, preserving MakeUp refraction."""
+    fragment = once(fragment, "float fppCoverage = 0.0;", """float fppCoverage = 0.0;
+    vec3 fppViewNormal=vec3(0.0);
+    bool fppWaveSurface=false;""")
+    fragment = once(fragment, "if (dot(wave, waterNormal) < 0.0) wave = -wave;", """
+            if (dot(wave, waterNormal) < 0.0) wave = -wave;
+            // get_normals attenuates the tangent-space map by the view angle.
+            // The FFT already contains the slope and the cascade distance fade.
+            fppViewNormal=normalize(wave);
+            fppWaveSurface=true;""")
+    fragment = once(fragment, "surfaceNormal = get_normals(waterNormalBase, fragposition);",
+                    "surfaceNormal = fppWaveSurface ? fppViewNormal : get_normals(waterNormalBase, fragposition);")
+    return once(fragment,
+                "blockColor = mix(blockColor, vec4(fppLight, 1.0), min(1.0, fppCoverage));",
+                """float opacity=clamp(fppCoverage,0.0,1.0);
+        // Keep the original physical coverage. The enabled daylight boost
+        // operates only on that existing mask, including its zero settings.
+        vec4 clockInfo=texelFetch(colortex22,ivec2(1,0),0);
+        if(clockInfo.w>=0.0 && fppDepth>0.0) {
+            float noon=abs(clockInfo.x-6000.0);
+            float daylight=1.0-smoothstep(5500.0,7700.0,min(noon,24000.0-noon));
+            float uncovered=1.0-opacity;
+            opacity=mix(opacity,1.0-uncovered*uncovered*uncovered,daylight);
+            fppLight*=mix(1.0,2.4,daylight);
+        }
+        blockColor=mix(blockColor,vec4(fppLight,1.0),opacity);""")
+
+
+def arke_water_entries(files):
+    """Keep MakeUp's root fallback paired with its overworld water pipeline.
+
+    Apply to a complete 3LR FFT adaptation, after the deferred passes and
+    marker receivers have been assigned. Nether/End keep their own programs.
+    """
+    import re
+    root = "shaders/"
+    world = root + "world0/"
+    water = {kind + "." + ext for kind in ("gbuffers_water", "gbuffers_textured", "gbuffers_entities")
+             for ext in ("fsh", "vsh")}
+    deferred = {path[len(world):] for path in files if path.startswith(world)
+                and re.fullmatch(r"deferred(?:[4-9]|1[0-4])(?:_[ab])?\.(?:csh|vsh|fsh)", path[len(world):])}
+    if len(deferred) != 14 or any(root + name in files for name in deferred):
+        raise ValueError("Unexpected MakeUp 3LR deferred layout")
+    return {root + name: files[world + name] for name in sorted(water | deferred)}
+
 
 VERTEX = """
     fppDepth = 0.0;
@@ -79,7 +196,7 @@ def _adapt(files, defines, ocean, foam=None):
             result[ENTRY+ext] = once(result[ENTRY+ext], "#version 120", "#version 130")
         body = files[program].replace("\r\n", "\n")
         if ext == "vsh":
-            body = once(body, include(POSITION), position)
+            body = native_water(once(body, include(POSITION), position))
         else:
             # The pack normally declares this only for some shadow options.
             matrix = "uniform mat4 gbufferModelView;"
@@ -111,7 +228,7 @@ def export_advanced(source, destination, *, origin=(0, 0), heading=122., resolut
     from advanced_water import export_pack
     return export_pack(source, destination, PROFILES, b"FPP-makeup", _adapt,
                        origin=origin, heading=heading, resolution=resolution, foam_jar=foam_jar,
-                       foam_amount=foam_amount, foam_opacity=foam_opacity)
+                       foam_amount=foam_amount, foam_opacity=foam_opacity, terrain_adapter=separate_ao)
 
 
 if __name__ == "__main__":

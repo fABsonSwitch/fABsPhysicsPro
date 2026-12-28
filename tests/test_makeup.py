@@ -5,6 +5,22 @@ import export_makeup as em
 
 def validate(texts, z):
     assert "block.10008 = minecraft:water" in texts["shaders/block.properties"]
+    # Classic stays byte-identical on terrain and retains the original AO mode.
+    props = "shaders/shaders.properties"
+    assert b"separateAo = false" in z.read(props)
+    assert z.read(em.SOLID_VERTEX).decode() == texts[em.SOLID_VERTEX]
+    edits = em.separate_ao(texts, texts[props])
+    assert set(edits) == {props, em.SOLID_VERTEX}
+    assert edits[props].replace("separateAo = true", "separateAo = false") == texts[props]
+    assert """#ifdef GBUFFER_TERRAIN
+        #if AO == 0
+            tintColor.rgb *= gl_Color.a;
+        #endif
+        tintColor.a = 1.0;
+    #endif""" in edits[em.SOLID_VERTEX]
+    terrain = {k for k, v in texts.items() if k.endswith(".vsh") and "#define GBUFFER_TERRAIN" in v}
+    assert terrain == {"shaders/" + p + "gbuffers_terrain.vsh" for p in ("", "world0/", "world1/", "world-1/")}
+    assert all('#include "/common/solid_blocks_vertex.glsl"' in texts[k] for k in terrain)
     vertex = z.read(em.PRIVATE_VERTEX).decode()
     fragment = z.read(em.PRIVATE_FRAGMENT).decode()
     for stage in (vertex, fragment):
@@ -12,7 +28,17 @@ def validate(texts, z):
         assert stage.count("texture2DLod(colortex22,") == 2
         assert "vec2(0.25, 0.5)" in stage and "vec2(0.75, 0.5)" in stage
     assert vertex.count("float fppHeight = fppOpenWater(") == 1
-    assert "mc_Entity.x == ENTITY_WATER && fppClearance > 2.0" in vertex
+    assert "if (fppWater && fppTagged && fppClearance > 2.0)" in vertex
+    assert "mc_Entity.x != ENTITY_STAINED && mc_Entity.x != ENTITY_PORTAL" in vertex
+    assert "if(fppWater) {  // Water" in vertex
+    # The 3LR adapter adds a four-texel clock before opting into the
+    # measured-depth path. A two-texel private export must not read it.
+    assert "vec4 floorView=" not in vertex
+    projected = em.measured_depth(vertex)
+    assert "if(!fppTagged && fppSourceY && mc_Entity.x==ENTITY_WATER && isEyeInWater==0)" in projected
+    assert "if(status.z==1.0 && status.w==752.0" in projected
+    assert "float below=(mat3(gbufferModelViewInverse)*gap).y;" in projected
+    assert "fppTagged=fppClearance>2.0;" in projected
     assert vertex.index("position.y += fppHeight") < vertex.index("gl_Position.xy += taaOffset")
     assert fragment.count("vec3 slope = fppOpenWater(") == 1
     assert fragment.count("normal_waves(") == 1

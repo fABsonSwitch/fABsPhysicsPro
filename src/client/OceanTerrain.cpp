@@ -1,40 +1,36 @@
 #include "OceanTile.h"
 #include "client/OceanCell.h"
 #include "OceanTessellator.h"
-#include "OceanTag.h"
+#include "client/OceanSelection.h"
 #include "ll/api/memory/Hook.h"
+#include "ll/api/mod/NativeMod.h"
 #include "mc/client/renderer/block/BlockTessellator.h"
 #include "mc/client/renderer/Tessellator.h"
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/block/Block.h"
 #include "mc/world/level/material/Material.h"
-#include "nlohmann/json.hpp"
 #include <atomic>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
-#include <string_view>
+#include <mutex>
 
 namespace physics_pro {
 namespace {
-// Only a pack generated with the depth option understands this water channel.
-// Arke owns the selection. Never write its configuration or change the pack.
-bool selected(std::filesystem::path const& directory,ExportedOcean& ocean) {
-    namespace fs = std::filesystem;
-    try {
-        auto const arke = directory.parent_path() / "arke";
-        std::ifstream config(arke/"config.json");
-        if (!config) return false;
-        auto json = nlohmann::json::parse(config,nullptr,false);
-        if (!json.is_object() || !json.value("enabled",false)) return false;
-        auto const encoded = json.at("shaderpack").get<std::string>();
-        auto const name = fs::path(std::u8string(encoded.begin(),encoded.end()));
-        if (name.has_parent_path() || name.extension()!=".zip") return false;
-        std::ifstream pack(arke/"shaderpacks"/name, std::ios::binary);
-        return readOceanTag(pack,ocean);
-    } catch (std::exception const&) {
-        return false;
-    }
+std::mutex selectionGuard;
+std::filesystem::path modDir;
+OceanSelection selection;
+std::atomic_bool taggedWater{};
+
+OceanChange pollSelection(ExportedOcean& ocean) {
+    auto change=selection.poll(modDir,ocean,std::chrono::steady_clock::now());
+    if(!change.report) return change;
+    taggedWater.store(selection.active(),std::memory_order_release);
+    auto& log=ll::mod::NativeMod::current()->getLogger();
+    if(selection.active())
+        log.info("{} water enabled for the selected Arke pack, ripple events {} ({})",
+                 ocean.fftSide?"FFT":"Classic",ocean.ripples,selection.name());
+    else log.info("Ocean terrain inactive: {} {}",selection.reason(),selection.name());
+    return change;
 }
 
 using Mat=SharedTypes::v1_26_20::MaterialType;
@@ -62,7 +58,7 @@ LL_TYPE_INSTANCE_HOOK(
     Tessellator& tess, Block const& block, BlockPos const& pos, bool cached
 ) {
     Pending guard;
-    if (block.getMaterial().mType!=Mat::Water)
+    if (!taggedWater.load(std::memory_order_acquire) || block.getMaterial().mType!=Mat::Water)
         return origin(tess,block,pos,cached);
     auto& data=tess.mMeshData.get();
     auto const count=data.mPositions->size();
@@ -100,13 +96,31 @@ LL_TYPE_INSTANCE_HOOK(
 }
 
 bool enableOceanTerrain(std::filesystem::path const& directory,ExportedOcean& ocean) {
-    if (!installed && selected(directory,ocean)) installed=OceanTerrain::hook()>=0;
-    if (!installed) ocean={};
-    return installed;
+    std::lock_guard lock(selectionGuard);
+    // Hook once during mod enable. A first-time Arke selection can arrive
+    // after world entry. Never install or remove hooks from a render worker.
+    if (!installed) installed=OceanTerrain::hook()>=0;
+    if (!installed) {
+        ocean={};
+        ll::mod::NativeMod::current()->getLogger().warn("Ocean terrain hook unavailable");
+        return false;
+    }
+    modDir=directory;
+    selection={};
+    pollSelection(ocean);
+    return true;
+}
+OceanChange refreshOceanTerrain(ExportedOcean& ocean) {
+    std::lock_guard lock(selectionGuard);
+    return installed ? pollSelection(ocean) : OceanChange{};
 }
 bool disableOceanTerrain() {
+    std::lock_guard lock(selectionGuard);
+    taggedWater=false;
     if (installed && !OceanTerrain::unhook()) return false;
     installed=false;
+    selection={};
+    modDir.clear();
     return !running.load();
 }
 }

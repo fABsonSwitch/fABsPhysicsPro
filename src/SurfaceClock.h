@@ -19,6 +19,23 @@ struct ExportedOcean {
     WaveControls waves{};
 };
 
+// Phase-enabled packs can follow level ticks even with daylight locked.
+// Seed once from Arke's time of day, then relay the simulated phase.
+class OceanTicks {
+    uint64_t last{};
+    int time=-1;
+public:
+    int sample(int daylight,uint64_t tick) {
+        if(time<0) time=(daylight%24000+24000)%24000;
+        else if(tick!=last) {
+            auto const delta=tick-last;
+            time=(time+(delta<=20 ? int(delta) : 1))%24000;
+        }
+        last=tick;
+        return time;
+    }
+};
+
 // The Arke worldTime uniform is the time of day. Counting relative changes
 // instead of using it directly keeps a /time command from moving the sea.
 class SurfaceClock {

@@ -40,7 +40,7 @@ public:
     }
     bool load() {
         auto& mod=*ll::mod::NativeMod::current();
-        constexpr auto version="0.9.5";
+        constexpr auto version="1.0.0";
         mod.getLogger().info("fABs’ Physics Pro | Boat API v1 | {}",version);
 #ifdef LL_PLAT_C
         try {
@@ -234,14 +234,15 @@ public:
         }
         ExportedOcean pack{};
         if (config.oceanPhysics && enableOceanTerrain(mod.getModDir(),pack)) {
+            // Arke may first select a compatible pack after the world opens.
+            // Retain the configured controls even while the hooks are dormant.
+            pack.waves=*tuned;
             if(pack.controls) {
-                pack.waves=*tuned;
                 mod.getLogger().info("FFT controls height {} speed {} scale {} foam {} opacity {} weather {} {} {}",
                     tuned->height,tuned->speed,tuned->scale,tuned->foamAmount,tuned->foamOpacity,
                     tuned->clear,tuned->rain,tuned->thunder);
             }
-            mod.getLogger().info("{} water enabled for the selected Arke pack, ripple events {}",pack.fftSide ? "FFT" : "Classic",pack.ripples);
-            if(pack.tickClock && (!enableWaterCamera() || !enableBoatRender(BoatRenderMode::Tilt))) {
+            if(!enableWaterCamera() || !enableBoatRender(pack.tickClock ? BoatRenderMode::Tilt : BoatRenderMode::Observe)) {
                 disableWaterCamera();
                 disableOceanTerrain();
                 return false;

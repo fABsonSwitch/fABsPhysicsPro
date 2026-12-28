@@ -52,8 +52,13 @@ def advanced(path, base, src, module, prefix, variants, gpu, jar, fft_gpu):
         with ZipFile(dest) as z:
             assert z.testzip() is None
             assert z.comment == prefix + struct.pack("<iifI", -608, 3552, angle, side) + fft.SIGNATURE
-            assert {n for n in src.namelist() if src.read(n) != z.read(n)} == {
-                es.ENTRY+"vsh", es.ENTRY+"fsh", es.PROPERTIES}
+            changed = {es.ENTRY+"vsh", es.ENTRY+"fsh", es.PROPERTIES}
+            if prefix == b"FPP-makeup":
+                changed.add(module.SOLID_VERTEX)
+                assert z.read(es.PROPERTIES).count(b"separateAo = true") == 1
+                assert b"separateAo = false" not in z.read(es.PROPERTIES)
+                assert z.read(module.SOLID_VERTEX).count(b"tintColor.rgb *= gl_Color.a;") == 1
+            assert {n for n in src.namelist() if src.read(n) != z.read(n)} == changed
             props = z.read(es.PROPERTIES).decode()
             assert props.count("image.fppFft") == 5 and props.count("CUSTOM_IMAGES") >= 1
             assert f"false false {side+2} {4*(side+2)}" in props

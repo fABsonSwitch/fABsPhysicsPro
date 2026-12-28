@@ -52,8 +52,20 @@ inline fs::path zipName(std::string const& name) {
     check(!name.empty() && name.size()<=255 && name.find_first_of("\\/:*?\"<>|")==std::string::npos &&
           name.find('\0')==std::string::npos,"Invalid shader name");
     auto leaf=fs::path(std::u8string(name.begin(),name.end()));
-    check(!leaf.has_parent_path() && leaf.extension()==".zip","Expected a ZIP filename");
+    auto suffix=leaf.extension().string();
+    check(!leaf.has_parent_path() && suffix.size()==4 && suffix[0]=='.' &&
+          (suffix[1]=='z' || suffix[1]=='Z') && (suffix[2]=='i' || suffix[2]=='I') &&
+          (suffix[3]=='p' || suffix[3]=='P'),"Expected a ZIP filename");
     return leaf;
+}
+// Only examine the selected ZIP's tail. A directly installed release pack
+// needs neither a generated library nor its version-specific receipt.
+inline bool tagged(fs::path const& path,ExportedOcean& pack) {
+    plain(path);
+    std::ifstream stream(path,std::ios::binary);
+    char header[4]{};
+    if(!stream.read(header,4) || std::string_view(header,4)!="PK\x03\x04") return false;
+    return readOceanTag(stream,pack);
 }
 // Publish with a same-directory rename. Only replace the exact bytes read
 // in this selection transaction. Never open an original pack for writing.
@@ -107,6 +119,10 @@ inline std::string selectPack(fs::path const& mod,std::string const& version) {
     if(selected.empty()) return {};
     auto target=packs/slot;
     auto active=selected==slot;
+    if(!active) {
+        ExportedOcean direct{};
+        if(tagged(packs/zipName(selected),direct)) return {};
+    }
     auto original=selected;
     std::string previous,receipt;
     if(fs::exists(target)) {

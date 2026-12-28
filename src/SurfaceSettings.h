@@ -9,10 +9,12 @@ struct SurfaceConfig {
     float particleRainOpacity = 1.f;
     float particleSnowOpacity = 1.f;
     float particleDustOpacity = 1.f;
+    int rainSplashesPerTick = 10;
 };
 constexpr bool validSurface(SurfaceConfig const& c) {
     auto unit=[](float v){return v>=0.f && v<=1.f;};
-    return unit(c.oceanRainPuddleAmount) && unit(c.particleRainOpacity) &&
+    return c.rainSplashesPerTick>=0 && c.rainSplashesPerTick<=128 &&
+           unit(c.oceanRainPuddleAmount) && unit(c.particleRainOpacity) &&
            unit(c.particleSnowOpacity) && unit(c.particleDustOpacity);
 }
 }

@@ -75,6 +75,7 @@
 #include <mutex>
 
 #include <windows.h>
+#include "client/OceanSelection.h"
 
 namespace physics_pro {
 namespace {
@@ -84,6 +85,7 @@ WaterContacts contacts;
 BoatWater ocean;
 ClientEffects settings{};
 bool pickAttempted{};
+bool pendingWaterMesh{};
 // Optional single-player render-view throughput. Counts world views, not GPU presents.
 bool logViews{};
 struct ViewSample {
@@ -171,7 +173,7 @@ uint64_t localEntries{},localDrops{},hullEntries{},recoveredFalls{},hullDrops{},
 struct OceanWind {
     uintptr_t dimension{};
     std::optional<ripple::WindMarker> marker;
-    unsigned ticks{},submitted{};
+    unsigned ticks{},submitted{},waiting{};
     void update(Level& level,Actor& camera,Vector eye,ExportedOcean& pack) {
         if(!pack.windHeading || !pack.fftSide) return;
         static HashedString const signal(ripple::markerEffect);
@@ -179,14 +181,19 @@ struct OceanWind {
         if(id!=dimension) {
             *this={};
             dimension=id;
+        }
+        // The linked effects pack can finish registering after the first
+        // world tick. Retry once per second until the marker is available.
+        if(!marker && waiting++%20==0) {
             auto client=ll::service::getClientInstance();
             if(client && client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(signal)) {
                 auto const tick=level.getCurrentTick().tickID;
                 auto const& wind=overworldWind();
                 marker.emplace(wind.heading(wind.direction(int(std::floor(eye.x)),int(std::floor(eye.y)),tick),tick));
             }
-            ll::mod::NativeMod::current()->getLogger().info("FFT initial heading {} local {}",
-                marker ? marker->degrees() : pack.heading,bool(marker));
+            if(marker || waiting==1)
+                ll::mod::NativeMod::current()->getLogger().info("FFT initial heading {} local {}",
+                    marker ? marker->degrees() : pack.heading,bool(marker));
         }
         if(!marker) return;
         pack.heading=marker->degrees();
@@ -429,6 +436,21 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         ll::mod::NativeMod::current()->getLogger().info("FFT suspension signals {}",oceanWind.submitted);
         oceanWind={};
     }
+    if(settings.oceanPhysics) {
+        auto change=refreshOceanTerrain(settings.pack);
+        if(change.reset) {
+            // Reset only the water channels. Restart the control burst even
+            // when two different shaders use identical FFT parameters.
+            ocean={};
+            oceanWind={};
+            contacts={};
+            relay.reset();
+            clearWaterCamera();
+            clearPoses();
+            enableBoatRender(settings.pack.tickClock ? BoatRenderMode::Tilt : BoatRenderMode::Observe);
+            pendingWaterMesh|=change.remesh;
+        }
+    }
     bool const custom = hasCustomBoats();
     bool const particlesEnabled = settings.oceanParticles && settings.oceanPhysics;
     bool const snowEnabled=settings.snow.snowPhysics && settings.snow.snowTracks;
@@ -453,6 +475,18 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     updateOceanSubdivision(dimensionHere,eye,
         settings.pack.tickClock && settings.oceanPhysics && settings.oceanTessellation,
         settings.oceanTessellationDistance);
+    if(pendingWaterMesh && dimensionHere) {
+        // Terrain stores the depth channel in baked vertex colours. Request
+        // one non-immediate refresh only when that representation changes.
+        auto client=ll::service::getClientInstance();
+        auto* renderer=client?client->getLevelRenderer():nullptr;
+        if(renderer) {
+            if(auto coordinator=renderer->getRenderChunkCoordinator(dimensionHere->getDimensionId())) {
+                coordinator->_setAllDirty(false,false);
+                pendingWaterMesh=false;
+            }
+        }
+    }
     auto* snowDimension = snowEnabled && camera ? &camera->getDimension() : nullptr;
     if(snowEnabled) snowChanges.apply(reinterpret_cast<uintptr_t>(snowDimension));
     bool const sampleSnow=snowEnabled && tracks.begin(reinterpret_cast<uintptr_t>(snowDimension),eye,settings.snow);
@@ -710,7 +744,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         auto pack=settings.pack;
         oceanWind.update(level,*camera,eye,pack);
         ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1),
-                    rain, thunder, pack, level.getTime());
+                    rain, thunder, pack, level.getTime(), level.getCurrentTick().tickID);
         oceanWind.send(level,*camera,eye,pack,ocean.simulationTime(),settings.enhancedSeafoam);
         if (!settings.pack.tickClock) ocean.anchorAt(eye.x, eye.z);
         else updateWaterCamera(*active,eye.x,eye.y,eye.z,pack,ocean.waveState(),ocean.spectrum());
@@ -996,6 +1030,7 @@ void clearTransientLocked(bool seek) {
 }
 void resetScene() {
     std::lock_guard lock(sceneGuard);
+    pendingWaterMesh=false;
     timeline={};
     controls::reset();
     clearSceneLocked();
