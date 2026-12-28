@@ -40,7 +40,15 @@ def prepare(packs, output, settings, foam_jar=None, *, ripple_size=512):
             cfg = settings
             if profile["family"] == "bliss-2.1.2-3lr":
                 cfg = replace(settings, ripple_size=ripple_size, wind=True, sky=True, liquid="filtered", debris=True)
-            report = cache.prepare(file, cfg, foam_jar=foam_jar)
+            try:
+                report = cache.prepare(file, cfg, foam_jar=foam_jar)
+            except ValueError:
+                # An opt-in signature alone cannot guarantee a compatible pack.
+                # Keep the rest of the library usable if its resources collide.
+                if profile["family"] != cache.water_api.API or cache._bytes(file, 64*cache.MIB) != raw:
+                    raise
+                reports.append((file.name, "incompatible water API pack"))
+                continue
             source = sha256(raw).hexdigest()
             if report["status"] not in ("hit", "created") or report["source_sha256"] != source:
                 raise ValueError("Shader changed or adapter unavailable during preparation")

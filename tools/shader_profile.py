@@ -9,6 +9,7 @@ import json
 from pathlib import PurePosixPath
 import re
 import struct
+import water_api
 from zipfile import BadZipFile, ZipFile
 
 from export_complementary import PROFILES as COMPLEMENTARY
@@ -28,12 +29,13 @@ PHOTON = {
 CLASSIC = {"photon": PHOTON, "complementary": COMPLEMENTARY,
            "spooklementary": SPOOKLEMENTARY, "makeup": MAKEUP}
 PROGRAMS = {
+    water_api.API: (water_api.BRIDGE,) * 2,
     "photon": ("/program/fpp_water.vsh", "/program/fpp_water.fsh"),
     "spooklementary": ("/program/fpp_spooklementary.glsl",) * 2,
     "makeup": ("/common/fpp_makeup_vertex.glsl", "/common/fpp_makeup_fragment.glsl"),
     "complementary": ("/program/fpp_water.glsl",) * 2,
 }
-PREFIX = {("FPP-"+key).encode("ascii"): key for key in CLASSIC}
+PREFIX = {("FPP-"+key).encode("ascii"): key for key in (*CLASSIC, water_api.API)}
 TEXT = (".vsh", ".fsh", ".glsl", ".gsh", ".csh", ".properties")
 COMMENTS = re.compile(r"/\*.*?(?:\*/|\Z)|//[^\r\n]*", re.S)
 V3 = re.compile(r"\bPHYSICS_OCEAN_V3\b", re.ASCII)
@@ -296,7 +298,10 @@ def inspect_pack(source):
     else:
         family = profile or next(iter(families),"unknown")
     candidate = None
-    if digest in COMPLEMENTARY and api and not (issues or tag):
+    if not (profile or api or issues or tag or families) and water_api.accepts(files):
+        family = water_api.API
+        candidate = "water_api.py"
+    elif digest in COMPLEMENTARY and api and not (issues or tag):
         candidate = "export_complementary.py"
     elif not (issues or api or tag):
         if digest in BLISS:

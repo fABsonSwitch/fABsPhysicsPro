@@ -108,8 +108,9 @@ def export_pack(source, destination, profiles, prefix, adapt, *, origin=(0, 0), 
         raise ValueError("Choose an unused ZIP path")
     with ZipFile(source) as src:
         files, digest = shader_profile._read(src)
-        if digest not in profiles or shader_profile._tag(src.comment):
-            raise ValueError("Expected an unmodified shader tree for " + ", ".join(profiles.values()))
+        supported = profiles(files) if callable(profiles) else digest in profiles
+        if not supported or shader_profile._tag(src.comment):
+            raise ValueError("Expected an original shader with a compatible water layout")
         if any("colortex22" in body or "fppFft" in body for body in files.values()):
             raise ValueError("Reserved FFT texture or binding already used")
         changes = prepare_fft_changes(src, resolution, heading, foam_jar, foam_amount, foam_opacity, clock=clock)

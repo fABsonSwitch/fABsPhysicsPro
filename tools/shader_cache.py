@@ -27,6 +27,7 @@ import export_particle_fog
 import export_ripples
 import export_sky
 import shader_profile
+import water_api
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "build" / "shader-cache"
@@ -89,7 +90,7 @@ def _json(obj):
 
 def _tools():
     # Include every shader helper, even if unused by a particular combination.
-    modules = [export_fft.foam_mips, advanced_water, export_makeup, export_spooklementary, export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
+    modules = [water_api, export_fft.foam_mips, advanced_water, export_makeup, export_spooklementary, export_bliss, export_complementary, export_debris, export_fft, export_layered, export_liquid,
                export_ripples, export_sky, export_photon, export_particle_fog, shader_profile]
     paths = [Path(__file__), *(Path(m.__file__) for m in modules)]
     # The foam level atlas is decoded through these helpers.
@@ -177,6 +178,8 @@ def _adapter(exporter):
 
 def _verify(raw, cfg, family):
     name = next((k for k,v in shader_profile.CLASSIC.items() if family in v.values()), "bliss")
+    if family == water_api.API:
+        name = family
     comp = name == "complementary"
     info = _check(raw)
     if (info["family"] != name+"-adapted-layout" or info["issues"] or info["java_api_calls"] != comp or
@@ -237,7 +240,10 @@ def prepare(source, settings=Settings(), *, foam_jar=None, cache_dir=CACHE):
     profile = _check(raw)
     report = {"family": profile["family"], "effect_support": "unverified", "source": str(source),
               "source_sha256": sha256(raw).hexdigest(), "status": "fallback", "path": str(source)}
-    build = {"export_photon.py": _adapter(export_photon),
+    if profile["family"] == water_api.API and settings.mode != "fft":
+        return dict(report, reason="Water API v1 requires Advanced water")
+    build = {"water_api.py": _adapter(water_api),
+             "export_photon.py": _adapter(export_photon),
              "export_makeup.py": _adapter(export_makeup),
              "export_spooklementary.py": _adapter(export_spooklementary),
              "export_complementary.py": _adapter(export_complementary),
