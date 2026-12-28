@@ -35,10 +35,14 @@ Rules settings;
 bool terrain{},operatorsOnly=true;
 std::vector<Chain> queue;
 ll::event::ListenerPtr tick,stop;
-bool active{};
+bool active{},hooked{};
+uint64_t epoch{}; // changes whenever every chain must end
 bool eligible(Player& player) {
     return player.isAlive() && !player.isSpectator() && !player.isAdventure() &&
         (!operatorsOnly || player.isOperator()) && area.matches(player.getLevel().getLevelId(),int(player.getDimensionId()));
+}
+Player* findOwner(Level& level,uint64_t id) {
+    return level.findPlayer([&](Player const& p){return p.getRuntimeID().rawID==id;});
 }
 bool simple(std::string_view name) {
     return name=="minecraft:oak_planks" || name=="minecraft:birch_planks" ||
@@ -83,8 +87,10 @@ LL_TYPE_INSTANCE_HOOK(
     auto const cell=inspect(player,region,p);
     if(cell!=Cell::Other && cell!=Cell::Web) return origin(pos,face);
     auto const id=player.getRuntimeID().rawID;
+    auto const began=epoch;
     bool const ok=origin(pos,face);
-    if(ok && id && &player.getDimension()==&dimension && region.getBlock(pos).isAir()) {
+    if(ok && id && epoch==began && queue.size()<32 && findOwner(level,id)==&player &&
+       eligible(player) && &player.getDimension()==&dimension && region.getBlock(pos).isAir()) {
         queue.push_back({reinterpret_cast<uintptr_t>(&level),reinterpret_cast<uintptr_t>(&dimension),
                          uint64_t(id),Plan(p,settings)});
         ll::mod::NativeMod::current()->getLogger().info("Collapse started after completed break");
@@ -94,13 +100,20 @@ LL_TYPE_INSTANCE_HOOK(
 
 bool advance(Level& level,Chain& chain) {
     if(reinterpret_cast<uintptr_t>(&level)!=chain.level) return false;
-    auto* player=level.findPlayer([&](Player const& p){return p.getRuntimeID().rawID==chain.actor;});
+    auto* player=findOwner(level,chain.actor);
     if(!player || !eligible(*player) || reinterpret_cast<uintptr_t>(&player->getDimension())!=chain.dimension)
         return false;
     auto& region=player->getDimension().getBlockSourceFromMainChunkSource();
     auto read=[&](Pos p){return inspect(*player,region,p);};
-    auto batch=chain.plan.step(read);
+    auto batch=chain.plan.step(read,[](Pos p){return area.contains(p);});
     unsigned removed=0;
+    auto const began=epoch;
+    // Destruction and loot callbacks can synchronously stop the level or
+    // change who owns the chain. Reacquire before touching player or region.
+    auto stillValid=[&]{
+        return epoch==began && findOwner(level,chain.actor)==player && eligible(*player) &&
+            reinterpret_cast<uintptr_t>(&player->getDimension())==chain.dimension;
+    };
     for(auto const& removal:batch.removals) {
         auto p=removal.block;
         auto below=p;
@@ -111,11 +124,12 @@ bool advance(Level& level,Chain& chain) {
         // Vanilla block permutations are immutable. Only emit loot after a
         // confirmed removal so a denied destruction cannot duplicate items.
         if(!level.destroyBlock(region,pos,false,BlockChangeContext{},BlockDestroySound::Play)
-            || !region.getBlock(pos).isAir()) break;
+            || !stillValid() || !region.getBlock(pos).isAir()) return false;
         if(removal.drop) {
             ResourceDropsContext context{ResourceDropsCause::PlayerMining,0.f,
                 player->mItemInUse->mItem.get(),pos,player->getDimensionId(),region};
             block.spawnResources(region,pos,level.getRandom(),context,player);
+            if(!stillValid()) return false;
         }
         ++removed;
     }
@@ -129,13 +143,17 @@ void step(ll::event::ServerLevelTickEvent& event) {
     if(!active || queue.empty() || event.level().isClientSide()) return;
     auto pending=std::move(queue);
     queue.clear();
-    for(auto& chain:pending)
+    auto const began=epoch;
+    for(auto& chain:pending) {
+        if(epoch!=began) return;
         if(advance(event.level(),chain) && queue.size()<32) queue.push_back(std::move(chain));
+    }
 }
-bool hooked{};
 }
 bool disable() {
     active=false;
+    ++epoch;
+    queue.clear();
     if(hooked && !Broken::unhook()) return false;
     hooked=false;
     for(auto* sub:{&tick,&stop}) if(*sub) {
@@ -143,11 +161,12 @@ bool disable() {
         if(!bus.removeListener(*sub) && bus.hasListener(*sub)) return false;
         sub->reset();
     }
-    queue.clear();
     return true;
 }
 bool enable() {
     if(active) return true;
+    // An earlier disable may have been refused. Finish it before adding more.
+    if((hooked || tick || stop) && !disable()) return false;
     auto& mod=*ll::mod::NativeMod::current();
     try {
         auto path=mod.getConfigDir()/"collapse.json";
@@ -172,7 +191,7 @@ bool enable() {
     }
     auto& bus=ll::event::EventBus::getInstance();
     tick=bus.emplaceListener<ll::event::ServerLevelTickEvent>(step);
-    stop=bus.emplaceListener<ll::event::ServerStoppingEvent>([](auto&){queue.clear();});
+    stop=bus.emplaceListener<ll::event::ServerStoppingEvent>([](auto&){++epoch;queue.clear();});
     if(tick && stop) hooked=Broken::hook()>=0;
     if(!hooked) {disable();return false;}
     active=true;

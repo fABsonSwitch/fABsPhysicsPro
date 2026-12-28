@@ -9,6 +9,8 @@
 #include <string>
 #include <type_traits>
 #include <vector>
+inline bool refuseUnhook=false;
+inline std::function<void()> onDestroy,onDrop;
 struct BlockPos {int x{},y{},z{};auto operator<=>(BlockPos const&) const=default;};
 struct ActorRuntimeID {uint64_t rawID{};};
 enum class BlockActorType {Undefined,Chest};
@@ -36,10 +38,12 @@ struct Block {
     BlockType const& getBlockType() const {return type;}
     std::string const& getTypeName() const {return name;}
     Material const& getMaterial() const {return material;}
-    void spawnResources(BlockSource&,BlockPos const&,Random&,ResourceDropsContext const&,Player*) const {++drops;}
+    void spawnResources(BlockSource&,BlockPos const&,Random&,ResourceDropsContext const&,Player*) const {++drops;if(onDrop) onDrop();}
 };
 struct BlockSource {
     std::map<BlockPos,Block> blocks;
+    // Keep the last removed permutation alive until its drops are emitted.
+    decltype(blocks)::node_type removed;
     Block air;
     std::function<bool(BlockPos const&)> permit=[](BlockPos const&){return true;};
     int getMinHeight() const {return -64;}
@@ -62,7 +66,12 @@ struct Level {
     std::string const& getLevelId() const {return id;}
     Random& getRandom() {return random;}
     Player* findPlayer(std::function<bool(Player const&)> f) {for(auto* p:players) if(f(*p)) return p;return nullptr;}
-    bool destroyBlock(BlockSource& s,BlockPos const& p,bool,BlockChangeContext,BlockDestroySound) {++destroyed;return s.blocks.erase(p)>0;}
+    bool destroyBlock(BlockSource& s,BlockPos const& p,bool,BlockChangeContext,BlockDestroySound) {
+        ++destroyed;
+        s.removed=s.blocks.extract(p);
+        if(onDestroy) onDestroy();
+        return !s.removed.empty();
+    }
 };
 struct ItemInUse {std::unique_ptr<ItemStack> mItem;};
 struct Player {
@@ -88,7 +97,9 @@ struct GameMode {
     Player& mPlayer;
     explicit GameMode(Player& p):mPlayer(p) {}
     bool $destroyBlock(BlockPos const& p,unsigned char) {
-        return mPlayer.getDimension().source.blocks.erase(p)>0;
+        bool const ok=mPlayer.getDimension().source.blocks.erase(p)>0;
+        if(onDestroy) onDestroy();
+        return ok;
     }
 };
 namespace ll::memory {enum class HookPriority {Normal};}
@@ -98,7 +109,7 @@ struct NAME:TYPE { \
     using TYPE::TYPE; \
     template<class... A> RET origin(A&&... a) {return (this->*(TARGET))(a...);} \
     static int hook() {return hooks++;} \
-    static bool unhook() {--hooks;return true;} \
+    static bool unhook() {if(refuseUnhook) return false;--hooks;return true;} \
     RET detour(__VA_ARGS__); \
 }; \
 RET NAME::detour(__VA_ARGS__)

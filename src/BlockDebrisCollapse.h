@@ -96,7 +96,10 @@ public:
     bool done() const {return frontier.empty();}
     size_t fallen() const {return removed.empty()?0:removed.size()-1;}
     template<class Read>
-    Batch step(Read&& read) {
+    Batch step(Read&& read) {return step(read,[](Pos){return true;});}
+    // Cells that are not owned may still support a block, but never fall.
+    template<class Read,class Own>
+    Batch step(Read&& read,Own&& owned) {
         Batch batch;
         if(done()) {batch.done=true;return batch;}
         auto const stepIndex=ticks++;
@@ -114,6 +117,7 @@ public:
                     Pos p{parent[0]+x,parent[1]+y,parent[2]+z};
                     if(!valid(p) || !checked.insert(p).second) continue;
                     ++batch.checked;
+                    if(!owned(p)) continue;
                     auto const self=cell(p);
                     if(self!=Cell::Other && self!=Cell::Web) continue;
                     auto below=p;

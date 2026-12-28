@@ -80,6 +80,45 @@ int main() {
         for(int x=-12;x<=12;++x) for(int z=-12;z<=12;++z) if(std::abs(x)>3 || std::abs(z)>3)
             assert(!w.overworld.source.getBlock({x,1,z}).isAir());
     }
+    {
+        World w;
+        for(int x=-4;x<=4;++x) for(int z=-4;z<=4;++z)
+            if(std::abs(x)==4 || std::abs(z)==4) w.put(x,1,z,"minecraft:web");
+        assert(w.lost()==49);
+        assert(w.overworld.source.getBlock({4,1,0}).name=="minecraft:web");
+        auto floor=optIn;floor["min"][1]=1;with(floor);
+        World other;other.put(1,0,0,"minecraft:web");
+        other.hit(0,1,0);other.run();
+        assert(other.overworld.source.getBlock({1,1,0}).isAir());
+        assert(other.overworld.source.getBlock({1,0,0}).name=="minecraft:web");
+    }
+    // A stopped chain cannot remove more blocks, pay stale drops or restart.
+    for(int cause=0;cause<5;++cause) for(int stage=0;stage<3;++stage) {
+        with(optIn);
+        World w;Dimension other;
+        Block::drops=0;
+        auto interrupt=[&]{
+            if(cause==0) w.level.players.clear();
+            if(cause==1) w.player.dimension=&other;
+            if(cause==2) w.player.op=false;
+            if(cause==3) bus.publish(ll::event::ServerStoppingEvent{});
+            if(cause==4) assert(disable());
+        };
+        if(stage==0) onDestroy=interrupt;
+        w.hit();
+        if(stage==1) onDestroy=interrupt;
+        if(stage==2) onDrop=interrupt;
+        w.run(2);
+        onDestroy={};onDrop={};
+        assert(queue.empty() && w.level.destroyed==(stage==0?0u:1u));
+        assert(Block::drops==(stage==2?1u:0u));
+    }
+    with(optIn);
+    {World w;w.hit();refuseUnhook=true;
+     assert(!disable() && queue.empty() && !enable() && bus.list.size()==2 && hooks==1);
+     refuseUnhook=false;write("{}");
+     assert(enable() && !hooks && bus.list.empty());}
+    with(optIn);
     // Who may start it.
     assert(!lostWith([](World& w){w.player.op=false;}));
     assert(!lostWith([](World& w){w.player.adventure=true;}));
