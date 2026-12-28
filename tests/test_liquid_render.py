@@ -47,6 +47,35 @@ def reference(field,vertical):
     return result
 
 
+def fog_probe(consumer):
+    # Exercise the generated material test and near blend with completely
+    # opaque background fog. The existing readback rejects lost coverage.
+    begin=consumer.index("vec4 fppFront = vec4(0.0);")
+    end=consumer.index("if (TranslucentShader.a > 0.0){",begin)
+    mix=consumer.index("color = color * (1.0 - fppFront.a)",end)
+    return """
+#define OVERWORLD_SHADER
+float nearCoverage(float alpha, bool isWater, int isEyeInWater, float oldCoverage) {
+    vec4 data=vec4(0,0,0,alpha);
+    vec4 fppWeather=vec4(0,oldCoverage,0,0);
+    vec4 TranslucentShader=vec4(0.1,0.1,0.1,1.0);
+""" + consumer[begin:end] + """
+    vec3 color=vec3(0.0);
+""" + consumer[mix:consumer.index(";",mix)+1] + """
+    return color.r;
+}
+bool validFog(float alpha, float coverage) {
+    float marker=nearCoverage(alpha,true,0,0.);
+    return abs(marker-coverage)<0.0001 &&
+        nearCoverage(alpha,false,0,0.)==0. &&
+        nearCoverage(alpha,true,1,0.)==0. &&
+        nearCoverage(1.,true,0,0.)==0. &&
+        nearCoverage(0.,true,0,0.)==0. &&
+        abs(nearCoverage(alpha,true,0,0.25)-(coverage+0.25*(1.-coverage)))<0.0001;
+}
+"""
+
+
 def gpu_test(z,folder,exe,full):
     def read(path):
         return z.read(path).decode("utf-8").replace("\r","")
@@ -153,8 +182,9 @@ void main() {
 """
         if fog:
             # The 64x64 scene is entirely inside the full-strength near band.
+            stage=liquid.replace(stage,"void probeMain() {",fog_probe(consumer)+"void probeMain() {")
             stage=liquid.replace(stage,"probe11.a==1.0",
-                                 "abs((probe11.a-0.25)*2.0-clamp(hbShaded.a,0.0,1.0))<0.0001")
+                                 "validFog(round(probe11.a*65535.0)/65535.0,clamp(hbShaded.a,0.0,1.0))")
         (folder/"composite.fsh").write_text(stage,encoding="utf-8")
         test=subprocess.run([str(exe.resolve()),str(folder)],check=True,stdout=subprocess.PIPE,text=True)
         print(test.stdout,end="")
@@ -212,12 +242,21 @@ def update_test(current,folder):
     assert not (folder/"twice.zip").exists()
 
 
-def check(source,gpu,full):
+def check(source,gpu,full,prepared=False):
     root=ROOT/"build"
     root.mkdir(exist_ok=True)
     before=sha256(source.read_bytes()).hexdigest()
     with TemporaryDirectory(dir=root) as tmp:
         folder=Path(tmp)
+        if prepared:
+            if not gpu or not full:
+                raise ValueError("A prepared library test needs --full and --gpu")
+            with ZipFile(source) as z:
+                assert b"fppNearLiquid" in z.read(liquid.WATER)
+                gpu_test(z,folder,gpu,full)
+            assert sha256(source.read_bytes()).hexdigest()==before
+            print("Prepared liquid fog and weather coverage passed")
+            return
         out=folder/"liquid.zip"
         result=liquid.export(source,out)
         assert sha256(out.read_bytes()).hexdigest()==result
@@ -279,4 +318,5 @@ if __name__=="__main__":
     parser.add_argument("source",type=Path)
     parser.add_argument("--gpu",type=Path)
     parser.add_argument("--full",action="store_true")
+    parser.add_argument("--prepared",action="store_true",help="Check the complete local Bliss 3LR library ZIP")
     check(**vars(parser.parse_args()))
