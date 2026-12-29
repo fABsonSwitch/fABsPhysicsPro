@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace physics_pro::controls {
-inline constexpr int menuDefault=0x76; // Windows VK_F7
+inline constexpr int menuDefault=0x78; // Windows VK_F9
 inline constexpr int guiDefault=0x75; // Windows VK_F6
 enum Action : size_t { Grab,Menu,Debug,Gui,Toggle,Count };
 struct Keys {

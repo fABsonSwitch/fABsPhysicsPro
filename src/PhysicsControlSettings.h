@@ -39,12 +39,16 @@ struct Profile {
                     return value.get<int>();
                 };
                 int const debug=code(debugKey,0);
-                int const menu=code(menuKey,debug==menuDefault?0:saved.code[Menu]);
+                int const gui=code(guiKey,guiDefault);
+                int const toggle=code(toggleKey,0);
+                // An implicit menu shortcut must yield to a saved assignment.
+                bool const taken=debug==menuDefault || gui==menuDefault || toggle==menuDefault;
+                int const menu=code(menuKey,taken?0:saved.code[Menu]);
                 saved.code[Menu]=menu && menu!=grab?menu:0;
                 saved.code[Debug]=debug!=grab && debug!=menu?debug:0;
                 saved.code[Gui]=0;
-                saved.choose(Gui,code(guiKey,guiDefault));
-                saved.choose(Toggle,code(toggleKey,0));
+                saved.choose(Gui,gui);
+                saved.choose(Toggle,toggle);
             }
             draft=saved;editable=true;
         } catch(std::exception const& e) {

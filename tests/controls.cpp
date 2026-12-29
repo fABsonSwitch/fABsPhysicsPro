@@ -11,7 +11,7 @@ using namespace physics_pro::controls;
 
 static void shortcutsTest() {
     Keys keys;
-    assert(keys.valid() && !keys.code[Grab] && keys.code[Menu]==0x76 && !keys.code[Debug]);
+    assert(keys.valid() && !keys.code[Grab] && keys.code[Menu]==0x78 && !keys.code[Debug]);
     assert(!keys.choose(Grab,27) && !keys.choose(Grab,255) && !keys.choose(Grab,1));
     assert(!keys.choose(Grab,menuDefault) && !keys.choose(Count,'X'));
     assert(keys.choose(Grab,'G') && keys.choose(Debug,'V') && !keys.choose(Menu,'V'));
@@ -148,6 +148,24 @@ static void profileTest() {
     std::ofstream(file,std::ios::binary)<<controls.dump();
     profile.open(folder,'G',report);
     assert(profile.editable && profile.saved.code[Grab]=='G' && !profile.saved.code[Debug]);
+    // A saved F7, custom shortcut or explicit unbound setting survives the new default.
+    for (int key : {0x76,0x78,int('Q'),0}) {
+        Json stored={{"version",1},{menuKey,key}};
+        std::ofstream(file,std::ios::binary)<<stored.dump();
+        profile.open(folder,0,report);
+        assert(profile.editable && profile.saved.code[Menu]==key);
+        profile.persist(store,report);
+        assert(menu::contents(file)==stored.dump());
+    }
+    for (auto field : {debugKey,guiKey,toggleKey}) {
+        Json stored={{"version",1},{field,0x78}};
+        std::ofstream(file,std::ios::binary)<<stored.dump();
+        profile.open(folder,0,report);
+        assert(profile.editable && !profile.saved.code[Menu]);
+        auto action=field==debugKey?Debug:field==guiKey?Gui:Toggle;
+        assert(profile.saved.code[action]==0x78);
+    }
+    assert(errors==4);
     assert(fs::remove(file) && fs::remove(block) && fs::remove(folder));
 }
 #endif
