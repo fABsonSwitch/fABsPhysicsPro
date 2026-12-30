@@ -41,8 +41,14 @@
 #include "mc/client/model/geom/ModelPart.h"
 #include "mc/client/model/geom/Cube.h"
 #include "mc/client/renderer/controller/RenderController.h"
+#include "mc/client/renderer/controller/RenderControllerToProcess.h"
 #include <glm/gtc/quaternion.hpp>
 #include <atomic>
+#include <bit>
+#include <Windows.h>
+#include "mc/client/gui/screens/ScreenContext.h"
+#include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/player/LocalPlayer.h"
 #include "mc/deps/core/file/PathView.h"
 
 namespace physics_pro::wearables {
@@ -62,7 +68,17 @@ struct Slot {
 };
 struct Part {Pose pose;Box box;};
 using Rig=std::map<std::string,Part,std::less<>>;
+// Only the six anchors are retained. A player can keep both dormant Epic
+// Fight variants alongside their active skin, with valid *old* matrices.
+struct DrawPose {
+    std::array<glm::mat4,6> matrices{};
+    AnimationComponent const* component{};
+    SkeletalHierarchyIndex key{SkeletalHierarchyIndex::Unknown};
+    std::int64_t frame{};
+    std::uint64_t tick{};
+};
 struct PlayerState {
+    DrawPose draw;
     Actor const* owner{};
     bool customBack{};
     uint8_t sky=15,blockLight=0;
@@ -100,7 +116,7 @@ void clear(){localId.clear();visible=0;world=0;dimensionKey=nullptr;states.clear
 struct Mask {
     a::Names bones;
     unsigned armor{};
-    bool wings{},legs{}; // legs: no visible armour hangs on them
+    bool tracked{},wings{},legs{}; // legs: no visible armour hangs on them
 };
 std::atomic_uint64_t bonesHidden{},armorHidden{},playerFrames{};
 std::atomic_uint busy{};
@@ -114,6 +130,7 @@ Mask maskFor(Actor& actor) {
     std::lock_guard lock(guard);
     auto found=states.find(uint64_t(actor.getRuntimeID().rawID));
     if(found==states.end() || found->second.owner!=&actor)return mask;
+    mask.tracked=!found->second.slots.empty();
     if(found->second.customBack)a::include(mask.bones,"cape");
     static constexpr char const* armorNames[]={"head","chest","legs","feet"};
     for(auto const& [tag,slot]:found->second.slots) {
@@ -159,6 +176,29 @@ struct PoseScope {
     PoseScope* previous=current;
     PoseScope(){current=this;}
     std::vector<Saved> edits;
+    struct Watch {
+        std::shared_ptr<AnimationComponent> component;
+        Actor const* owner{};
+        uint64_t id{};
+        std::vector<SkeletalHierarchyIndex> requested;
+    };
+    std::vector<Watch> watched;
+    void watch(Actor& actor,Mask const& mask) {
+        if(!mask.tracked || !actor.mAnimationComponent)return;
+        for(auto const& item:watched)if(item.owner==&actor)return;
+        watched.push_back({actor.mAnimationComponent,&actor,uint64_t(actor.getRuntimeID().rawID),{}});
+    }
+    void requested(Actor& actor,Mask const& mask,std::vector<BoneOrientation> const& bones) {
+        if(!mask.tracked)return;
+        watch(actor,mask);
+        for(auto& item:watched)if(item.owner==&actor)
+            for(auto const& [key,rig]:*item.component->mBoneOrientations)if(&rig==&bones) {
+                if(std::find(item.requested.begin(),item.requested.end(),key)==item.requested.end())
+                    item.requested.push_back(key);
+                return;
+            }
+    }
+    void capture();
     // A draw callback can sample the rig inside the geometry scope. Never
     // feed the hidden draw pose back into the attachment simulation.
     static glm::mat4 unmasked(AnimationComponent const* component,SkeletalHierarchyIndex key,
@@ -298,6 +338,55 @@ struct PoseScope {
         }
     }
 };
+// A render controller can reference one player body and several overlays.
+// Read the resolved draw list without re-evaluating Molang or modifying it.
+void PoseScope::capture() {
+    if(previous || watched.empty())return;
+    for(auto const& item:watched) {
+        auto* component=item.component.get();
+        auto* client=component->tryGetClient();
+        if(!client)continue;
+        auto const& draws=*client->mRenderControllersToProcess;
+        auto const& live=*client->mSkeletalHierarchiesToProcess;
+        auto const& rigs=*component->mBoneOrientations;
+        DrawPose best;
+        int priority=0;
+        unsigned candidates=0;
+        for(auto const& [key,bones]:rigs) {
+            if(!masking::playerRig(bones,
+                [](auto const& b)->decltype(auto){return b.mName->getString();},
+                [](auto const& b){return glm::vec3((*b.mMatrix->_m)[3]);}))continue;
+            bool const selected=std::any_of(draws.begin(),draws.end(),[&](auto const& entry){
+                auto geometry=entry.mGeo.lock();
+                return geometry && geometry->mSkeletalHierarchyIndex==key &&
+                    geometry->mDefaultBoneOrientations->size()==bones.size();
+            });
+            bool const evaluated=std::find(live.begin(),live.end(),key)!=live.end();
+            auto request=std::find(item.requested.begin(),item.requested.end(),key);
+            int const rank=masking::drawPriority(selected,evaluated,request!=item.requested.end());
+            ++candidates;
+            if(rank<priority || !rank)continue;
+            // Preserve renderer order for ties, never unordered-map order.
+            if(rank==priority && std::find(item.requested.begin(),item.requested.end(),best.key)<=request)continue;
+            best.component=component;
+            best.key=key;
+            best.frame=component->mLastUpdateFrame;
+            priority=rank;
+            for(size_t i=0;i<bones.size();++i) {
+                auto const& b=bones[i];
+                auto pin=masking::anchor(a::playerPart(b.mName->getString()));
+                if(pin<best.matrices.size())best.matrices[pin]=unmasked(component,key,i,*b.mMatrix->_m);
+            }
+        }
+        {
+            std::lock_guard lock(guard);
+            auto found=states.find(item.id);
+            if(found==states.end() || found->second.owner!=item.owner)continue;
+            best.tick=stats.ticks;
+            if(priority)found->second.draw=best;
+        }
+    }
+}
 struct Busy {Busy(){++busy;}~Busy(){--busy;}};
 LL_TYPE_INSTANCE_HOOK(ClothFrame,ll::memory::HookPriority::Normal,DataDrivenRendererV2,
     &DataDrivenRendererV2::generateFrame,uint,GameplayRelatedRenderData const& data) {
@@ -309,11 +398,14 @@ LL_TYPE_INSTANCE_HOOK(ClothFrame,ll::memory::HookPriority::Normal,DataDrivenRend
         if(!actor || !actor->isPlayer())continue;
         ++playerFrames;
         auto const mask=maskFor(*actor);
+        pose.watch(*actor,mask);
         pose.hideCape(*actor,mask);
         pose.hideLegs(*actor,mask);
         if(!geometryHook)pose.apply(*actor,mask);
     }
-    return origin(data);
+    auto result=origin(data);
+    pose.capture();
+    return result;
 }
 // Some player draws, for example with attachables, bypass the V2 frame.
 LL_TYPE_INSTANCE_HOOK(ClothModel,ll::memory::HookPriority::Normal,DataDrivenModel,
@@ -325,9 +417,11 @@ LL_TYPE_INSTANCE_HOOK(ClothModel,ll::memory::HookPriority::Normal,DataDrivenMode
     PoseScope pose;
     ++individualFrames;
     auto const mask=maskFor(*data.mActor);
+    pose.watch(*data.mActor,mask);
     pose.hideCape(*data.mActor,mask);
     pose.hideLegs(*data.mActor,mask);
     origin(std::move(renderer),data,pos,camera);
+    pose.capture();
 }
 // The player pose is evaluated while V2 builds the frame. Hide the final
 // geometry after that evaluation, retaining its unmasked pose for cloth pins.
@@ -342,6 +436,7 @@ LL_TYPE_INSTANCE_HOOK(ClothGeometry,ll::memory::HookPriority::Normal,ClientAnima
     ++geometryCalls;
     auto const mask=maskFor(*actor);
     if(a::includesPart(mask.bones,"cape"))scope->hideCape(*actor,mask);
+    scope->requested(*actor,mask,bones);
     scope->apply(*actor,mask,&bones);
     return bones;
 }
@@ -361,7 +456,7 @@ LL_TYPE_INSTANCE_HOOK(ClothArmor,ll::memory::HookPriority::Normal,DataDrivenMode
 
 // Snapshot the player's posed model on the client thread. Matrices carry
 // model-space pixel translations. Body yaw and the feet origin are separate.
-Rig snapshot(Player& player,Vec feet,float partial=1.f) {
+Rig snapshot(Player& player,Vec feet,float partial=1.f,DrawPose const* draw=nullptr) {
     Rig out;
     auto* anim=player.mAnimationComponent.get();
     if(!anim)return out;
@@ -382,13 +477,14 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
     }
     std::optional<SkeletalHierarchyIndex> active;
     int best=0;
+    if(draw && !masking::recentDraw(draw->component==anim,draw->tick,stats.ticks,draw->frame,anim->mLastUpdateFrame))draw=nullptr;
     for(auto const& [id,rig]:rigs) {
         if(rig.size()<6)continue;
         int const score=masking::playerRig(rig,
             [](auto const& b)->decltype(auto){return b.mName->getString();},
             [](auto const& b){return glm::vec3((*b.mMatrix->_m)[3]);});
         if(score>best) {active=id;best=score;}
-        if(best==2)break;
+        if(draw && id==draw->key && score) {active=id;best=score;break;}
     }
     if(!active)return out;
     std::optional<Rotation> glide;
@@ -398,18 +494,28 @@ Rig snapshot(Player& player,Vec feet,float partial=1.f) {
     }
     for(auto const& [index,bones]:rigs) {
         if(index!=*active)continue;
+        bool const epic=best==2 && bones.size()==75 && std::any_of(bones.begin(),bones.end(),[](auto const& b){
+            auto const& name=b.mName->getString();
+            return name=="efBlade_sword" || name=="efblade_sword";
+        });
         for(auto const& b:bones) {
             auto const& rawName=b.mName->getString();
             auto const name=a::playerPart(rawName);
             if(name!="body" && name!="head" && name!="left_arm" && name!="right_arm" &&
                name!="left_leg" && name!="right_leg")continue;
-            auto const& m=PoseScope::unmasked(anim,index,size_t(&b-bones.data()),*b.mMatrix->_m);
+            auto const pin=masking::anchor(name);
+            auto const& m=draw && draw->key==index ? draw->matrices[pin] :
+                PoseScope::unmasked(anim,index,size_t(&b-bones.data()),*b.mMatrix->_m);
             auto axis=[&](int i){return glm::dvec3{c*m[i][0]+s*m[i][2],-double(m[i][1]),s*m[i][0]-c*m[i][2]};};
             auto x=axis(0),y=axis(1),z=axis(2),o=axis(3);
             Vec sizes{glm::length(x),glm::length(y),glm::length(z)};
             if(!(sizes.x>.01 && sizes.y>.01 && sizes.z>.01))continue;
             auto q=glm::normalize(glm::quat_cast(glm::dmat3(x/sizes.x,y/sizes.y,z/sizes.z)));
             Pose pose{feet+Vec{o.x,24.+o.y,o.z}*(scale/16.),{{q.x,q.y,q.z},q.w},sizes*scale};
+            if(epic && (name=="right_arm" || name=="left_arm")) {
+                auto const& rest=*b.mDefaultTransform->mData[size_t(BoneTransformType::Position)];
+                pose=armAttachment(pose,name,{rest.x,rest.y,rest.z});
+            }
             if(glide) pose=rotateAttachment(pose,feet,*glide);
             Box const bounds=playerBox(name);
             if(pose.valid() && (pose.origin-feet).sq()<12. && bounds.valid())out.try_emplace(std::string(name),Part{pose,bounds});
@@ -510,7 +616,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         if(state.owner!=&player){state={};state.owner=&player;}
         state.customBack=customBack;
         if(plan.layers.empty()){++stats.hidden;return true;}
-        auto rig=snapshot(player,feet);
+        auto rig=snapshot(player,feet,1.f,&state.draw);
         if(!rig.contains("body")) {
             ++stats.fallback;
             auto body=playerBody(feet,player.getInterpolatedBodyRot(1.f));
@@ -639,23 +745,38 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
     visible=states.empty()?0:key;
 }
 
-void render(Level& level,Vec camera,double partial,void* context,ragdoll::native::Submit draw) {
+// A shoulder-camera exit hides the avatar before the native perspective
+// returns to first person. Do not cache code pointers across mod reloads.
+static uint32_t hiddenByMoves(uint32_t slot,uint64_t actor,int32_t tick) {
+    using Query=uint32_t (*)(uint32_t,uint64_t,int32_t) noexcept;
+    HMODULE module{};
+    if(!GetModuleHandleExW(0,L"fABsPunchyMoves.dll",&module))return 0;
+    auto query=std::bit_cast<Query>(GetProcAddress(module,"PunchyMoves_HideAvatarV1"));
+    auto hidden=query ? query(slot,actor,tick) : 0u;
+    FreeLibrary(module);
+    return hidden;
+}
+void render(Level& level,BaseActorRenderContext& view,Vec camera,double partial,void* context,ragdoll::native::Submit draw) {
     auto const key=reinterpret_cast<uintptr_t>(&level);
     if(visible!=key || !camera.valid() || !(partial>=0 && partial<=1))return;
+    auto* viewer=view.mClientInstance.getLocalPlayer();
+    auto const hideLocal=viewer && viewer->hasRuntimeID() && masking::hideDraw(
+        true,view.mClientInstance.getOptions().getPlayerViewPerspective(),
+        uint32_t(view.mScreenContext.subClientId),uint64_t(viewer->getRuntimeID().rawID),int32_t(viewer->mTickCount),hiddenByMoves);
     struct Submission {Batch batch;std::optional<Batch> skin;std::shared_ptr<std::atomic_uint64_t> stamp;uint64_t tick;};
     std::vector<Submission> batches;
     {
         std::lock_guard lock(guard);
         if(visible!=key)return;
         for(auto const& [id,state]:states) {
-            if(state.slots.empty())continue;
+            if(state.slots.empty() || (hideLocal && state.owner==viewer))continue;
             auto* actor=level.getRuntimePlayer(ActorRuntimeID{id});
             if(!actor || actor!=state.owner || actor->isInvisible() || !actor->isAlive())continue;
             auto point=actor->getInterpolatedPosition(float(partial));
             point.y+=actor->getFeetPos().y-actor->getPosition().y;
             Vec feet{point.x,point.y,point.z};
             if(!feet.valid())continue;
-            auto const liveRig=snapshot(*actor,feet,float(partial));
+            auto const liveRig=snapshot(*actor,feet,float(partial),&state.draw);
             for(auto const& [tag,slot]:state.slots) {
                 // The actor can be a tick ahead of the solver during fast falls.
                 // Rebase the whole sheet, including locked points, to its current

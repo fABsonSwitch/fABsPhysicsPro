@@ -195,7 +195,22 @@ static void crosswind() {
     CHECK(index==960 && changed>0);
     std::printf("Crosswind hem displacement %.3f, changed normals %zu of %zu\n",drift,changed,index);
 }
+static void jointedArms() {
+    for(auto side:{-1.,1.}) for(auto angle:{0.,30.,90.,-145.}) {
+        auto part=side<0.?"right_arm":"left_arm";
+        Pose pose{{53.,101.,-203.},then(turn(1,37.),turn(2,angle)),{.9375,1.25,.8}};
+        auto const adjusted=armAttachment(pose,part,{6.*side,-1.70317,-.01514});
+        Vec const centre=playerBox(part).center();
+        Vec const expected=pose.apply(Vec{0.,6.-1.70317,0.}*(1./16.));
+        CHECK((adjusted.apply(centre)-expected).sq()<1.e-16);
+        for(Vec wrong: {Vec{5.*side,-2.,0.},Vec{5.*side,-2.5,0.},Vec{6.*side,-1.8,0.},
+                        Vec{-6.*side,-1.70317,-.01514}})
+            CHECK((armAttachment(pose,part,wrong).origin-pose.origin).sq()==0.);
+        CHECK((armAttachment(pose,"body",{6.*side,-1.70317,-.01514}).origin-pose.origin).sq()==0.);
+    }
+}
 int main() {
+    jointedArms();
     crosswind();
     boxes();
     falls();

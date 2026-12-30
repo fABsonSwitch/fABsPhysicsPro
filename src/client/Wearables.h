@@ -3,6 +3,7 @@
 
 class Level;
 class Player;
+class BaseActorRenderContext;
 namespace physics_pro::cloth {struct Collider;}
 namespace physics_pro {
 struct WeatherConfig;
@@ -14,6 +15,6 @@ bool stop();
 void reset();
 void tick(::Level&,::Dimension*,WeatherConfig const&,WindDomain&,bool smoothShading,int clothThreads);
 uintptr_t levelKey();
-void render(::Level& level,debris::Vec camera,double partial,void* context,ragdoll::native::Submit draw);
+void render(::Level& level,::BaseActorRenderContext& view,debris::Vec camera,double partial,void* context,ragdoll::native::Submit draw);
 }
 }

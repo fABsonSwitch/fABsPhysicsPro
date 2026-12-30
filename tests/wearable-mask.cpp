@@ -4,7 +4,54 @@
 
 namespace m=physics_pro::wearables::masking;
 namespace a=physics_pro::cloth::assignments;
+static void poseOwnership() {
+    // A previously evaluated combat variant can retain a valid hip span
+    // when the renderer has switched back to the visible skin (QA382).
+    struct Bone {std::string_view name;glm::vec3 position;};
+    using Rig=std::vector<Bone>;
+    Rig skin={{"head",{}},{"body",{}},{"leftArm",{}},{"rightArm",{}},
+            {"rightLeg",{-2.f,12.f,0.f}},{"leftLeg",{2.f,12.f,0.f}}};
+    Rig split=skin;
+    split.push_back({"rightForearm",{}});
+    skin.resize(17);split.resize(75);
+    auto classify=[](auto const& rig) {return m::playerRig(rig,
+        [](auto const& b){return b.name;},[](auto const& b){return b.position;});};
+    assert(classify(skin)==1 && classify(split)==2);
+    for(int visible:{52,84,85}) {
+        for(int alternate:{52,84,85})if(visible!=alternate) {
+            assert(m::drawPriority(true,false,false)>m::drawPriority(false,true,true));
+            assert(m::drawPriority(false,true,false)>m::drawPriority(false,false,true));
+            auto rank=[&](int key){return m::drawPriority(key==visible,key==alternate,key==52);};
+            assert(rank(visible)>rank(alternate));
+        }
+    }
+    assert(!m::drawPriority(false,false,false));
+    assert(m::anchor(a::playerPart("rightarm"))==2);
+    assert(m::anchor(a::playerPart("rightLeg"))==4);
+    assert(m::anchor("head")==0 && m::anchor("rightForearm")==6);
+    assert(m::recentDraw(true,310,311,8420,8421));
+    assert(!m::recentDraw(false,310,311,8420,8421));
+    assert(!m::recentDraw(true,310,312,8420,8421));
+    assert(!m::recentDraw(true,310,309,8420,8421));
+    assert(!m::recentDraw(true,310,310,8430,8421));
+    int calls=0;
+    auto q=[&](uint32_t slot,uint64_t actor,int32_t tick){
+        ++calls;
+        return uint32_t(slot==2 && actor==52 && tick==7784);
+    };
+    assert(!m::hideDraw(false,1,2,52,7784,q));
+    assert(m::hideDraw(true,0,2,52,7784,q));
+    assert(!m::hideDraw(true,2,2,52,7784,q));
+    assert(!calls);
+    assert(m::hideDraw(true,1,2,52,7784,q));
+    assert(!m::hideDraw(true,1,1,52,7784,q));
+    assert(!m::hideDraw(true,1,2,52,7785,q));
+    assert(!m::hideDraw(true,1,2,53,7784,q));
+    assert(calls==4);
+    std::puts("Visible 17/75 selection, stale frames and local camera masks passed.");
+}
 int main(){
+    poseOwnership();
     using physics_pro::cloth::Route;
     assert(m::replacesCape(Route::AssignedBack));
     for(auto r:{Route::Stock,Route::DynamicCape,Route::StaticCape,Route::AssignedElytra})

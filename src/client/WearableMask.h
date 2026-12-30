@@ -4,6 +4,25 @@
 
 namespace physics_pro::wearables::masking {
 namespace a=cloth::assignments;
+// Camera ownership is a per-viewport decision. Other wearers stay visible.
+template<class Query> bool hideDraw(bool local,int view,uint32_t slot,uint64_t actor,int32_t tick,Query&& query) {
+    return local && (view==0 || (view==1 && query(slot,actor,tick)==1u));
+}
+inline size_t anchor(std::string_view name) {
+    if(name=="head")return 0;
+    if(name=="body")return 1;
+    if(name=="right_arm")return 2;
+    if(name=="left_arm")return 3;
+    if(name=="right_leg")return 4;
+    if(name=="left_leg")return 5;
+    return 6;
+}
+inline int drawPriority(bool controller,bool live,bool requested) {
+    return 4*int(controller)+2*int(live)+int(requested);
+}
+inline bool recentDraw(bool same,uint64_t tick,uint64_t now,int64_t frame,int64_t current) {
+    return same && now>=tick && now-tick<=1 && current>=frame;
+}
 // Only the cape leaf is replaced. Never hide the body or a wing mount.
 inline bool capeBone(std::string_view name) {
     return name=="cape" || name=="Cape";
