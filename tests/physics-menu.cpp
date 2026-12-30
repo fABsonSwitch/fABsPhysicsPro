@@ -214,6 +214,7 @@ static void liveRoundTrip() {
     CHECK_MEMBER("surface.json",surface,oceanRipples);
     CHECK_MEMBER("surface.json",surface,oceanRainPuddleAmount);
     CHECK_MEMBER("surface.json",surface,oceanRainDropParticles);
+    CHECK_MEMBER("surface.json",surface,rainSplashesPerTick);
     CHECK_MEMBER("surface.json",surface,particleRainOpacity);
     CHECK_MEMBER("surface.json",surface,particleSnowOpacity);
     CHECK_MEMBER("surface.json",surface,particleDustOpacity);
@@ -260,6 +261,35 @@ static void persistence() {
         assert(out);
     };
     auto read=[&](char const* name) {return Json::parse(contents(dir/name));};
+    {
+        Json legacy={{"version",1},{"nativePrecipitation",false},{"oceanRipples",true},
+                     {"oceanRainPuddleAmount",.25},{"oceanRainDropParticles",false},
+                     {"particleRainOpacity",.25},{"particleSnowOpacity",.5},{"particleDustOpacity",.75},{"extra",17}};
+        write("surface.json",legacy);
+        auto const original=contents(dir/"surface.json");
+        auto const index=indexOf("surface.json","/rainSplashesPerTick");
+        auto const splash=indexOf("surface.json","/oceanRainDropParticles");
+        std::vector<std::string> issues;
+        auto onError=[&](std::string_view file,char const*){issues.emplace_back(file);};
+        Store upgraded;
+        upgraded.open(dir,onError);
+        assert(issues.empty() && upgraded.fields[index].visible && upgraded.fields[splash].value==0);
+        assert(upgraded.fields[index].value==physics_pro::SurfaceConfig{}.rainSplashesPerTick);
+        assert(upgraded.save(onError)==0 && contents(dir/"surface.json")==original);
+        for(int value:{0,128,4}) {
+            upgraded.fields[index].value=value;
+            assert(upgraded.save(onError)==1);
+            legacy["rainSplashesPerTick"]=value;
+            assert(read("surface.json")==legacy);
+            upgraded.open(dir,onError);
+            assert(issues.empty() && upgraded.fields[index].value==value);
+        }
+        legacy.erase("oceanRipples");
+        write("surface.json",legacy);
+        upgraded.open(dir,onError);
+        assert(issues==std::vector<std::string>{"surface.json"} && !upgraded.fields[index].visible);
+        fs::remove(dir/"surface.json");
+    }
     write("mobs.json",{{"version",1},{"ragdolls",false},{"breakable",true},{"extra",{{"name","kept"}}}});
     write("config.json",{{"version",1},{"oceanPhysics",true},{"oceanParticles",true}});
     write("ocean-detail.json",{{"version",1},{"oceanTessellation",true},{"oceanTessellationDistance",80}});

@@ -117,7 +117,7 @@ public:
             auto const path = mod.getConfigDir() / "config.json";
             std::filesystem::create_directories(path.parent_path());
             // New v1 options are additive. Keep old files and user choices intact.
-            auto loadAdditive=[&](auto& settings,char const* filename) {
+            auto loadAdditive=[&](auto& settings,char const* filename,char const* addedField=nullptr) {
                 using Json=nlohmann::ordered_json;
                 auto const file=mod.getConfigDir()/filename;
                 if(!std::filesystem::exists(file)) return ll::config::saveConfig(settings,file);
@@ -126,6 +126,8 @@ public:
                 auto data=ll::config::ParseType<Json>{}(*content);
                 if(!data.is_object() || data.value("version",0)!=1) return false;
                 auto merged=ll::reflection::serialize<Json>(settings).value();
+                // Some v1 documents still require every original field.
+                if(addedField) merged=Json::object({{addedField,merged.at(addedField)}});
                 merged.update(data);
                 ll::reflection::deserialize(settings,merged).value();
                 return true;
@@ -210,7 +212,7 @@ public:
                 mod.getLogger().error("Invalid liquid settings. File left unchanged.");
                 return false;
             }
-            if (!ll::config::loadConfig(surface, mod.getConfigDir() / "surface.json") || !validSurface(surface)) {
+            if (!loadAdditive(surface,"surface.json","rainSplashesPerTick") || !validSurface(surface)) {
                 mod.getLogger().error("Invalid version 1 surface settings. File left unchanged.");
                 return false;
             }

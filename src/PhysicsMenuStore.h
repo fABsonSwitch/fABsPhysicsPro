@@ -87,7 +87,8 @@ inline double fieldValue(Option const& option,Json const& data) {
         auto file=std::string_view(option.file);
         // The client fills missing keys in these files with the same defaults.
         require(file=="ocean-detail.json" || file=="cloth.json" || file=="mobs.json" || file=="projectiles.json" || file=="item-depths.json" || effectFile(file) ||
-                file=="physics_cloth_config.json" || file==dynamic_blocks::config::nativeFile || option.path=="/client/soundVolume"sv,
+                file=="physics_cloth_config.json" || file==dynamic_blocks::config::nativeFile || option.path=="/client/soundVolume"sv ||
+                (file=="surface.json" && option.path=="/rainSplashesPerTick"sv),
                 "missing required field");
         return control.initial;
     }
