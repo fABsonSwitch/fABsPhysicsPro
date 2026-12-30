@@ -19,6 +19,7 @@
 #include <atomic>
 #include <map>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 namespace physics_pro::item_effects {
 namespace {
@@ -49,9 +50,38 @@ std::atomic_uint draws{},failDraw{};
 debris::Random rng{0x91abcd72};
 float unit(){return float(rng.unit());}
 
-LL_TYPE_INSTANCE_HOOK(HeldItem,ll::memory::HookPriority::Normal,ItemInHandRenderer,&ItemInHandRenderer::renderItem,void,
+} // namespace
+
+// Record the actual mesh submission if a renderer replaced the native draw.
+// The transform is column-major, eye-relative and centered on the item.
+// Accept only the active local actor and an available local sprite.
+extern "C" __declspec(dllexport) int fABsPhysicsPro_ObserveHeldV1(
+    uint64_t actor,unsigned left,char const* name,float const* values) noexcept try {
+    if(!enabled || controls::paused() || !actor || actor!=playerId || left>1 || !name || !values) return 0;
+    auto const frame=glm::make_mat4(values);
+    for(unsigned i=0;i<16;++i) if(!std::isfinite(values[i])) return 0;
+    if(frame[0].w!=0 || frame[1].w!=0 || frame[2].w!=0 || frame[3].w!=1 ||
+       !(glm::length(glm::vec3(frame[3]))<3.f)) return 0;
+    for(int i=0;i<3;++i) {
+        float scale=glm::length(glm::vec3(frame[i]));
+        if(!(scale>.001f && scale<4.f)) return 0;
+    }
+    std::lock_guard lock(guard);
+    if(!enabled || actor!=playerId || !sprites.contains(name)) return 0;
+    poses[left]={name,frame,now};
+    ++hands;
+    return 1;
+} catch(...) { return 0; }
+
+namespace {
+// Sample native items after grip adjustments, independently of mod load order.
+LL_TYPE_INSTANCE_HOOK(HeldItem,ll::memory::HookPriority::Lowest,ItemInHandRenderer,&ItemInHandRenderer::renderItem,void,
     BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,bool json,ItemContextFlags flags,bool asIs,bool main) {
-    if(enabled && !controls::paused() && (unsigned(flags)&unsigned(ItemContextFlags::FirstPersonPass)) && actor.isLocalPlayer() && !item.isNull()) {
+    if(enabled && !controls::paused() && (unsigned(flags)&unsigned(ItemContextFlags::FirstPersonPass)) &&
+       !(unsigned(flags)&(unsigned(ItemContextFlags::Glint)|unsigned(ItemContextFlags::UIPass)|unsigned(ItemContextFlags::WorldPass))) &&
+       actor.isLocalPlayer() && !item.isNull()) {
+        auto const& equipped=main?actor.getCarriedItem():actor.getOffhandSlot();
+        if(equipped.isNull() || equipped.getId()!=item.getId()) return origin(ctx,actor,item,json,flags,asIs,main);
         auto& stack=ctx.mScreenContext.camera.worldMatrixStack.get();
         if(!stack.stack->empty()) {
             std::lock_guard lock(guard);
