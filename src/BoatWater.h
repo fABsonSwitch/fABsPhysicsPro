@@ -131,6 +131,7 @@ class BoatWater {
 public:
     fft::Frame const& spectrum() const { return spectral; }
     double simulationTime() const { return contacts ? contacts->simulationTime() : 0.; }
+    double phasePerTick() const { return contacts ? contacts->phasePerTick() : 0.; }
     FppWaveStateV1 const& waveState() const { return state; }
 
     void anchorAt(double x, double z) {

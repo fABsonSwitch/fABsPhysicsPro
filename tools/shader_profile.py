@@ -99,7 +99,7 @@ def _tag(comment):
             return "invalid"
         if prefix in PREFIX:
             return mode
-        prefix = prefix.removeprefix(b"FPP-tris-v2").removeprefix(b"FPP-liquid")
+        prefix = prefix.removeprefix(b"FPP-replay1").removeprefix(b"FPP-tris-v2").removeprefix(b"FPP-liquid")
         if b"FPP-ripples" in prefix:
             prefix = prefix.removeprefix(b"FPP-layered").removeprefix(b"FPP-ripples")
             if fft and prefix.startswith(b"FPP-wind"):

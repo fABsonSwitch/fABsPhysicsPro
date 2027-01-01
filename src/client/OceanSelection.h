@@ -25,7 +25,8 @@ class OceanSelection {
                 pack.fftSide==p.fftSide && pack.heading==p.heading &&
                 pack.ripples==p.ripples && pack.relay==p.relay && pack.liquid==p.liquid &&
                 pack.windHeading==p.windHeading && pack.triangles==p.triangles &&
-                pack.phaseSignal==p.phaseSignal && pack.pauseSignal==p.pauseSignal && pack.controls==p.controls;
+                pack.phaseSignal==p.phaseSignal && pack.pauseSignal==p.pauseSignal && pack.controls==p.controls &&
+                pack.replayClock==p.replayClock;
         }
     } current;
     Clock::time_point next{};

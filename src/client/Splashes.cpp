@@ -29,6 +29,7 @@
 #include "client/BlockDebrisGrabInput.h"
 #include "client/BlockDebrisWindClient.h"
 #include "client/WeatherParticles.h"
+#include "client/ReplayOceanDraw.h"
 #include "BlockDebrisWater.h"
 #include "client/BlockDebrisMiningClient.h"
 #include "client/MiningProbe.h"
@@ -380,8 +381,25 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         // A paused replay can go straight into an export. Look while the
         // editor still draws the viewer.
         if(auto client=ll::service::getClientInstance())
-            if(auto* viewer=client->getLocalPlayer();viewer && &viewer->getLevel()==&event.level())
+            if(auto* viewer=client->getLocalPlayer();viewer && &viewer->getLevel()==&event.level()) {
                 debris::keepDefinition(*viewer);
+                // Seek clears the last ocean sample. A paused editor may
+                // render for minutes before the next simulation tick.
+                if(settings.oceanPhysics && settings.pack.replayClock &&
+                   !(state.flags&PLAYBACK_STATE_CATCHING_UP)) {
+                    auto const key=reinterpret_cast<uintptr_t>(&event.level());
+                    auto const saved=replay::water::latest.load();
+                    if(!saved || saved->level!=key || saved->resource.expired() ||
+                       saved->sample.tick!=state.currentTick || saved->sample.generation!=state.seekGeneration) {
+                        auto const tick=replay::weatherTick(state,0);
+                        auto const seconds=saved && saved->sample.generation==state.seekGeneration &&
+                            saved->level==key && saved->sample.tick+1==state.currentTick ?
+                            saved->sample.seconds+saved->sample.rate : replay::oceanSeed(tick)*.0385;
+                        replay::water::publish(key,{state.seekGeneration,state.currentTick,seconds,
+                            .0385*settings.pack.waves.speed,settings.enhancedSeafoam});
+                    }
+                }
+            }
         return;
     }
     bool const wasPaused=controls::paused();
@@ -751,8 +769,17 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         float const thunder = weather ? float(weather->mLightningLevel) : 0.f;
         auto pack=settings.pack;
         oceanWind.update(windTick,*camera,viewEye,pack);
+        bool const replayClock=step.replay && pack.replayClock;
         ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1),
-                    rain, thunder, pack, level.getTime(), level.getCurrentTick().tickID);
+                    rain, thunder, pack, replayClock?replay::oceanSeed(windTick):level.getTime(), windTick);
+        if(replayClock) {
+            if(auto client=ll::service::getClientInstance())
+                if(auto* viewer=client->getLocalPlayer();viewer && &viewer->getLevel()==&level)
+                    debris::keepDefinition(*viewer);
+            replay::water::publish(reinterpret_cast<uintptr_t>(&level),{state.seekGeneration,state.currentTick,
+                ocean.simulationTime(),ocean.phasePerTick(),settings.enhancedSeafoam});
+            pack.phaseSignal=false; // the draw supplies this stamp
+        } else if(replay::water::active.load()) replay::water::clear();
         oceanWind.send(level,*camera,viewEye,pack,ocean.simulationTime(),settings.enhancedSeafoam);
         if (!settings.pack.tickClock) ocean.anchorAt(viewEye.x,viewEye.z);
         else updateWaterCamera(*active,viewEye.x,viewEye.y,viewEye.z,pack,ocean.waveState(),ocean.spectrum());
@@ -862,7 +889,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     contacts.finish();
     finishWaterActors();
     if (active) ocean.finish();
-    else { ocean = {}; oceanWind={}; clearPoses(); clearWaterCamera(); }
+    else { ocean = {}; oceanWind={}; replay::water::clear(); clearPoses(); clearWaterCamera(); }
 }
 
 void clearSceneLocked() {
@@ -921,6 +948,9 @@ void clearSceneLocked() {
         "FFT contacts side {} active {} serial {}",settings.pack.fftSide,ocean.spectrum().active,ocean.spectrum().serial);
     if(oceanWind.submitted) ll::mod::NativeMod::current()->getLogger().info(
         "FFT heading signals {}",oceanWind.submitted);
+    if(replay::water::sent || replay::water::missed) ll::mod::NativeMod::current()->getLogger().info(
+        "Replay ocean signals {} with alpha {} missed {}",replay::water::sent.exchange(0),
+        replay::water::alphaFrames.exchange(0),replay::water::missed.exchange(0));
     if(sentMarkers) ll::mod::NativeMod::current()->getLogger().info("Ripple signals issued {}",sentMarkers);
     if(blastGenerated) ll::mod::NativeMod::current()->getLogger().info(
         "Explosion droplets {} generated {} sent",blastGenerated,blastDrops);
@@ -1000,6 +1030,7 @@ void clearSceneLocked() {
     clearTransientLocked();
 }
 void clearTransientLocked(bool seek) {
+    replay::water::clear();
     if(!seek) debris::forgetDefinition();
     debris::resetExportView();
     replayViewTicks=0;

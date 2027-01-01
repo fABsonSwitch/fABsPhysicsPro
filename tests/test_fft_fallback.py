@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import export_fft as fft
 import export_makeup
 import fft_fallback
+import replay_water
 
 
 def expand(z, name, parents=()):
@@ -66,6 +67,12 @@ def check(path, original=None, gpu=None):
         clock, = [k for k in keys if k not in mirrored and k.endswith(".fsh") and b"#define FPP_TUNABLE" in pack.read(k)]
         clock_source = fft.expand("clock.fsh", side, heading, tunable=True).replace(
             "#version 400 compatibility", "#version 400 compatibility\n#define FPP_SYNC")
+        if pack.comment.startswith(replay_water.TAG):
+            anchor = "    bool prepaid=fract(t.x)>0.25;"
+            clock_source = clock_source.replace(anchor, replay_water.CLOCK + anchor).replace(
+                "stamp.z>=0.0 && age>=0.0", "stamp.z>=0.0 && stamp.z<2.0 && age>=0.0")
+            assert b"tag.a>=252.0 && tag.a<=255.0" in pack.read("shaders/lib/fpp_ripple_receive.glsl")
+            assert any(b"history==3.0 ? old" in pack.read(k) for k in keys if k.endswith(".csh"))
         assert clock_source.encode() == pack.read(clock)
         assert "motion=vec4(1.0,1.0,1.0,751.0);" in clock_source
         assert "foam=vec4(0.8,0.5,0.0,752.0);" in clock_source

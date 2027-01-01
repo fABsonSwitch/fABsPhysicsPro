@@ -17,6 +17,7 @@ struct ExportedOcean {
     // Off for every existing pack. Set only when the pack receives the markers.
     bool controls{};
     WaveControls waves{};
+    bool replayClock{};
 };
 
 // Phase-enabled packs can follow level ticks even with daylight locked.

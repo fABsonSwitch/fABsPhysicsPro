@@ -52,6 +52,7 @@ inline bool readOceanTag(std::istream& pack,ExportedOcean& output) {
     result.relay=result.ripples && prefix("FPP-layered");
     result.liquid=prefix("FPP-liquid");
     result.triangles=prefix("FPP-tris-v2");
+    result.replayClock=result.controls && prefix("FPP-replay1");
     if(result.windHeading && !result.ripples) return false;
     output=result;
     return true;

@@ -239,6 +239,28 @@ int main(int argc,char** argv) try {
                        "Frozen daylight tick, pause, zero speed or interpolation");
             }
             std::cout<<"Frozen daylight, interpolation, pause and zero speed passed\n";
+            if(read(root,"clock.fsh").find("resetHistory=t.y")!=std::string::npos) {
+                // Deliberately vary wall time and daylight, then freeze and rewind.
+                float const phases[]={1.f,1.015625f,1.015625f,.125f,.140625f};
+                float const historyMode[]={2,1,3,2,1};
+                for(int i=0;i<5;++i) {
+                    float const packet[]={0,0,0,0, phases[i],400,float(2+i%2),732,
+                                         1,1,1,751, .8f,.5f,0,752, 0,.75f,.25f,753};
+                    glActiveTexture(0x84c1);
+                    glTexImage2D(GL_TEXTURE_2D,0,0x8814,5,1,0,GL_RGBA,GL_FLOAT,packet);
+                    glActiveTexture(0x84c0);
+                    glBindTexture(GL_TEXTURE_2D,history[i&1]);
+                    glFramebufferTexture2D(0x8d40,0x8ce0,GL_TEXTURE_2D,history[1-(i&1)],0);
+                    glUniform1i(glGetUniformLocation(clockShader,"worldTime"),i*1100);
+                    glUniform1f(glGetUniformLocation(clockShader,"frameTime"),.124f*i);
+                    glRectf(-1,-1,1,1);
+                    glReadPixels(0,0,4,1,GL_RGBA,GL_FLOAT,values);
+                    ensure(glGetError()==0 && values[0]==phases[i] && values[3]==619 &&
+                           values[5]==historyMode[i] && values[6]==0 && (values[7]>0)==bool(i%2),
+                           "Replay phase, freeze, rewind or foam preference");
+                }
+                std::cout<<"Playback sub-tick, paused foam and history reset passed\n";
+            }
         }
         glBindFramebuffer(0x8d40,0);
     }

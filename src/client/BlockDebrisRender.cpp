@@ -17,6 +17,7 @@
 #include "BlockDebrisMining.h"
 #include "BlockDebrisParticles.h"
 #include "client/WeatherParticles.h"
+#include "client/ReplayOceanDraw.h"
 #include "mc/client/particlesystem/particle/ParticleRenderData.h"
 #include "mc/client/particlesystem/particle/ParticleRenderer.h"
 #include "ll/api/memory/Hook.h"
@@ -461,7 +462,8 @@ LL_TYPE_INSTANCE_HOOK(
     bool const hasBodies=frame && !frame->instances.empty() && frame->level==level;
     bool const plants=vegetation::levelKey()==level;
     bool const smokeView=smoke::levelKey()==level || flames::levelKey()==level;
-    if(!hasBodies && (state!=RenderMode::Atlas || (!plants && !smokeView && weather_particles::levelKey()!=level && wearables::levelKey()!=level && throwable::levelKey()!=level && item_effects::levelKey()!=level && ragdoll::native::levelKey()!=level))) return;
+    bool const atmosphere=weather_particles::levelKey()==level || replay::water::active.load()==level;
+    if(!hasBodies && (state!=RenderMode::Atlas || (!plants && !smokeView && !atmosphere && wearables::levelKey()!=level && throwable::levelKey()!=level && item_effects::levelKey()!=level && ragdoll::native::levelKey()!=level))) return;
     if(!ctx.mImpl || !ctx.mIsOnScreen || ctx.mIsRenderingOnMap) {++skipped;return;}
     if(ctx.mImpl->mOffscreenCaptureDescription->index()!=0) {++skipped;return;}
     try {
@@ -480,7 +482,7 @@ LL_TYPE_INSTANCE_HOOK(
                 item_effects::render(level,ctx.mFrameAlpha,&mobView,drawMob);
                 ragdoll::native::render(level,{camera.x,camera.y,camera.z},ctx.mFrameAlpha,&mobView,drawMob);
             }
-            if(!hasBodies && weather_particles::levelKey()!=level) return;
+            if(!hasBodies && !atmosphere) return;
         }
         if(state==RenderMode::BlockPass) {
             AtlasView view(frame->level,ctx);
@@ -515,6 +517,10 @@ LL_TYPE_INSTANCE_HOOK(
     if(!view) {++noView;return;}
     auto const& frame=view->bodies;
     if(view->client!=unsigned(screen.subClientId)) {++wrongView;return;}
+    if(state==RenderMode::Atlas && replay::water::active.load()==view->level) {
+        try {replay::water::draw(screen,target,cameraPos,view->texture,view->level,float(view->partial));}
+        catch(std::exception const&) {++rejected;}
+    }
     if(state==RenderMode::Atlas && weatherLevel && weatherLevel==view->level) {
         try {weather_particles::render(screen,target,cameraPos,view->partial,view->level);}
         catch(std::exception const&) {++rejected;}
@@ -602,7 +608,7 @@ bool enableRender(RenderMode requested) {
 }
 void clearRender() {
     latest.store({});history.store({});
-    if(mode.load()==RenderMode::Off || !weather_particles::levelKey()) currentAtlas.store({});
+    if(mode.load()==RenderMode::Off || (!weather_particles::levelKey() && !replay::water::active.load())) currentAtlas.store({});
 }
 bool disableRender() {
     mode=RenderMode::Off;
