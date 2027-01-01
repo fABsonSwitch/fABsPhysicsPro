@@ -1,5 +1,7 @@
 #pragma once
 #include "WeatherView.h"
+#include "PlaybackClient.h"
+#include "ReplayWeather.h"
 #include "BlockDebrisParticles.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
@@ -25,6 +27,7 @@ struct Frame {
     std::weak_ptr<::ActorResourceDefinition> resource;
     mce::TexturePtr texture;
     std::vector<Row> rows;
+    std::optional<replay::WeatherSample> sample;
     explicit Frame(mce::TexturePtr const& tex):texture(tex) {}
 };
 inline std::atomic<std::shared_ptr<Frame const>> latest{};
@@ -80,7 +83,7 @@ inline uintptr_t levelKey() {
 // Client tick only. Empty spans are a resource availability check. The
 // published frame does not alias any of the caller's arrays or solver state.
 inline bool publish(LocalPlayer& player,std::span<FppPrecipitationV1 const> items,
-                    std::span<uint32_t const> seeds) {
+                    std::span<uint32_t const> seeds,PlaybackState const& state) {
     auto fail=[](){clear();return false;};
     try {
         auto client=ll::service::getClientInstance();
@@ -98,6 +101,8 @@ inline bool publish(LocalPlayer& player,std::span<FppPrecipitationV1 const> item
         }
         if(!model) {++detail::noModel;return fail();}
         auto f=std::make_shared<detail::Frame>(tex);
+        if(state.flags&PLAYBACK_STATE_REPLAY_ACTIVE)
+            f->sample=replay::WeatherSample{state.seekGeneration,state.currentTick};
         f->level=key;f->client=unsigned(client->getClientSubId());f->resource=model;
         if(!items.empty()) {
             detail::Lighting light(player.getDimension().getBlockSourceFromMainChunkSource());
@@ -115,13 +120,18 @@ inline bool publish(LocalPlayer& player,std::span<FppPrecipitationV1 const> item
 // The existing modern particle callback calls this once, after forwarding
 // its own batch. It shares the debris recursion guard and installs no hook.
 inline void render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraPos,
-                   float partial,uintptr_t expectedLevel=0) {
+                   float partial,uintptr_t expectedLevel,replay::ReplayDrawClock& clock) {
     auto f=detail::latest.load();
     if(!f || f->rows.empty() || debris::particles::drawing) return;
     ++detail::calls;
     if((expectedLevel && expectedLevel!=f->level) || unsigned(screen.subClientId)!=f->client ||
        screen.isDrawingUI || screen.isCapturingPanorama || screen.isDrawingFirstPersonObjects ||
-       screen.tessellator.mTessellating || !(partial>=0 && partial<=1)) {++detail::unavailable;return;}
+       screen.tessellator.mTessellating) {++detail::unavailable;return;}
+    if(f->sample) {
+        auto const fraction=f->sample->fraction(clock.get(),partial);
+        if(!fraction){++detail::unavailable;return;}
+        partial=*fraction;
+    } else if(!(partial>=0 && partial<=1)) {++detail::unavailable;return;}
     try {
         Vector const eye{cameraPos.x,cameraPos.y,cameraPos.z};
         auto resource=f->resource.lock();

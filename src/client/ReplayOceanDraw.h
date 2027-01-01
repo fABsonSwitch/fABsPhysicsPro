@@ -25,10 +25,10 @@ inline void publish(uintptr_t level,OceanSample time) {
 // Use the world particle pass so every exported frame has the Playback
 // sub-tick from that draw, including frames with no rain or broken blocks.
 inline void draw(ScreenContext& screen,Vec3 const& target,Vec3 const& camera,
-                 mce::TexturePtr const& atlas,uintptr_t level,float partial) {
+                 mce::TexturePtr const& atlas,uintptr_t level,float partial,ReplayDrawClock& clock) {
     auto frame=latest.load();
     if(!frame || frame->level!=level)return;
-    auto const state=current();
+    auto const& state=clock.get();
     auto p=frame->sample.signal(state,partial);
     auto resource=frame->resource.lock();
     auto& view=screen.camera.viewMatrixStack.get();

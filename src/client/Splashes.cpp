@@ -541,7 +541,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         bool const batch=local && (weatherScene.liveCount() || (dimensionHere && dimensionHere->mWeather.get() &&
             float(dimensionHere->mWeather.get()->mRainLevel)>0.f)) && &local->getLevel()==&level && &local->getDimension()==dimensionHere &&
             (weather_particles::levelKey()==reinterpret_cast<uintptr_t>(&level) ||
-             weather_particles::publish(*local,{},{}));
+             weather_particles::publish(*local,{},{},state));
         weatherScene.extended(batch,settings.performanceLimits.weatherParticles);
         auto start=std::chrono::steady_clock::now();
         if(step.replay) weatherScene.beginReplayBirths(replay::weatherSeed(windTick));
@@ -549,7 +549,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                              replay::weatherSource(state,unit),batch,windTick,replay::weatherSource<true>(state,unit));
         if(batch && weatherScene.liveCount()>0) {
             weatherScene.snapshot(weatherItems,weatherSeeds);
-            weather_particles::publish(*local,weatherItems,weatherSeeds);
+            weather_particles::publish(*local,weatherItems,weatherSeeds,state);
             auto const micros=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now()-start).count());
             weatherMicros+=micros;

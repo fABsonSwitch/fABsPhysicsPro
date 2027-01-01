@@ -517,12 +517,13 @@ LL_TYPE_INSTANCE_HOOK(
     if(!view) {++noView;return;}
     auto const& frame=view->bodies;
     if(view->client!=unsigned(screen.subClientId)) {++wrongView;return;}
+    replay::ReplayDrawClock drawState;
     if(state==RenderMode::Atlas && replay::water::active.load()==view->level) {
-        try {replay::water::draw(screen,target,cameraPos,view->texture,view->level,float(view->partial));}
+        try {replay::water::draw(screen,target,cameraPos,view->texture,view->level,float(view->partial),drawState);}
         catch(std::exception const&) {++rejected;}
     }
     if(state==RenderMode::Atlas && weatherLevel && weatherLevel==view->level) {
-        try {weather_particles::render(screen,target,cameraPos,view->partial,view->level);}
+        try {weather_particles::render(screen,target,cameraPos,view->partial,view->level,drawState);}
         catch(std::exception const&) {++rejected;}
     }
     if(!frame || frame->instances.empty()) return;

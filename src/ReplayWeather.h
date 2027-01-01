@@ -1,9 +1,30 @@
 #pragma once
 #include "PlaybackState.h"
+#include <optional>
 #include <random>
 
 namespace physics_pro::replay {
 using WeatherUnit=float(*)();
+
+// A published row covers a single simulation interval, from previous to
+// current. During playback the editor clock can diverge from Bedrock's frame
+// alpha. Never borrow rows from another seek or extrapolate past a collision.
+struct WeatherSample {
+    uint64_t generation{};
+    int64_t tick{};
+
+    std::optional<float> fraction(PlaybackState const& state,float partial) const {
+        if(!(state.flags&PLAYBACK_STATE_REPLAY_ACTIVE) || (state.flags&PLAYBACK_STATE_CATCHING_UP) ||
+           generation!=state.seekGeneration || tick<0 || state.currentTick<0)return {};
+        auto const delta=state.currentTick-tick;
+        if(delta < -1 || delta > 1)return {};
+        if(delta)return delta>0?1.f:0.f;
+        float const value=(state.flags&PLAYBACK_STATE_HAS_TICK_ALPHA)?state.tickAlpha:
+                          (editorPaused(state.flags)?0.f:partial);
+        if(!(value>=0.f && value<=1.f))return {};
+        return value;
+    }
+};
 
 // Level ticks continue to advance across two renders of the same replay.
 // Wind and precipitation must sample the same point on the replay timeline.

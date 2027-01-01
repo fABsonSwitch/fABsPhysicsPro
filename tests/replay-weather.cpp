@@ -1,15 +1,68 @@
 #undef NDEBUG
 #include "ReplayView.h"
 #include "ReplayWeather.h"
+#include "WeatherParticleBatch.h"
+#include "client/PlaybackClient.h"
 #include "WeatherScene.h"
 #include "WindDomain.h"
 #include <cassert>
 #include <cstdio>
+#include <limits>
 
 using namespace physics_pro;
 using namespace physics_pro::replay;
 
 static float live() {return .75f;}
+
+static PlaybackState playback{};
+static int reads{};
+PlaybackState physics_pro::replay::current(){++reads;return playback;}
+
+static void renderClock() {
+    WeatherSample const sample{4,35};
+    assert(!sample.fraction(playback,.5f));
+    playback.flags=PLAYBACK_STATE_REPLAY_ACTIVE|PLAYBACK_STATE_EXPORTING|PLAYBACK_STATE_HAS_TICK_ALPHA;
+    playback.seekGeneration=4;
+    playback.currentTick=35;
+    weather_particles::Row row{};
+    row.previous={5,70,2};row.delta={.2,-2,.05};
+    for(int frame=0;frame<60;++frame) {
+        ReplayDrawClock clock;
+        assert(reads==frame);
+        playback.tickAlpha=float(frame)/60.f;
+        auto const& ocean=clock.get();
+        playback.tickAlpha=.99f;
+        auto const& weather=clock.get();
+        assert(&weather==&ocean && reads==frame+1);
+        auto a=sample.fraction(weather,.05f),b=sample.fraction(weather,.95f);
+        assert(a && b && *a==*b && *a==float(frame)/60.f);
+        for(auto kind:{FPP_RAIN,FPP_SNOW}) {
+            row.kind=kind;
+            auto p=weather_particles::interpolate(row,{},*a).world;
+            auto q=weather_particles::interpolate(row,{},*b).world;
+            assert(p.x==q.x && p.y==q.y && p.z==q.z && p.y==70.-2.*ocean.tickAlpha);
+        }
+    }
+    playback.tickAlpha=std::numeric_limits<float>::quiet_NaN();
+    assert(!sample.fraction(playback,.5f));
+    playback.flags=PLAYBACK_STATE_REPLAY_ACTIVE|PLAYBACK_STATE_REPLAY_PAUSED;
+    assert(sample.fraction(playback,.8f)==0.f);
+    playback.flags|=PLAYBACK_STATE_EXPORTING;
+    assert(sample.fraction(playback,.8f)==.8f);
+    playback.currentTick=34;
+    assert(sample.fraction(playback,.8f)==0.f);
+    playback.currentTick=36;
+    assert(sample.fraction(playback,.2f)==1.f);
+    playback.currentTick=37;
+    assert(!sample.fraction(playback,.2f));
+    playback.currentTick=35;
+    ++playback.seekGeneration;
+    assert(!sample.fraction(playback,.2f));
+    --playback.seekGeneration;
+    playback.flags|=PLAYBACK_STATE_CATCHING_UP;
+    assert(!sample.fraction(playback,.2f));
+    std::puts("Rain and snow matched across 60 replay fractions with one clock read per pass. Pause, export, tick boundaries and seeks passed.");
+}
 
 // Run the production particle integration around a detached replay shot. A
 // camera centred on the observer instead would discard all rain before impact.
@@ -43,6 +96,7 @@ static std::vector<double> storm(PlaybackState state,int first,bool detached,uin
     return rings;
 }
 int main() {
+    renderClock();
     PlaybackState s{};
     assert(weatherSource(s,live)==live);
     assert(weatherSource<true>(s,live)==live);
