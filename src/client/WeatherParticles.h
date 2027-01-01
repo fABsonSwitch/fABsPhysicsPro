@@ -80,10 +80,9 @@ inline uintptr_t levelKey() {
     return f?f->level:0;
 }
 
-// Client tick only. Empty spans are a resource availability check. The
+// Client tick only. A null scene is a resource availability check. The
 // published frame does not alias any of the caller's arrays or solver state.
-inline bool publish(LocalPlayer& player,std::span<FppPrecipitationV1 const> items,
-                    std::span<uint32_t const> seeds,PlaybackState const& state,bool& needsModel) {
+inline bool publish(LocalPlayer& player,WeatherScene const* scene,PlaybackState const& state,bool& needsModel) {
     needsModel=false;
     auto fail=[](){clear();return false;};
     try {
@@ -101,20 +100,24 @@ inline bool publish(LocalPlayer& player,std::span<FppPrecipitationV1 const> item
         auto model=debris::particles::definition(player,{},
             old && old->level==key ? old->resource : std::weak_ptr<::ActorResourceDefinition>{});
         if(!model) {needsModel=true;++detail::noModel;return fail();}
+        // Never replace the last complete frame with an empty probe while
+        // the simulation thread is still building the next batch.
+        if(!scene)return true;
         auto f=std::make_shared<detail::Frame>(tex);
         if(state.flags&PLAYBACK_STATE_REPLAY_ACTIVE)
             f->sample=replay::WeatherSample{state.seekGeneration,state.currentTick};
         f->level=key;f->client=unsigned(client->getClientSubId());f->resource=model;
-        if(!items.empty()) {
+        {
             detail::Lighting light(player.getDimension().getBlockSourceFromMainChunkSource());
-            if(!collect(f->rows,items,seeds,light)) {++detail::rejected;return fail();}
+            auto const prior=old && old->level==key ? std::span<Row const>{old->rows} : std::span<Row const>{};
+            if(!collect(f->rows,*scene,light,prior)) {++detail::rejected;return fail();}
             detail::reads+=light.samples;
-            detail::skipped+=items.size()-f->rows.size();
+            detail::skipped+=size_t(scene->liveCount())-f->rows.size();
             // An empty resource probe is valid. A populated simulation with
             // no drawable rows must not suppress the game's own rain.
             if(f->rows.empty()) return fail();
             detail::peak.store(std::max(detail::peak.load(),f->rows.size()));
-        } else if(!seeds.empty()) {++detail::rejected;return fail();}
+        }
         ++detail::published;
         detail::latest.store(std::move(f));
         return true;

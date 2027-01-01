@@ -45,10 +45,12 @@ class WeatherScene {
         FppPrecipitationV1 data;
         Vector velocity, lastCollision;
         uint32_t lifetime,seed;
+        uint64_t order;
     };
     uintptr_t dimension=0;
     std::vector<Particle> live;
     uint32_t serial{};
+    uint64_t order{};
     size_t limit=FPP_MAX_WEATHER_V1;
     std::vector<FppRippleV1> impulses;
 
@@ -72,6 +74,11 @@ public:
     void extended(bool enabled,int maximum=weatherCapacity) {
         limit=enabled ? size_t(std::clamp(maximum,1,weatherCapacity)) : size_t(FPP_MAX_WEATHER_V1);
         if(live.size()>limit) live.resize(limit);
+    }
+    // Synchronous, simulation-thread read. Renderers must own the rows they publish.
+    template<class Visit>
+    void forEachParticle(Visit&& visit) const {
+        for(auto const& particle:live)visit(particle.data,particle.seed,particle.order);
     }
     void snapshot(std::vector<FppPrecipitationV1>& items,std::vector<uint32_t>& seeds) const {
         items.resize(live.size());
@@ -100,7 +107,7 @@ public:
                      (rain?config.particleRainOpacity:config.particleSnowOpacity));
         auto const color=alpha<<24 | shade<<16 | shade<<8 | shade;
         Vector const q{p.x+v.x,p.y+v.y,p.z+v.z};
-        live.push_back({{q.x,q.y,q.z,p.x,p.y,p.z,rain?0.23f:0.14f,color,uint32_t(kind),0},v,p,life,++serial*2654435761u});
+        live.push_back({{q.x,q.y,q.z,p.x,p.y,p.z,rain?0.23f:0.14f,color,uint32_t(kind),0},v,p,life,++serial*2654435761u,++order});
         if(birth) *birth={live.back().data,v,life};
         return true;
     }

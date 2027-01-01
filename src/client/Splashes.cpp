@@ -165,8 +165,6 @@ debris::mining::Observer::Stats miningTotals{};
 uint64_t blastCount{},blastBodies{};
 bool blocksActive{},weatherRenderer{};
 SprintStats sprintStats;
-std::vector<FppPrecipitationV1> weatherItems;
-std::vector<uint32_t> weatherSeeds;
 uint64_t weatherTicks{},weatherMicros{},peakWeatherMicros{};
 int weatherPeak{};
 struct DebrisTotals {uint64_t ticks{},steps{},spawned{},wet{},sleeping{},contacts{},waves{},currents{};};
@@ -384,21 +382,31 @@ void pausedWeather(LocalPlayer& viewer,PlaybackState const& state,
     auto const id=reinterpret_cast<uintptr_t>(&dim);
     auto& level=viewer.getLevel();
     auto const key=reinterpret_cast<uintptr_t>(&level);
+    if(!dim.mWeather.get() || !(float(dim.mWeather.get()->mRainLevel)>0.f) ||
+       state.currentTick<0 || controls::paused()) {
+        updatePrecipitationGate(nullptr,false);
+        weather_particles::clear();
+        return;
+    }
+    auto* actor=cameraActor(level);
+    if(!actor || &actor->getDimension()!=&dim)actor=&viewer;
+    bool const detached=replay::useDrawnView(state);
+    auto const eye=drawn && detached ? Vector{drawn->x,drawn->y,drawn->z} : vector(actor->getEyePos());
     auto const old=weather_particles::detail::latest.load();
     if(old && old->level==key && !old->rows.empty() && !old->resource.expired() &&
        old->sample && old->sample->fraction(state,0.f)) {
-        updatePrecipitationGate(&dim,true);
-        return;
+        // The first rendered camera may arrive one client tick after a seek.
+        // Never keep the observer's shower when the editor moves away.
+        if((detached && !drawn) || rainHistory.covers(id,old->sample->tick,eye)) {
+            updatePrecipitationGate(&dim,true);
+            return;
+        }
+        rainHistory.leave(weatherScene);
+        weather_particles::clear();
     }
     updatePrecipitationGate(nullptr,false);
-    if(!dim.mWeather.get() || !(float(dim.mWeather.get()->mRainLevel)>0.f) ||
-       state.currentTick<0 || controls::paused())return;
-    auto* actor=cameraActor(level);
-    if(!actor || &actor->getDimension()!=&dim)return;
-    auto eye=vector(actor->getEyePos());
-    if(drawn && replay::useDrawnView(state))eye={drawn->x,drawn->y,drawn->z};
     bool needsModel=false;
-    if(!weather_particles::publish(viewer,{},{},state,needsModel))return;
+    if(!weather_particles::publish(viewer,nullptr,state,needsModel))return;
     if(!rainHistory.restore(weatherScene,id,state.currentTick,eye)) {
         weatherScene.clearParticles();
         weatherScene.begin(id);
@@ -408,9 +416,8 @@ void pausedWeather(LocalPlayer& viewer,PlaybackState const& state,
         updateWeatherEffects(level,*actor,eye,settings,weatherBudget,weatherScene,field,
             replay::weatherSource(state,unit),true,tick,replay::weatherSource<true>(state,unit),true);
     }
-    weatherScene.snapshot(weatherItems,weatherSeeds);
-    if(weatherItems.empty()){weather_particles::clear();return;}
-    if(weather_particles::publish(viewer,weatherItems,weatherSeeds,state,needsModel)) {
+    if(!weatherScene.liveCount()){weather_particles::clear();return;}
+    if(weather_particles::publish(viewer,&weatherScene,state,needsModel)) {
         rainHistory.mark(id,state.currentTick,eye);
         updatePrecipitationGate(&dim,true);
         publishSurface(weatherScene);
@@ -597,7 +604,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         bool const batch=local && (weatherScene.liveCount() || (dimensionHere && dimensionHere->mWeather.get() &&
             float(dimensionHere->mWeather.get()->mRainLevel)>0.f)) && &local->getLevel()==&level && &local->getDimension()==dimensionHere &&
             (weather_particles::levelKey()==reinterpret_cast<uintptr_t>(&level) ||
-             weather_particles::publish(*local,{},{},state,needsWeatherModel));
+             weather_particles::publish(*local,nullptr,state,needsWeatherModel));
         weatherScene.extended(batch,settings.performanceLimits.weatherParticles);
         auto start=std::chrono::steady_clock::now();
         if(step.replay) weatherScene.beginReplayBirths(replay::weatherSeed(windTick));
@@ -605,10 +612,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
                              replay::weatherSource(state,unit),batch,windTick,replay::weatherSource<true>(state,unit));
         weatherReady=weatherScene.liveCount()>0;
         if(batch && weatherReady) {
-            weatherScene.snapshot(weatherItems,weatherSeeds);
-            weatherReady=!weatherItems.empty() &&
-                weather_particles::publish(*local,weatherItems,weatherSeeds,state,needsWeatherModel);
-            if(weatherItems.empty())weather_particles::clear();
+            weatherReady=weather_particles::publish(*local,&weatherScene,state,needsWeatherModel);
             if(step.replay && weatherReady && !(state.flags&PLAYBACK_STATE_EXPORTING))
                 rainHistory.mark(reinterpret_cast<uintptr_t>(dimensionHere),state.currentTick,viewEye);
             auto const micros=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(

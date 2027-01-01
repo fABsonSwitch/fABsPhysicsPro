@@ -21,6 +21,7 @@ class RainHistory {
     unsigned next{};
 public:
     void mark(uintptr_t id,int64_t tick,Vector eye) {current={id,tick,eye};}
+    bool covers(uintptr_t id,int64_t tick,Vector eye) const {return current.matches(id,tick,eye);}
     void leave(WeatherScene& live) {
         if(current.dimension && current.tick>=0 && live.liveCount()) {
             entries[next]={current,std::move(live)};

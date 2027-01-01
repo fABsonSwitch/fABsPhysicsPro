@@ -107,13 +107,20 @@ int main() {
             assert(scene.launch(Precipitation::Rain,camera,{0,-1,0},SurfaceConfig{},live));
             scene.entry(camera,1.,1.f);
             saved.mark(11,tick,camera);
+            assert(saved.covers(11,tick,camera));
+            assert(saved.covers(11,tick,{662.1,68.,-3551.5}));
+            assert(!saved.covers(11,tick,{630.,68.,-3551.5}));
+            assert(!saved.covers(11,tick+1,camera));
+            assert(!saved.covers(12,tick,camera));
             saved.leave(scene);
+            assert(!saved.covers(11,tick,camera));
             scene={};
         }
         assert(!saved.restore(scene,12,79,camera));
         assert(!saved.restore(scene,11,78,camera));
         assert(!saved.restore(scene,11,79,{630.,68.,-3551.5}));
         assert(saved.restore(scene,11,79,camera));
+        assert(saved.covers(11,79,camera));
         assert(scene.liveCount()==1 && scene.ripples().empty());
         std::vector<FppPrecipitationV1> particles;
         std::vector<uint32_t> seeds;
