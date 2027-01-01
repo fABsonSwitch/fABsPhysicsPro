@@ -6,17 +6,17 @@ A physics mod for Minecraft Bedrock on Windows. Break a block into tumbling frag
 
 [Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/fABsPhysicsPro-1.0.1-beta.3-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/fABsPhysicsPro-1.0.1-beta.3-server-windows-x64.zip) · [Release notes and checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/latest)
 
-**Newest preview v1.0.2-beta.1** · LeviLamina 26.60.14 · Windows x64
+**Newest preview v1.0.2-beta.2** · LeviLamina 26.60.14 · Windows x64
 
-[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.2-beta.1/fABsPhysicsPro-1.0.2-beta.1-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.2-beta.1/fABsPhysicsPro-1.0.2-beta.1-server-windows-x64.zip) · [Preview notes](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v1.0.2-beta.1) · [Checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.2-beta.1/SHA256SUMS-Physics-Pro.txt)
+[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.2-beta.2/fABsPhysicsPro-1.0.2-beta.2-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.2-beta.2/fABsPhysicsPro-1.0.2-beta.2-server-windows-x64.zip) · [Preview notes](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v1.0.2-beta.2) · [Checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.2-beta.2/SHA256SUMS-Physics-Pro.txt)
 
-The preview improves cape attachment over chest armour, keeps printed details together as the fabric moves and adjusts brightness at night. The cloth simulation uses less CPU time. Account capes, sustained sprinting and remote players still need testing.
+The preview keeps precipitation near the replay camera after a paused seek and restores the wave timing when you rewind. Rain now skips offscreen geometry and reuses unchanged particle rotations. It also includes the previous preview’s cape attachment, lighting and cloth performance fixes.
 
 Both DLLs are unsigned and may be blocked by Windows policy. Back up worlds before testing. Two-player synchronisation, PvP and replay exports still need verification. Performance varies with resolution, shaders and scene complexity.
 
 ## Shader downloads
 
-**Upgrading?** The preview uses the same eight shader ZIPs as v1.0.1. Keep your existing v1.0.1 shaders and configuration files. If you built a private water library, rebuild it from the matching [preview source](https://github.com/fABsonSwitch/fABsPhysicsPro/tree/v1.0.2-beta.1). In ModMenuBE, use **Ocean → Rain splash limit** to adjust the default of 10 impacts per tick.
+**Upgrading?** The preview uses the same eight shader ZIPs as v1.0.1. Keep your existing v1.0.1 shaders and configuration files. If you built a private water library, rebuild it from the matching [preview source](https://github.com/fABsonSwitch/fABsPhysicsPro/tree/v1.0.2-beta.2). In ModMenuBE, use **Ocean → Rain splash limit** to adjust the default of 10 impacts per tick.
 
 Choose one ZIP for **3LR distant terrain and Physics Pro Advanced water**.
 
