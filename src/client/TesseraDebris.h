@@ -9,7 +9,7 @@
 #include <atomic>
 
 namespace physics_pro::debris::pack {
-inline std::atomic_uint64_t queries{}, replacements{}, unmapped{};
+inline std::atomic_uint64_t queries{}, replacements{}, unmapped{}, retries{}, recovered{};
 
 inline std::string stateJson(Block const& block) {
     auto const& tag=block.mSerializationId.get();
@@ -55,11 +55,13 @@ public:
     Materials(Materials const&)=delete;
     Materials& operator=(Materials const&)=delete;
 
-    bool resolve(Block const& block,std::string const& name,draw::Skin& skin) const {
+    bool resolve(Block const& block,std::string const& name,draw::Skin& skin,PendingFaces& pending) const {
         if(!faces)return false;
         auto states=stateJson(block);
         if(states=="null")return false;
         ++queries;
+        bool const retry=pending.mask!=0;
+        if(retry)++retries;
         std::array<Face,6> entries{};
         auto count=faces(name.c_str(),states.c_str(),entries.data(),6);
         if(count==0 && geometry) {
@@ -77,14 +79,13 @@ public:
                uv._u1==missing._u1 && uv._v1==missing._v1)return {};
             return {{uv._u0,uv._v0},{uv._u1,uv._v1},0};
         };
-        unsigned hits=0;
-        for(int i=0;i<count;++i) {
-            if(!entries[i].texture[0])continue;
-            if(apply(skin,entries[i],lookup))++hits;
-            else ++unmapped;
+        auto result=applyFaces(skin,entries.data(),count,pending,lookup);
+        if(result.missing)unmapped+=result.missing;
+        if(result.mapped){
+            replacements+=result.mapped;
+            if(retry)recovered+=result.mapped;
         }
-        replacements+=hits;
-        return hits!=0;
+        return result.mapped!=0;
     }
 };
 }

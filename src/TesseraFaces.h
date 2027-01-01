@@ -45,6 +45,42 @@ bool apply(draw::Skin& skin,Face const& f,Lookup&& lookup) {
     return true;
 }
 
+// One state per cached source block, shared by all its live fragments.
+// A declared texture can become available after the first atlas query.
+struct PendingFaces {
+    uint8_t mask{}, delay{}, wait{};
+    bool due() noexcept {
+        if(!mask)return false;
+        if(wait){--wait;return false;}
+        delay=delay<16?uint8_t(delay?delay*2:2):16;
+        wait=uint8_t(delay-1);
+        return true;
+    }
+};
+struct FaceResult { unsigned mapped{},missing{}; };
+template<class Lookup>
+FaceResult applyFaces(draw::Skin& skin,Face const* entries,int count,PendingFaces& pending,Lookup&& lookup) {
+    FaceResult result{};
+    if(!entries || count<1 || count>6)return result;
+    auto const retry=pending.mask;
+    for(int i=0;i<count;++i) {
+        auto const& f=entries[i];
+        if(!f.texture[0])continue;
+        if(f.face>=6){++result.missing;continue;}
+        auto bit=uint8_t(1u<<f.face);
+        if(retry && !(retry&bit))continue;
+        if(apply(skin,f,lookup)){
+            pending.mask&=uint8_t(~bit);
+            ++result.mapped;
+        }else{
+            pending.mask|=bit;
+            ++result.missing;
+        }
+    }
+    if(!pending.mask)pending={};
+    return result;
+}
+
 // A fragment has six projections. For multipart models use the largest
 // textured quad along each normal, leaving unmatched sides untouched.
 inline void project(Quad const* quads,int count,std::array<Face,6>& faces) {

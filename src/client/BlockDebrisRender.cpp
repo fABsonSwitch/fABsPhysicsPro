@@ -80,6 +80,7 @@ struct Key {
     unsigned tint{};
     SourceState source{};
     bool resolved{};
+    pack::PendingFaces pending{};
 };
 struct Frame {
     pack::Epoch packEpoch{};
@@ -239,13 +240,17 @@ bool definitionSkin(Level& level,Block const& original,Key const& key,draw::Skin
     for(auto& t:skin.tiles)if(!t.valid())t=fallback;
     return std::all_of(skin.tiles.begin(),skin.tiles.end(),[](auto const& t){return t.valid();});
 }
-draw::Skin resolveSkin(Key& key,Level& level,pack::Materials const& packs) {
-    draw::Skin skin{};
-    if(key.name.empty() || key.data>65535) return {};
+auto sourceBlock(Key const& key) {
     auto ref=key.source.captured ? Block::tryGetFromRegistry(key.source.runtime) :
         Block::tryGetFromRegistry(HashedString(key.name),ushort(key.data));
     if(key.source.captured && (!ref || ref->getTypeName()!=key.name || ref->getData()!=key.data))
         ref=Block::tryGetFromRegistry(HashedString(key.name),ushort(key.data));
+    return ref;
+}
+draw::Skin resolveSkin(Key& key,Level& level,pack::Materials const& packs) {
+    draw::Skin skin{};
+    if(key.name.empty() || key.data>65535) return {};
+    auto ref=sourceBlock(key);
     if(!ref || ref->isAir() || ref->getTypeName()!=key.name) return {};
     auto graphics=BlockGraphics::getForBlock(*ref);
     if(!graphics) return {};
@@ -306,7 +311,7 @@ draw::Skin resolveSkin(Key& key,Level& level,pack::Materials const& packs) {
     key.tint=unsigned(type.mTintMethod);
     // Untinted faces (TintMethod::None) retain the source atlas RGB.
     skin.tint=draw::tintColor(key.tint!=0 && !key.white,tint);
-    bool const overridden=packs.resolve(*ref,key.name,skin);
+    bool const overridden=packs.resolve(*ref,key.name,skin,key.pending);
     key.resolved=!custom || captured || overridden;
     return skin;
 }
@@ -635,7 +640,8 @@ std::string renderDiagnostics() {
        <<" guiHeld="<<stalls.menu<<" stale="<<stalls.stale<<" streak="<<stalls.longest<<" oldestMs="<<stalls.oldest<<']';
     stalls={};rawMotion={};motion={};
     out<<" [tessera queried="<<pack::queries.load()<<" faces="<<pack::replacements.load()
-       <<" unmapped="<<pack::unmapped.load()<<"] [packMaterial resolved="<<customResolved.load()
+       <<" unmapped="<<pack::unmapped.load()<<" retries="<<pack::retries.load()
+       <<" recovered="<<pack::recovered.load()<<"] [packMaterial resolved="<<customResolved.load()
        <<" fallback="<<customFallback.load()<<" conditions="<<evaluations.load()
        <<" matched="<<permuted.load()<<" reused="<<reused.load()<<"] [spriteStatus";
     for(auto n:spriteResults) out<<' '<<n;
@@ -741,6 +747,12 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
                prior->white==white && prior->name==b.name) {
                 keys.back()=*prior;
                 frame->skins.push_back(old->skins[last->skin]);
+                auto& key=keys.back();
+                if(key.pending.due()){
+                    auto ref=sourceBlock(key);
+                    if(ref && !ref->isAir() && ref->getTypeName()==key.name)
+                        packs.resolve(*ref,key.name,frame->skins.back(),key.pending);
+                }
                 ++reused;
             } else frame->skins.push_back(resolveSkin(keys.back(),player.getLevel(),packs));
             if(rules) animations.push_back(rules->animation(b.name));
