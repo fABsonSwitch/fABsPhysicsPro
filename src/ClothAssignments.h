@@ -250,7 +250,7 @@ public:
         Visibility range;
         range.range=visible.range;
         range.skinCape=true;
-        bool const near=route(range,camera,position)==Route::DynamicCape;
+        bool const withinRange=route(range,camera,position)==Route::DynamicCape;
         std::optional<Layer> wings;
         if(slots) for(auto const& [part,names]:*slots) for(auto const& name:names) {
             auto piece=catalog.find(name);
@@ -264,12 +264,12 @@ public:
             if(r.category=="Back") visible.assignedBack=true;
             if(r.category=="Elytra") {
                 visible.assignedElytra=true;
-                if(!wings) wings=Layer{"body",name,r.dynamic && near};
+                if(!wings) wings=Layer{"body",name,r.dynamic && withinRange};
                 continue;
             }
             if(covered || (part=="body" && visible.hasElytra)) continue;
             for(auto const& hidden:r.hideParts) include(out.hideParts,hidden);
-            out.layers.push_back({part,name,r.dynamic && near});
+            out.layers.push_back({part,name,r.dynamic && withinRange});
         }
         if(actor.type=="minecraft:player") out.cape=route(visible,camera,position);
         if(wings && out.cape==Route::AssignedElytra) out.layers.insert(out.layers.begin(),*wings);

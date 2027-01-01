@@ -37,7 +37,7 @@ void checkCards() {
     q::Draft blocks;
     assert(blocks.choose(q::Topic::Blocks,4));
     assert(q::review(blocks,fields,0).values=="Fractured -> Crumbled");
-    assert(q::review(blocks,fields,1).values=="1.25 -> 4");
+    assert(q::review(blocks,fields,1).values=="1.25 -> 0.9");
     assert(q::review(blocks,fields,2).field==kind);
     fields[kind].value=4;
     assert(q::review(blocks,fields,0).setting.starts_with("1/1 "));

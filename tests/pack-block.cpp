@@ -63,6 +63,12 @@ int main() {
         auto const twin=rod(s,{7,3,4});
         auto const a=p::model(s.mesh(),std::array{low},{4,3,4}),b=p::model(s.mesh(),std::array{high},{4,4,4});
         CHECK(rodShape(a) && rodShape(b));
+        physics_pro::debris::draw::Skin captured{};
+        CHECK(!p::skinFromFaces({},captured));
+        CHECK(a && p::skinFromFaces(*a,captured) && captured.valid());
+        for(auto const& tile:captured.tiles)CHECK(tile.lo.u==emerald.x);
+        CHECK(b && p::skinFromFaces(*b,captured) && captured.valid());
+        for(auto const& tile:captured.tiles)CHECK(tile.lo.u==gold.x);
         // Each keeps its own texture although two faces coincide.
         if(a && b) for(int i=0;i<6;++i) CHECK(a->quads[i].lo.u==emerald.x && b->quads[i].lo.u==gold.x);
         CHECK(rodShape(p::model(s.mesh(),std::array{twin},{7,3,4})));
@@ -77,6 +83,8 @@ int main() {
         auto const cut=rod(culled,{1,1,1},emerald,4);
         auto const five=p::model(culled.mesh(),std::array{cut},{1,1,1});
         CHECK(five && five->quads.size()==5);
+        CHECK(five && p::skinFromFaces(*five,captured) && captured.valid());
+        for(auto const& tile:captured.tiles)CHECK(tile.lo.u==emerald.x);
         // Turned box, and a flat cross whose edges have no area.
         Section other;other.base=base;other.winding=winding;other.indexed=indexed;
         auto turned=glm::translate(glm::mat4(1),{8.5f,8,8.5f});

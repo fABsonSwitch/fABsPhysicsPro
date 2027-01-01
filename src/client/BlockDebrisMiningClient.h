@@ -77,7 +77,7 @@ public:
     }
     // Call after Client::tick and before publishRender. Pass a null World for
     // observation only. Drain and disconnect on world exit and before unload.
-    Stats tick(LocalPlayer& player,RuleBook const& rules,World* world=nullptr,Timing timing={}) {
+    Stats tick(LocalPlayer& player,RuleBook const& rules,World* world=nullptr,Timing timing=crackTiming) {
         auto& level=player.getLevel();
         if(!level.isClientSide()) {reset();return {};}
         auto& dim=player.getDimension();
@@ -113,7 +113,8 @@ public:
             if(!graphics || graphics->mBlockShape==BlockShape::Invisible || graphics->mTextureItems->empty()) continue;
             AABB local;
             auto const bounds=native::bounds(block.getBlockType().getVisualShape(block,local));
-            Break const tile{p,block.getTypeName(),bounds,{},block.getData()};
+            Break tile{p,block.getTypeName(),bounds,{},block.getData()};
+            tile.origin={pos.x,pos.y,pos.z,block.mNetworkId,block.mHasRuntimeId};
             auto body=crack(tile,hit.face,eye,rules,rng,timing);
             if(!body) continue;
             ++stats.valid;

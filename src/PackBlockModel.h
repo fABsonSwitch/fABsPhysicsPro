@@ -14,6 +14,27 @@
 // whose corners and winding match a side of those boxes is taken, so the
 // moving model is the mapped geometry itself and never a neighbour's face.
 namespace physics_pro::vegetation::pack {
+// A broken block is no longer in the terrain when debris is drawn. Copy
+// only atlas coordinates from the source mesh, never any renderer objects.
+inline bool skinFromFaces(vegetation::Mesh const& mesh,debris::draw::Skin& skin) {
+    std::array<double,6> area{};
+    double largest=0;
+    debris::draw::Tile fallback{};
+    for(auto const& q:mesh.quads) {
+        // Mirrored UVs reverse the sprite normal without changing the
+        // physical face. Orient it away from the model centre.
+        auto const face=debris::draw::face(q.normal.dot(q.center-mesh.center)<0?q.normal*(-1.):q.normal);
+        auto const a=q.halfHeight*q.halfWidth;
+        debris::draw::Tile tile{q.lo,q.hi,0};
+        if(!tile.valid() || !(a>area[face]))continue;
+        area[face]=a;
+        skin.tiles[face]=tile;
+        if(a>largest){largest=a;fallback=tile;}
+    }
+    if(!largest)return false;
+    for(unsigned i=0;i<6;++i) if(!area[i])skin.tiles[i]=fallback;
+    return true;
+}
 struct Box {
     glm::mat4 matrix{1.f}; // unit cube to section
     unsigned faces{};      // number of visible faces

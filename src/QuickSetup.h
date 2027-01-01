@@ -1,5 +1,6 @@
 #pragma once
 #include "PhysicsMenuApi.h"
+#include "BreakDefaults.h"
 #include <array>
 #include <optional>
 
@@ -79,9 +80,9 @@ bool plan(Fields const& fields,Topic topic,int64_t choice,Preview& changes) {
     case Topic::Blocks: {
         constexpr double codes[]{0,3,1,2,4,0};
         ok=set("block-debris.json","/client/blockSettings/Physics Type",codes[choice]) &&
-           set("block-debris.json","/client/blockSettings/Lifetime",4) &&
-           set("block-debris.json","/client/blockSettings/Lifetime Variance",3) &&
-           set("block-debris.json","/client/blockSettings/Scale",1);
+           set("block-debris.json","/client/blockSettings/Lifetime",debris::compact::lifetime) &&
+           set("block-debris.json","/client/blockSettings/Lifetime Variance",debris::compact::variance) &&
+           set("block-debris.json","/client/blockSettings/Scale",debris::compact::scale);
         break;
     }
     case Topic::Weather:

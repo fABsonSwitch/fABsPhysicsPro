@@ -114,7 +114,7 @@ LL_TYPE_INSTANCE_HOOK(VegetationPass,ll::memory::HookPriority::Normal,BlockTesse
     auto const& slot=found->second;
     // A proved hinge can keep its original mesh through either open state.
     // Match only the two exact permutations, never an unrelated replacement.
-    if(slot->covers(state(block))) {++hidden;return true;}
+    if(slot->covers(state(block)) || (slot->kind==Fixture::None && slot->conceals(state(block)))) {++hidden;return true;}
     if(slot->state!=state(block)) return origin(tess,block,pos,cached);
     ++observed;
     if(slot->kind!=Fixture::None) ++fixtureCalls;
@@ -122,8 +122,13 @@ LL_TYPE_INSTANCE_HOOK(VegetationPass,ll::memory::HookPriority::Normal,BlockTesse
     size_t const start=d.mPositions->size(),count=tess.mCount,metadata=tess.mQuadInfoList->size();
     bool const ok=origin(tess,block,pos,cached);
     if(!ok || d.mPositions->size()==start) return ok;
-    if(!layout(tess,start,count,metadata)) {
-        slot->observe(state(block),{});
+    bool const trimmable=layout(tess,start,count,metadata);
+    auto const end=d.mPositions->size();
+    // Auxiliary channels differ between terrain passes. Reading the new
+    // quads needs only position, colour and UV. Never truncate an unfamiliar
+    // layout, and never invalidate a good model on a secondary pass.
+    if(end<start || end-start>maxFaces*4 || (end-start)%4 || d.mTextureUVs[0]->size()!=end ||
+       (!d.mColors->empty() && d.mColors->size()!=end)) {
         ++layouts;
         return ok;
     }
@@ -140,7 +145,7 @@ LL_TYPE_INSTANCE_HOOK(VegetationPass,ll::memory::HookPriority::Normal,BlockTesse
             ++captures;
             if(slot->kind!=Fixture::None) ++fixtureCaptured;
         } else ++unsupported;
-        if(slot->observe(state(block),std::move(mesh))) {
+        if(mesh && slot->observe(state(block),std::move(mesh)) && trimmable) {
             trim(tess,start,metadata);
             ++hidden;
             if(slot->kind!=Fixture::None) ++fixtureHidden;
@@ -272,6 +277,7 @@ struct Candidate {
     CaptureRetry capture;
     std::optional<uint64_t> trial;
     bool needsModel{};
+    double distance{};
     vines::Box box() const {
         Vec high=bottom.position()+Vec{1,1,1};
         high.y=top+1.;
@@ -281,7 +287,7 @@ struct Candidate {
 struct Counters {
     uint64_t ticks{},probes{},selected{},cuts{},rebuilds{},declined{},steps{},wind{},wet{},actorTests{},contacts{},errors{};
     size_t peak{};
-    uint64_t micros{},peakMicros{};
+    uint64_t micros{},peakMicros{},shared{};
     uint64_t chains{},lanterns{},fixtureCuts{},fixtureContacts{},rechecks{};
 } stats;
 struct Motion {
@@ -298,6 +304,8 @@ struct World {
     uint64_t age{};
     std::map<Key,Candidate> candidates;
     std::map<Key,Stem> live;
+    std::vector<Candidate*> sorted;
+    std::vector<Stem*> nearest;
     std::vector<Stem> loose,pending;
     std::set<Key> dirty,restore;
     std::set<std::pair<int,int>> recheck;
@@ -330,6 +338,7 @@ struct World {
     }
     void clear() {
         fixtures.clear(*this);
+        terrainTiles.store({});
         requests.store({});
         latest.store({});
         if(ledger.supported()+ledger.waiting()) captureStates={ledger.supported(),ledger.waiting()};
@@ -339,6 +348,7 @@ struct World {
         auto* owner=client?client->getLocalPlayer():nullptr;
         if(owner && reinterpret_cast<uintptr_t>(&owner->getDimension())==dimension)
             drain(owner->getDimension(),dirty.size()+restore.size());
+        sorted.clear();nearest.clear();
         candidates.clear();live.clear();loose.clear();pending.clear();dirty.clear();restore.clear();recheck.clear();
         level=dimension=age=0;
         discovery={};
@@ -408,8 +418,13 @@ struct World {
             } else {
                 // Keep near discovery responsive even with a 400-block setting.
                 // Reuse the same probe budget for the outer ring.
-                auto const delta=discovery.next(n,width,eye.y,low,high);
-                x+=delta.x;z+=delta.z;center+=delta.y;
+                // Skip out-of-range chunk centres without spending a terrain
+                // probe. Bound retries at the corners of large scan squares.
+                for(int attempt=0;attempt<8;++attempt) {
+                    auto const delta=discovery.next(n,width,eye.y,low,high);
+                    x=eye.x+delta.x;z=eye.z+delta.z;center=eye.y+delta.y;
+                    if(n<32 || vines::inRange(eye,x>>4,z>>4,rules.global())) break;
+                }
             }
             if(!vines::inRange(eye,x>>4,z>>4,rules.global()) || !source.hasChunksAt({x,eye.y,z},0,false)) continue;
             auto get=[&](int y)->Block const& {--fuel;++stats.probes;return source.getBlock({x,y,z});};
@@ -480,7 +495,10 @@ struct World {
                 if(keep && top.y<source.getMaxHeight()-1 && linked(*s.rule,source.getBlock({top.x,top.y+1,top.z})))
                     keep=false;
                 if(keep && !reject && !s.complete()) {
-                    bool const expired=age-s.first>60;
+                    bool const expired=CaptureRetry::expired(age-s.first,[&] {
+                        try {return s.bind();}
+                        catch(std::exception const&) {++stats.errors;return false;}
+                    });
                     if(!s.trial && s.parts.front().slot->kind==Fixture::None &&
                        (expired || candidates[it->first].capture.probe(age,age-s.first))) {
                         for(auto const& piece:s.parts) {
@@ -501,9 +519,13 @@ struct World {
                 if(s.complete()) c.capture={};
                 ++it;
             } else {
-                retire(s);
                 if(reject) {
                     ++stats.declined;
+                    if(measureMotion && stats.declined<=24)
+                        ll::mod::NativeMod::current()->getLogger().info(
+                            "Plant capture {} at {} {} {} missing {} age {} found {} of {}",
+                            s.rule->id,bottom.x,bottom.y,bottom.z,missing,age-s.first,
+                            std::count_if(s.parts.begin(),s.parts.end(),[](auto& p){return bool(p.slot->read());}),s.parts.size());
                     auto& candidate=candidates[it->first];
                     candidate.retry=age+candidate.capture.cooldown(missing);
                 }
@@ -515,29 +537,33 @@ struct World {
                        vines::inRange(eye,bottom.x>>4,bottom.z>>4,rules.global()))
                         recheck.emplace(bottom.x,bottom.z);
                 }
+                retire(s);
                 it=live.erase(it);
             }
         }
     }
     void select(BlockSource& source,Cell eye,Vec pos) {
-        std::vector<Candidate*> sorted;
+        sorted.clear();
+        nearest.clear();
         sorted.reserve(candidates.size());
         for(auto it=candidates.begin();it!=candidates.end();) {
             auto& c=it->second;
             if(age-c.seen>600 || !vines::inRange(eye,c.bottom.x>>4,c.bottom.z>>4,rules.global())) {
                 it=candidates.erase(it);continue;
             }
-            if(age>=c.retry) sorted.push_back(&c);
+            if(age>=c.retry) {
+                c.distance=vines::distanceSquared(pos,c.box());
+                sorted.push_back(&c);
+            }
             ++it;
         }
         db::limitTrials(sorted,ledger,age,[](Candidate const& c){return c.trial;},
             [&](Candidate const& c){return live.contains(key(c.bottom));},
-            [&](Candidate const& c){return vines::distanceSquared(pos,c.box());});
+            [](Candidate const& c){return c.distance;});
         for(auto* c:sorted)c->needsModel=ledger.needsModel(c->trial);
         auto const count=fixtures.choose(*this,sorted,eye,pos,source);
         std::partial_sort(sorted.begin(),sorted.begin()+count,sorted.end(),[&](auto const* a,auto const* b){
-            auto const da=vines::distanceSquared(pos,a->box()),dbb=vines::distanceSquared(pos,b->box());
-            return db::preferBlock(a->needsModel,da,key(a->bottom),b->needsModel,dbb,key(b->bottom));
+            return db::preferBlock(a->needsModel,a->distance,key(a->bottom),b->needsModel,b->distance,key(b->bottom));
         });
         std::set<Key> keep;
         size_t parts=0;
@@ -571,6 +597,7 @@ struct World {
                 live.emplace(k,std::move(s));++stats.selected;
             }
             keep.insert(k);
+            nearest.push_back(&live.at(k));
             parts+=amount;
         }
         for(auto it=live.begin();it!=live.end();) {
@@ -580,6 +607,26 @@ struct World {
         }
         stats.peak=std::max(stats.peak,live.size());
     }
+    void fillPending(Stem& s) {
+        if(s.trial || s.complete() || age-s.first<12 || (age-s.first)%10!=2) return;
+        auto const& id=s.rule->id;
+        if(id!="minecraft:weeping_vines" && id!="minecraft:kelp" && id!="minecraft:twisting_vines")return;
+        auto const pos=s.parts.front().cell;
+        for(auto const* other:nearest) {
+            if(other==&s || other->rule!=s.rule || !other->receipt.confirmed || other->trial)continue;
+            auto const base=other->parts.front().cell;
+            if(std::abs(pos.x-base.x)>4 || std::abs(pos.z-base.z)>4)continue;
+            for(size_t i=0;i<s.parts.size();++i) {
+                auto& piece=s.parts[i];
+                if(piece.slot->read())continue;
+                int const j=piece.cell.y-base.y;
+                if(j<0 || size_t(j)>=other->parts.size() || (i==0)!=(j==0) ||
+                   (i+1==s.parts.size())!=(size_t(j)+1==other->parts.size()))continue;
+                auto const& donor=other->parts[j];
+                if(piece.slot->seed(donor.slot->state,donor.slot->read()))++stats.shared;
+            }
+        }
+    }
     void simulate(Scene& scene,particles::Resource const& resource) {
         auto old=latest.load();
         int const result=old?old->result.load():-1;
@@ -588,7 +635,11 @@ struct World {
         auto targets=std::make_shared<Requests>();
         targets->dimension=dimension;
         size_t faces=0;
-        for(auto& [k,s]:live) {
+        // The render face budget belongs to the closest plants first.
+        // Map nodes are stable until the next tick's updateStems.
+        for(auto* selected:nearest) {
+            auto& s=*selected;
+            fillPending(s);
             for(auto const& piece:s.parts) targets->cells.emplace(key(piece.cell),piece.slot);
             bool ready=false;
             try {ready=s.bind();} catch(std::exception const&) {++stats.errors;}
@@ -623,6 +674,10 @@ struct World {
             if(confirmed && !s.reported) {
                 s.reported=true;
                 ++confirmedTypes[s.rule->id].columns;
+                if(measureMotion && stats.selected<=256) {
+                    auto const p=s.parts.front().cell;
+                    ll::mod::NativeMod::current()->getLogger().info("Plant submitted {} {} {} {} length {} delay {}",s.rule->id,p.x,p.y,p.z,s.parts.size(),age-s.first);
+                }
             }
             for(auto const& piece:s.parts) {
                 if(piece.slot->permit(confirmed?piece.model:Model{})) {
@@ -655,7 +710,12 @@ struct World {
              std::span<Actor* const> actors) {
         auto const here=reinterpret_cast<uintptr_t>(&dim);
         auto const world=reinterpret_cast<uintptr_t>(&player.getLevel());
-        if(here!=dimension || level!=world) {clear();dimension=here;level=world;}
+        if(here!=dimension || level!=world) {
+            clear();dimension=here;level=world;
+            auto tiles=std::make_shared<TerrainTiles>();
+            tiles->dimension=dimension;
+            terrainTiles.store(std::move(tiles));
+        }
         auto const e=player.getEyePos();
         Vec const pos{e.x,e.y,e.z};
         if(!native::position(pos)) {clear();return;}
@@ -737,15 +797,25 @@ bool start(std::filesystem::path const& path) {
     }
 }
 bool active() {return enabled.load();}
+bool terrainSkin(Block const& block,debris::draw::Skin& skin) {
+    auto tiles=terrainTiles.load();
+    if(!tiles)return false;
+    std::lock_guard lock(tiles->guard);
+    auto const found=tiles->byState.find(state(block));
+    if(found==tiles->byState.end())return false;
+    skin.tiles=found->second.tiles;
+    return true;
+}
 // PhysicsUpdater skips ordinary fracture for a linked dynamic block even
 // outside the simulation budget. Never access a live stem from an event.
-bool ownsBreak(Block const& previous,BlockSource const& region,BlockPos const& pos) {
+bool ownsBreak(Block const& previous,BlockSource const& region,BlockPos const& pos,bool& hinged) {
     auto const table=breakRules.load();
+    hinged=table && hardware::client::hingedBreak(*table,previous);
+    if(hinged)return false;
     // A pack block without a captured model has nothing to detach. Leave its
     // break to the ordinary fracture effect.
-    if(!table || (!(linkedBreak(World::lookupState(*table,previous)) && World::safeShape(previous,region,pos) &&
-                    ledger.ownsBreak(previous.getTypeName(),state(previous))) &&
-                  !hardware::client::hingedBreak(*table,previous))) return false;
+    if(!table || !linkedBreak(World::lookupState(*table,previous)) || !World::safeShape(previous,region,pos) ||
+       !ledger.ownsBreak(previous.getTypeName(),state(previous))) return false;
     ++excludedBreaks;
     return true;
 }
@@ -780,6 +850,7 @@ bool stop() {
         log.info("Linked block breaks excluded from fracture {}",excludedBreaks.load());
         if(captureStates.first+captureStates.second)
             log.info("Pack block states with a moving model {} kept vanilla {}",captureStates.first,captureStates.second);
+        if(measureMotion)log.info("Plant models shared {}",stats.shared);
         for(auto const& [id,m]:confirmedTypes) {
             if(measureMotion) log.info("Dynamic block submitted {} columns {} wind {} wet {} actor {} tip {:.5f} anchor {:.5f}",
                 id,m.columns,m.wind,m.wet,m.overlap,std::sqrt(m.tipSq),std::sqrt(m.anchorSq));

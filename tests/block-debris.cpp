@@ -66,6 +66,20 @@ int main() {
     Break e{{0,1,0},"minecraft:stone"};
     auto spawn=[&](Mode mode){e.rule.mode=mode;return w.spawn({&e,1},{});};
     auto ignore=[](Impact){};
+    {
+        World chips;
+        Break door{{9,2,3},"minecraft:wooden_door"};
+        door.hinged=true;
+        door.origin={9,2,3,9876,true};
+        door.model.max.z=.1875;
+        assert(chips.spawn({&door,1},{}).spawned==6);
+        for(auto const& piece:chips.bodies()){
+            assert(piece.origin==door.origin && piece.mode==Mode::Particles);
+            assert(piece.position.z>=3 && piece.position.z<=3.1875);
+        }
+        door.rule.mode=Mode::Off;
+        assert(chips.spawn({&door,1},{}).spawned==0);
+    }
     assert(spawn(Mode::Particles).spawned==64);
     for(auto const& b:w.bodies()) {
         assert(close(b.velocity.sq(),9) && b.velocity.y>=0 && b.uvSize==.25 && b.u<=.75 && b.v<=.75);

@@ -97,17 +97,41 @@ static void discovery() {
                 assert(std::abs(p.x)<=8 && std::abs(p.z)<=8);
                 assert(p.y==(n<28?-25:25));
                 (p.y<0?lower:upper).insert(key(p));
+            } else if(n<40) {
+                assert(std::max(std::abs(p.x),std::abs(p.z))>8);
+                assert(p.y==(n<36?-25:25));
             } else assert(p.y==0);
         }
         assert(probes==1600 && probes<=1800);
     }
     assert(nearCells.size()==289 && lower.size()==289 && upper.size()==289);
     assert(lower.contains({-8,-25,8}) && upper.contains({8,25,-8}));
+    // Within the default range, include a kelp bed below the player and
+    // short vines over a ravine even when neither reaches eye height.
+    Discovery wide;
+    std::set<Key> covered;
+    for(unsigned tick=0;tick<(81*81-17*17)/4;++tick) {
+        for(unsigned n=32;n<40;++n) {
+            auto p=wide.next(n,81,64,-64,320);
+            assert(covered.insert(key(p)).second);
+        }
+    }
+    assert(covered.size()==2*(81*81-17*17));
+    assert(covered.contains({12,-25,-10}) && covered.contains({-14,25,11}));
     assert(scan.next(24,81,-62,-64,320).y==0 && scan.next(28,81,319,-64,320).y==0);
     for(unsigned i=48;i<64;++i) {
         auto p=scan.next(i,817,64,-64,320);
         assert(std::max(std::abs(p.x),std::abs(p.z))>72);
     }
+    // A worker can publish a row after the last normal simulation pass.
+    Slot delayed(456);
+    unsigned attempts=0;
+    auto bind=[&]{++attempts;return bool(delayed.read());};
+    assert(!CaptureRetry::expired(60,bind) && attempts==0);
+    assert(CaptureRetry::expired(61,bind) && attempts==1);
+    delayed.observe(456,capture(crossed()));
+    assert(!CaptureRetry::expired(61,bind) && attempts==2);
+    assert(!delayed.conceals(456)); // still requires a confirmed draw
     // Staggered plants in one section share the same two retry windows.
     for(uint64_t first=0;first<20;++first) {
         CaptureRetry retry;
@@ -236,6 +260,12 @@ int main() {
     setting.type=pp::dynamic_blocks::Type::Door;
     assert(!linkedBreak(&setting));
     Slot door(4,Fixture::None,0,5);
+    Slot plant(4);
+    auto shared=std::make_shared<Mesh const>(*capture(crossed()));
+    assert(!door.seed(4,shared) && !plant.seed(3,shared));
+    assert(plant.seed(4,shared) && plant.read()==shared && !plant.conceals(4));
+    assert(plant.permit(shared) && plant.conceals(4));
+    assert(!plant.seed(4,shared) && plant.retire() && !plant.seed(4,shared));
     assert(!door.covers(5) && door.accepts(5) && !door.accepts(6));
     assert(!door.observe(4,capture(crossed())));
     assert(door.permit(door.read()) && door.covers(5) && door.covers(4) && !door.covers(6));

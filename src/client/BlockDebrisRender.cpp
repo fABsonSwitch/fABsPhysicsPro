@@ -28,6 +28,10 @@
 #include "mc/client/renderer/TessellatorQuadInfo.h"
 #include "mc/client/renderer/actor/ItemRenderer.h"
 #include "mc/client/renderer/block/BlockGraphics.h"
+#include "mc/world/level/block/definition/BlockDefinition.h"
+#include "mc/world/level/block/definition/BlockDefinitionGroup.h"
+#include "mc/world/level/block/components/BlockMaterialInstance.h"
+#include "mc/world/level/block/components/BlockMaterialInstancesDescription.h"
 #include "mc/client/renderer/block/TextureItem.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
 #include "mc/client/renderer/texture/TextureUVCoordinateSet.h"
@@ -49,6 +53,8 @@
 #include "mc/world/level/Level.h"
 #include "mc/world/level/block/Block.h"
 #include "mc/world/level/block/BlockType.h"
+#include "mc/world/level/block/VanillaStates.h"
+#include "mc/world/level/block/states/BlockStateVariant.h"
 #include "mc/world/level/dimension/Dimension.h"
 #include "ReplayView.h"
 #include <atomic>
@@ -61,7 +67,14 @@ namespace physics_pro::debris {
 namespace {
 enum Layer : size_t {Opaque,Cutout,Blend,LayerCount};
 constexpr char const* materials[LayerCount]={"particles_opaque","particles_alpha","particles_blend"};
-struct Key {std::string name;uint32_t data;bool white{};uint32_t color{};unsigned tint{};};
+struct Key {
+    std::string name;
+    uint32_t data;
+    bool white{};
+    uint32_t color{};
+    unsigned tint{};
+    SourceState source{};
+};
 struct Frame {
     uint64_t serial{};
     std::chrono::steady_clock::time_point publishedAt{};
@@ -86,6 +99,7 @@ struct Record {
 };
 std::mutex diagnosticLock;
 std::array<Record,LayerCount> records;
+std::atomic_uint64_t customResolved{},customFallback{};
 constexpr size_t maxInstances=512,maxVertices=49152;
 std::atomic<std::shared_ptr<Frame const>> latest,history;
 // The block pass owns the authoritative atlas and interpolation fraction.
@@ -151,39 +165,116 @@ uint64_t spriteFaces{},spriteBodies{},spriteSkipped{},spriteApprox{},spriteError
 uint64_t spriteTaggedPasses{},spriteTaggedFaces{};
 std::atomic_uint64_t spriteInner{};
 
-draw::Skin resolveSkin(Key& key) {
+// Data-driven full cubes can bypass the custom mesh pipeline entirely.
+// Read their live block definition, never the legacy default dirt slot.
+bool definitionSkin(Level& level,std::string const& name,draw::Skin& skin) {
+    auto const* group=level.getBlockDefinitions();
+    if(!group)return false;
+    auto const& defs=*group->mBlockDefinitions;
+    auto it=defs.find(name);
+    if(it==defs.end() || !it->second)return false;
+    auto const& groupData=*it->second->mBaseComponents;
+    auto const& map=*groupData.mCerealDescriptions->mMap;
+    BlockComponentDescription const* desc=nullptr;
+    for(auto const& [key,c]:map)
+        if(key=="minecraft:material_instances" || key=="material_instances"){desc=c.get();break;}
+    if(!desc)for(auto const& c:*groupData.mDescriptions) {
+        if(!c)continue;
+        auto const& id=c->getName();
+        if(id=="minecraft:material_instances" || id=="material_instances"){desc=c.get();break;}
+    }
+    if(!desc)return false;
+    auto const& instances=static_cast<BlockMaterialInstancesDescription const&>(*desc);
+    auto const& materials=*instances.mMaterials;
+    auto const& aliases=*instances.mMaterialMappings;
+    static constexpr std::array<std::string_view,6> faces{"down","up","north","south","west","east"};
+    draw::Tile fallback{};
+    for(auto const& [id,material]:materials) {
+        auto const& tex=material.mTextureName->mValue;
+        if(tex.empty())continue;
+        auto const tile=BlockGraphics::getTextureUVCoordinateSet(tex,0,0);
+        draw::Tile t{{tile._u0,tile._v0},{tile._u1,tile._v1},0};
+        if(!t.valid())continue;
+        auto const& side=id.getString();
+        if(side=="*" || (materials.size()==1 && aliases.empty()))fallback=t;
+        for(unsigned i=0;i<6;++i)if(side==faces[i])skin.tiles[i]=t;
+        // A face may name a different entry in the material table.
+        for(auto const& [face,target]:aliases) if(target==side) {
+            auto const& from=face.getString();
+            if(from=="*")fallback=t;
+            for(unsigned i=0;i<6;++i)if(from==faces[i])skin.tiles[i]=t;
+        }
+    }
+    for(auto& t:skin.tiles)if(!t.valid())t=fallback;
+    return std::all_of(skin.tiles.begin(),skin.tiles.end(),[](auto const& t){return t.valid();});
+}
+draw::Skin resolveSkin(Key& key,Level& level) {
     draw::Skin skin{};
     if(key.name.empty() || key.data>65535) return {};
-    auto ref=Block::tryGetFromRegistry(HashedString(key.name),ushort(key.data));
-    if(!ref || ref->isAir()) return {};
+    auto ref=key.source.captured ? Block::tryGetFromRegistry(key.source.runtime) :
+        Block::tryGetFromRegistry(HashedString(key.name),ushort(key.data));
+    if(key.source.captured && (!ref || ref->getTypeName()!=key.name || ref->getData()!=key.data))
+        ref=Block::tryGetFromRegistry(HashedString(key.name),ushort(key.data));
+    if(!ref || ref->isAir() || ref->getTypeName()!=key.name) return {};
     auto graphics=BlockGraphics::getForBlock(*ref);
-    if(!graphics || graphics->mTextureItems->empty()) return {};
+    if(!graphics) return {};
+    bool const custom=!key.name.starts_with("minecraft:");
+    bool const captured=custom && (vegetation::terrainSkin(*ref,skin) || definitionSkin(level,key.name,skin));
+    if(custom) {
+        if(captured)++customResolved;
+        else ++customFallback;
+    }
+    if(graphics->mTextureItems->empty() && !captured) return {};
     switch(graphics->mRenderLayer) {
-    case BlockRenderLayer::RenderlayerOpaque:break;
+    case BlockRenderLayer::RenderlayerOpaque:
+    case BlockRenderLayer::RenderlayerSeasonsOpaque:break;
+    case BlockRenderLayer::RenderlayerDoubleSided:
+    case BlockRenderLayer::RenderlayerBlend:
+    case BlockRenderLayer::RenderlayerBlendToOpaque:
+    case BlockRenderLayer::RenderlayerLightSource:
+    case BlockRenderLayer::RenderlayerSeasonsAlphatestToOpaque:
     case BlockRenderLayer::RenderlayerAlphatest:
     case BlockRenderLayer::RenderlayerAlphatestSingleSide:
     case BlockRenderLayer::RenderlayerAlphatestSingleSideToOpaque:
     case BlockRenderLayer::RenderlayerAlphatestToOpaque:skin.alpha=true;break;
-    default:return {};
+    default:
+        if(!custom)return {};
+        skin.alpha=true;
+        break;
     }
     auto const& type=ref->getBlockType();
-    int const variant=type.getVariant(*ref);
-    if(variant<0) return {};
+    int const variant=std::max(0,int(type.getVariant(*ref)));
+    BlockPos const source{key.source.x,key.source.y,key.source.z};
+    bool const door=key.name.ends_with("_door") && !key.name.ends_with("_trap_door");
+    auto upper=door?ref->getState<bool>(VanillaStates::UpperBlockBit()):std::optional<bool>{};
     AABB scratch;
     auto const& box=type.getVisualShape(*ref,scratch);
-    skin.region={{box.min.x,box.min.y,box.min.z},{box.max.x,box.max.y,box.max.z}};
+    if(!upper.has_value())skin.region={{box.min.x,box.min.y,box.min.z},{box.max.x,box.max.y,box.max.z}};
+    if(!skin.region.valid())skin.region=Bounds{};
+    auto const slots=graphics->mTextureItems->size();
+    auto pick=[&](size_t slot,int index,unsigned flip){
+        auto const& tile=key.source.captured ? graphics->getTexture(source,slot,index)
+                                             : graphics->getTexture(slot,index);
+        return draw::Tile{{tile._u0,tile._v0},{tile._u1,tile._v1},flip};
+    };
     for(unsigned char i=0;i<6;++i) {
-        auto const mapped=type.getMappedFace(i,*ref);
-        auto const slot=graphics->mTextureItems->size()==1 ? 0u : unsigned(mapped);
-        if(slot>=graphics->mTextureItems->size()) return {};
-        auto const& tile=graphics->getTexture(slot,variant);
-        skin.tiles[i]={{tile._u0,tile._v0},{tile._u1,tile._v1},unsigned(type.getFaceFlip(i,*ref))};
+        unsigned const mapped=upper.has_value()?draw::textureFace(i,true,*upper):unsigned(type.getMappedFace(i,*ref));
+        auto const slot=mapped<slots?mapped:0u;
+        auto const flip=unsigned(type.getFaceFlip(i,*ref));
+        if(skin.tiles[i].valid()){skin.tiles[i].flip=flip;continue;}
+        if(!slots)return {};
+        auto tile=pick(slot,variant,flip);
+        // A model with a partial material table can still have a valid
+        // face. Never substitute stone or a tile from another block.
+        if(!tile.valid() && variant)tile=pick(slot,0,flip);
+        if(!tile.valid() && slot)tile=pick(0,0,flip);
+        skin.tiles[i]=tile;
     }
     auto const tint=uint32_t(graphics->getColor(int(key.data)));
     key.color=tint;
     key.tint=unsigned(type.mTintMethod);
     // Untinted faces (TintMethod::None) retain the source atlas RGB.
-    if(key.tint!=0 && !key.white) skin.tint={double((tint>>16)&255)/255.,double((tint>>8)&255)/255.,double(tint&255)/255.};
+    skin.tint=draw::tintColor(key.tint!=0 && !key.white,tint);
     return skin;
 }
 
@@ -500,7 +591,8 @@ std::string renderDiagnostics() {
     out<<" [gameplay samples="<<stalls.active<<" held="<<stalls.activeHeld<<" rawHeld="<<stalls.rawActiveHeld
        <<" guiHeld="<<stalls.menu<<" stale="<<stalls.stale<<" streak="<<stalls.longest<<" oldestMs="<<stalls.oldest<<']';
     stalls={};rawMotion={};motion={};
-    out<<" [spriteStatus";
+    out<<" [packMaterial resolved="<<customResolved.load()
+       <<" fallback="<<customFallback.load()<<"] [spriteStatus";
     for(auto n:spriteResults) out<<' '<<n;
     out<<" inner="<<spriteInner.load()<<" player="<<spritePlayer<<" other="<<spriteOther
        <<" bodies="<<spriteBodies<<" faces="<<spriteFaces<<" skipped="<<spriteSkipped
@@ -559,6 +651,10 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
         frame->resources=definition;
     }
     auto& keys=frame->keys;
+    // Index exact source cells once per publish. A blast can span hundreds
+    // of cells with different atlas variants even in a single-material wall.
+    std::array<uint16_t,maxInstances*2> indices{};
+    static_assert((indices.size()&(indices.size()-1))==0 && maxInstances<65535);
     std::vector<Animation> animations;
     auto const eye=player.getEyePos();
     Vec const view=replayEye.value_or(Vec{eye.x,eye.y,eye.z});
@@ -570,25 +666,33 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
         if(!b.shape || !b.position.valid() || (b.position-view).sq()>96.*96. ||
            std::abs(b.position.x)>30000000 || std::abs(b.position.z)>30000000 ||
            b.position.y<blocks.getMinHeight() || b.position.y>=blocks.getMaxHeight()) continue;
-        size_t index=0;
         bool const white=b.transientParticle && !b.sprintParticle && mining::untinted(b.name);
-        while(index<keys.size() && (keys[index].name!=b.name || keys[index].data!=b.data || keys[index].white!=white)) ++index;
+        auto const& o=b.origin;
+        size_t slot=(uint32_t(o.x)*73856093u ^ uint32_t(o.y)*19349663u ^ uint32_t(o.z)*83492791u ^
+                     o.runtime ^ b.data ^ uint32_t(white) ^ (o.captured?0u:std::hash<std::string>{}(b.name)))&(indices.size()-1);
+        while(indices[slot]){
+            auto const& key=keys[indices[slot]-1];
+            if(key.source==o && key.data==b.data && key.white==white && key.name==b.name)break;
+            slot=(slot+1)&(indices.size()-1);
+        }
+        size_t index=indices[slot]?size_t(indices[slot]-1):keys.size();
         if(index==keys.size()) {
-            if(index>=64) {++overflow;continue;}
-            keys.push_back({b.name,b.data,white});
-            frame->skins.push_back(resolveSkin(keys.back()));
+            if(index>=maxInstances){++overflow;continue;}
+            indices[slot]=uint16_t(index+1);
+            keys.push_back({b.name,b.data,white,0,0,b.origin});
+            frame->skins.push_back(resolveSkin(keys.back(),player.getLevel()));
             if(rules) animations.push_back(rules->animation(b.name));
         }
         if(!frame->skins[index].valid()) {++missing;continue;}
         auto const& p=b.position;
         BlockPos const pos{int(std::floor(p.x)),int(std::floor(p.y)),int(std::floor(p.z))};
         if(!blocks.hasChunksAt(pos,0,false)) continue;
-        float const cell=blocks.getBrightness(pos);
+        float const cell=taggedPack?1.f:blocks.getBrightness(pos);
         if(!std::isfinite(cell)) continue;
         // A newly broken opaque cell can still carry its interior light for
         // a tick. Sample the exposed side in the same loaded column.
         float light=cell;
-        if(pos.y+1<blocks.getMaxHeight())
+        if(!taggedPack && pos.y+1<blocks.getMaxHeight())
             light=std::max(light,blocks.getBrightness({pos.x,pos.y+1,pos.z}));
         draw::Instance const* last=nullptr;
         if(old && old->level==frame->level) {
@@ -598,10 +702,10 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
         bool const animated=rules && !b.transientParticle;
         Visual const visual=b.fire.burning()?Visual{b.fire.scale(),1.f}:
             animated?sample(animations[index],float(b.life)):Visual{};
-        frame->instances.push_back(draw::snapshot(b,index,light,last,animated?&visual:nullptr));
-        // Arke applies the light map to ordinary particles in the Nether
-        // and End. Supplying a pre-darkened tint would apply it twice.
-        if(taggedPack && dimension!=0) {
+        frame->instances.push_back(draw::snapshot(b,index,draw::fragmentLight(light),last,animated?&visual:nullptr));
+        // Arke applies the light map after decoding debris, including
+        // Overworld triangles. Keep the albedo independent of night light.
+        if(taggedPack) {
             auto& item=frame->instances.back();
             item.brightness=1.;
             auto const pair=blocks.getBrightnessPair(pos);

@@ -20,9 +20,9 @@ int main() {
         int const sign=i%2==1?1:-1;
         assert(b.position[axis]==tile.block[axis]+(sign>0?tile.model.max[axis]:tile.model.min[axis])+sign*.1f);
         assert(b.velocity[axis]*sign>0 && std::abs(b.velocity.sq()-4.)<.000002);
-        assert(b.size.x>=.04f && b.size.x<=.1f && b.size.y==b.size.x && b.size.z==b.size.x);
+        assert(b.size.x>=.025f && b.size.x<=.055f && b.size.y==b.size.x && b.size.z==b.size.x);
         assert(b.u>=0 && b.u<.75 && b.v>=0 && b.v<.75 && b.uvSize==.25);
-        assert(b.duration>=.5 && b.duration<=3.1 && b.life==b.duration);
+        assert(b.duration>=.5 && b.duration<=.7 && b.life==b.duration);
         assert(b.angular.sq()==0 && b.data==2 && b.name==tile.name);
         assert(world.admitParticle(std::move(b)));
         assert(world.bodies().back().id==i+1);
@@ -59,7 +59,7 @@ int main() {
             assert((b.position-eye-packet.spread).sq()<=.007501);
             assert((b.velocity-Vec{.5,1.,1.5}).sq()==0);
         }
-        assert(b.size.x>=.11f && b.size.x<=.17f);
+        assert(b.size.x>=.04f && b.size.x<=.07f);
         assert(b.angular.x>=0 && b.angular.x<4);
         return true;
     };

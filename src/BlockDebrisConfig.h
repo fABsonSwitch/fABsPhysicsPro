@@ -1,6 +1,7 @@
 #pragma once
 #include "BlockDebrisRules.h"
 #include "BlockDebrisGrabKey.h"
+#include "BreakDefaults.h"
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -25,7 +26,8 @@ inline Json defaults() {
         gravity.insert(gravity.end(),{id,0.,-9.81,0.});
         buoyancy.insert(buoyancy.end(),{id,0.,2.,0.});
     }
-    Json primary={{"Physics Type",0},{"Lifetime",4.},{"Lifetime Variance",3.},{"Scale",1.},{"Animation",-1}};
+    Json primary={{"Physics Type",0},{"Lifetime",compact::lifetime},{"Lifetime Variance",compact::variance},
+                  {"Scale",compact::scale},{"Animation",-1}};
     Json client={{"blockSettings",primary},{"blockPhysicsRange",96.},{"maxPhysicsObjects",10000},
         {"playbackSpeed",1.},{"soundVolume",1.},{"minecraftBlockBreakParticles",false},{"crackPhysicsParticles",true},
         {"serverBlockPhysicsParticles",true},{"customizedGravities",gravity},{"customizedBuoyancies",buoyancy}};
@@ -52,7 +54,7 @@ inline Json defaults() {
     row("minecraft:reverse_portal",16,.8,.1,"minecraft:block.portal.ambient");
     add(6,"splash",0,0,0);
     row("minecraft:splash",16,.7,.1,"minecraft:entity.dolphin.splash");
-    return {{"format",schema},{"aliases",Json::object()},{"client",client},
+    return {{"format",schema},{"fragmentDefaults",2},{"aliases",Json::object()},{"client",client},
             {"input",{{"grabKeyCode",0}}},
             {"blocks",{{"customizedBlocks",Json::array()}}},
             {"animations",{{"customizedAnimations",animations}}}};
@@ -199,6 +201,19 @@ inline RuleBook parse(Json const& data) {
         }
     }
     return book;
+}
+inline bool upgradeUntouched(Json& data) {
+    // Only replace a complete factory profile. Even one change, including
+    // a key binding, animation or custom block, leaves the profile alone.
+    auto factory=defaults();
+    factory.erase("fragmentDefaults");
+    auto& primary=factory["client"]["blockSettings"];
+    primary["Lifetime"]=4.;
+    primary["Lifetime Variance"]=3.;
+    primary["Scale"]=1.;
+    if(data!=factory)return false;
+    data=defaults();
+    return true;
 }
 inline RuleBook load(Path const& path) {return parse(read(path));}
 inline Json fromJava(Path const& directory) {

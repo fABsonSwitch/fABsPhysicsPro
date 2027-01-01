@@ -4,6 +4,7 @@
 namespace physics_pro::debris::mining {
 enum class Face : unsigned {Down,Up,North,South,West,East};
 struct Timing {double lifetime=.1,variance=3.;};
+inline constexpr Timing crackTiming{.5,.2};
 struct Packet {
     Vec position,spread,maxSpeed;
     int count{};
@@ -30,6 +31,7 @@ inline std::optional<Body> chip(Break const& tile,Vec position,float side,Random
        !std::isfinite(timing.variance) || timing.lifetime<0 || timing.variance<0) return {};
     Body b{};
     b.name=tile.name;b.data=tile.data;
+    b.origin=tile.origin;
     b.mode=Mode::Particles;
     b.position=b.previous=position;
     b.size={side,side,side};
@@ -44,7 +46,7 @@ inline std::optional<Body> chip(Break const& tile,Vec position,float side,Random
 }
 
 inline std::optional<Body> crack(Break const& tile,Face face,Vec eye,RuleBook const& rules,
-                                  Random& rng,Timing timing={}) {
+                                  Random& rng,Timing timing=crackTiming) {
     if(!rules.settings.enabled || !rules.cracks || unsigned(face)>5 || !tile.model.valid() ||
        !visible(eye,tile.block,rules.settings.range)) return {};
     constexpr int axes[]{1,1,2,2,0,0};
@@ -56,7 +58,7 @@ inline std::optional<Body> crack(Break const& tile,Face face,Vec eye,RuleBook co
     for(int i=0;i<3;++i)
         p[i]=tile.block[i]+rng.unit()*(span[i]-2.f*gap)+gap+tile.model.min[i];
     p[axis]=high?tile.block[axis]+tile.model.max[axis]+gap:tile.block[axis]+tile.model.min[axis]-gap;
-    auto const side=float(rng.unit())*.06f+.04f;
+    auto const side=float(rng.unit())*.03f+.025f;
     auto b=chip(tile,p,side,rng,timing);
     if(!b) return {};
     Vec direction;
@@ -75,7 +77,7 @@ inline std::optional<Body> crack(Break const& tile,Face face,Vec eye,RuleBook co
 // to share that layout. Return the number accepted by the caller.
 template<class Gaussian,class Accept>
 size_t server(Break const& tile,Packet const& packet,Vec eye,RuleBook const& rules,Random& rng,
-              size_t budget,Gaussian&& gaussian,Accept&& accept,Timing timing={}) {
+              size_t budget,Gaussian&& gaussian,Accept&& accept,Timing timing=crackTiming) {
     if(!rules.settings.enabled || !rules.serverParticles || packet.count<0 ||
        !visible(eye,packet.position,rules.settings.range) ||
        !packet.spread.valid() || !packet.maxSpeed.valid()) return 0;
@@ -95,7 +97,7 @@ size_t server(Break const& tile,Packet const& packet,Vec eye,RuleBook const& rul
             v[i]=speed*2.f;
         }
         if(!v.valid()) break;
-        auto side=float(rng.unit())*.06f+.11f;
+        auto side=float(rng.unit())*.03f+.04f;
         auto b=chip(tile,p,side,rng,timing);
         if(!b) break;
         b->velocity=v;

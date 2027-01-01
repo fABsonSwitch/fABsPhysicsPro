@@ -73,6 +73,8 @@ int main() {
     constexpr double t=.37;
     for(auto const& piece:world.bodies()) {
         auto b=draw::snapshot(piece,0,.83);
+        b.sky=3;
+        b.blockLight=11;
         b.size={1,.83,.54};
         b.q.advance({0,2,4},.25);
         b.scale=.87;
@@ -91,6 +93,7 @@ int main() {
     }
     for(auto const& s:build.faces) {
         assert(valid(s) && s.marker[0]==247);
+        assert(s.sky==3 && s.blockLight==11);
         auto const base=triangles::decode(float(s.lo.u),float(s.lo.v),s.marker);
         assert(base && std::abs(base->light-s.color.x)<=.5/15 && std::abs(base->alpha-s.alpha)<=.5/7);
         for(double coord:{s.lo.u,s.lo.v,s.hi.u,s.hi.v})

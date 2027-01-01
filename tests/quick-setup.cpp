@@ -57,9 +57,9 @@ void presets() {
     fields[liquid].visible=true;
     assert(d.confirm(fields,count) && d.finishPending && changes);
     assert(read("block-debris.json","/client/blockSettings/Physics Type")==5);
-    assert(read("block-debris.json","/client/blockSettings/Lifetime")==4);
-    assert(read("block-debris.json","/client/blockSettings/Lifetime Variance")==3);
-    assert(read("block-debris.json","/client/blockSettings/Scale")==1);
+    assert(read("block-debris.json","/client/blockSettings/Lifetime")==.9);
+    assert(read("block-debris.json","/client/blockSettings/Lifetime Variance")==.3);
+    assert(read("block-debris.json","/client/blockSettings/Scale")==.2);
     assert(read("mobs.json","/ragdolls")==1 && read("mob-rules.json","/client/mobSettings/Physics Type")==0);
     assert(read("mob-rules.json","/client/mobSettings/Lifetime Variance")==3);
     assert(read("weather.json","/weatherParticles")==1 && read("weather.json","/windPhysics")==1);

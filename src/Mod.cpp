@@ -15,6 +15,7 @@ namespace physics_pro::dropped {bool start();bool stop();}
 #include "client/PhysicsMenu.h"
 #include "client/BlockDebrisRender.h"
 #include "BlockDebrisConfig.h"
+#include "PhysicsMenuStore.h"
 #include "client/CameraWater.h"
 #include "client/BoatRender.h"
 #include "ll/api/Config.h"
@@ -194,6 +195,18 @@ public:
                 return false;
             }
             auto const blockFile=mod.getConfigDir() / debris::config::nativeName;
+            if(std::filesystem::exists(blockFile)) {
+                try {
+                    auto const bytes=menu::contents(blockFile);
+                    auto data=menu::Json::parse(bytes);
+                    if(debris::config::upgradeUntouched(data)){
+                        menu::replaceFile(blockFile,bytes,data.dump(2)+"\n");
+                        mod.getLogger().info("Applied compact block fragments to an unchanged default profile");
+                    }
+                } catch(std::exception const& e) {
+                    mod.getLogger().warn("Retaining existing debris profile. {}",e.what());
+                }
+            }
             blocks=std::make_shared<debris::RuleBook>(debris::config::loadOrCreate(blockFile));
             mod.getLogger().info("Block rules {} animations {} aliases {}",blocks->blocks.size(),
                                  blocks->animations.size(),blocks->aliases.size());

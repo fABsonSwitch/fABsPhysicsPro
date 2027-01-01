@@ -100,6 +100,8 @@ inline bool append(std::vector<Sprite>& out,draw::Instance const& b,draw::Skin c
             Vec const r=across.unit(),up=down.unit()*(-1.),normal=r.cross(up).unit();
             Sprite row{origin+(v[x]+v[y])*.5,r,up,normal,albedo*directional(normal,nether),
                 std::sqrt(across.sq())*.5,std::sqrt(down.sq())*.5,b.opacity(t),{},{}};
+            row.sky=b.sky;
+            row.blockLight=b.blockLight;
             if(!valid(row) || !encode(footUV,uv(p[x]),uv(p[y]),row,skin.tiles[side])) return false;
             out.push_back(row);
             return true;

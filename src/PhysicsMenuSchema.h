@@ -1,5 +1,6 @@
 #pragma once
 #include "Performance.h"
+#include "BreakDefaults.h"
 #include "LiquidBudget.h"
 #include <array>
 #include <cmath>
@@ -92,9 +93,9 @@ inline constexpr Option options[]={
         choice("Fractured\0Blocky\0Particles\0Off\0Crumbled\0",4,0,4),"Individual block rules can override this choice."},
     {"Blocks","block-debris.json","/client/blockPhysicsRange","Activation range (blocks)",blockRange,
         "Zero stops new breaks. At 320 and above the range is unlimited."},
-    {"Blocks","block-debris.json","/client/blockSettings/Lifetime","Lifetime (s)",lifetime},
-    {"Blocks","block-debris.json","/client/blockSettings/Lifetime Variance","Lifetime variance (s)",variance},
-    {"Blocks","block-debris.json","/client/blockSettings/Scale","Fragment scale",slider(1,.05,8)},
+    {"Blocks","block-debris.json","/client/blockSettings/Lifetime","Lifetime (s)",slider(debris::compact::lifetime,0,100,.1)},
+    {"Blocks","block-debris.json","/client/blockSettings/Lifetime Variance","Lifetime variance (s)",slider(debris::compact::variance,0,30,.1)},
+    {"Blocks","block-debris.json","/client/blockSettings/Scale","Fragment scale",slider(debris::compact::scale,.05,8)},
 
     {"Mobs","mobs.json","/ragdolls","Mob death physics",toggle(true),"Enables local death effects for supported models."},
     {"Mobs","mobs.json","/pvpServerCompatibility","PvP server compatibility",toggle(false),"Use death effects for nearby visible mobs and players removed by the server. Ordinary despawns can trigger effects too."},

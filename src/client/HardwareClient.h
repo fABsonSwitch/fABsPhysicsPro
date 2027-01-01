@@ -1,5 +1,6 @@
 #pragma once
 #include "DynamicBlockCapture.h"
+#include "BreakDefaults.h"
 #include "client/HardwareSigns.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/world/level/BlockSource.h"
@@ -120,8 +121,13 @@ class Runtime {
     void release(World& world,LeafBody& live) {
         if(!live.ready() || !live.receipt.confirmed || loose.size()>=16) return;
         LeafBody fallen;
+        auto timing=world.rules.global();
+        if(timing.lifetime==4. && timing.variance==3.) {
+            timing.lifetime=::physics_pro::debris::compact::lifetime;
+            timing.variance=::physics_pro::debris::compact::variance;
+        }
         if(!live.leaf.detach(live.lower,fallen.leaf,{world.roll(),{world.roll(),world.roll(),world.roll()}},
-                             world.rules.global()) || fallen.leaf.motion().expired()) return;
+                             timing) || fallen.leaf.motion().expired()) return;
         fallen.models=live.models;fallen.lower=live.lower;fallen.center=live.center;fallen.bind=live.bind;
         fallen.currentOpen=live.currentOpen;fallen.count=live.count;fallen.faces=live.faces;
         loose.push_back(std::move(fallen));++stats.cuts;
@@ -313,7 +319,7 @@ public:
         struct Choice {double distance;Key k;bool hardware;bool needsModel{};};
         std::vector<Choice> list;
         list.reserve(plants.size()+seen.size());
-        for(auto const* p:plants) list.push_back({vines::distanceSquared(camera,p->box()),key(p->bottom),false,p->needsModel});
+        for(auto const* p:plants) list.push_back({p->distance,key(p->bottom),false,p->needsModel});
         for(auto it=seen.begin();it!=seen.end();) {
             auto const& row=it->second;
             if(world.age-row.seen>600 || !vines::inRange(eye,row.cell.x>>4,row.cell.z>>4,world.rules.global()) ||

@@ -42,10 +42,11 @@ inline std::pair<int,int> offset(unsigned n) {
     default:return {-r,-along};
     }
 }
-// Preserve all 24 close probes at eye height and the outer ring. Eight of
-// the wider probes visit the two adjacent height bands in the near square.
+// Near discovery stays independent of the configured outer radius. Also
+// sweep the adjacent height bands beyond the near square so short kelp and
+// hanging vines don't need to cross the eye-height band to be discovered.
 struct Discovery {
-    unsigned nearby{},lower{},upper{},farther{},outer{};
+    unsigned nearby{},lower{},upper{},farther{},outer{},deep{},highUp{};
     static constexpr int half=12,band=half*2+1;
     static constexpr unsigned middle=145,nearArea=17*17;
     Cell next(unsigned n,unsigned width,int eyeY,int low,int high) {
@@ -58,9 +59,17 @@ struct Discovery {
         } else if(n>=28 && n<32 && eyeY+half+1<high) {
             dy=band;
             sample=upper++%nearArea;
-        } else if(width<=middle) sample=farther++%(width*width);
-        else if(n<48) sample=farther++%(middle*middle);
-        else sample=middle*middle+outer++%(width*width-middle*middle);
+        } else {
+            unsigned const area=width*width;
+            if(area<=nearArea) sample=farther++%area;
+            else if(n>=32 && n<40 && (n<36 ? eyeY-half>low : eyeY+half+1<high)) {
+                dy=n<36 ? -band : band;
+                auto& cursor=n<36 ? deep : highUp;
+                sample=nearArea+cursor++%(area-nearArea);
+            } else if(width<=middle || n<48) {
+                sample=nearArea+farther++%(std::min(area,middle*middle)-nearArea);
+            } else sample=middle*middle+outer++%(area-middle*middle);
+        }
         auto const [x,z]=offset(sample);
         return {x,dy,z};
     }
@@ -71,6 +80,12 @@ struct Discovery {
 // After one fast retry a consistently missing model uses the normal cooldown.
 struct CaptureRetry {
     bool deferred{};
+    // The section worker can finish between the last simulation tick and
+    // retirement. Give a complete set of pieces one final binding attempt.
+    template<class Bind>
+    static bool expired(uint64_t elapsed,Bind&& bind) {
+        return elapsed>60 && !bind();
+    }
     bool probe(uint64_t age,uint64_t elapsed) const {
         return !deferred && elapsed>=12 && elapsed<52 && age%20==0;
     }
@@ -176,6 +191,16 @@ public:
     Model read() const {
         std::lock_guard lock(guard);
         return retired || failed?nullptr:captured;
+    }
+    // A neighbouring plant of the same permutation and segment type can
+    // supply its immutable local mesh while this section is still pending.
+    // This never grants permission to hide the original terrain.
+    bool seed(uint64_t identity,Model const& model) {
+        std::lock_guard lock(guard);
+        if(!model || state!=identity || alternate || kind!=Fixture::None ||
+           captured || retired || failed) return false;
+        captured=model;
+        return true;
     }
     bool observe(uint64_t identity,std::optional<Mesh> next) {
         std::lock_guard lock(guard);

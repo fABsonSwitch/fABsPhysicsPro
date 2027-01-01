@@ -24,6 +24,14 @@ struct Settings {
     uint32_t maxObjects=10000;
     bool enabled=true;
 };
+// Retain the palette entry and the block's original texture-variation seed.
+// Never retain the world, a block pointer, or atlas UVs across resource reloads.
+struct SourceState {
+    int x{},y{},z{};
+    uint32_t runtime{};
+    bool captured{};
+    bool operator==(SourceState const&) const = default;
+};
 struct Break {
     Vec block;
     std::string name;
@@ -32,6 +40,8 @@ struct Break {
     uint32_t data{};
     std::optional<double> despawn{};
     bool flammable{};
+    SourceState origin{};
+    bool hinged{};
 };
 inline Rule resolve(Rule rule,Settings const& config) {
     if(rule.mode==Mode::MainRule) rule.mode=config.main.mode;
@@ -82,6 +92,7 @@ struct Body {
     uint64_t lastSoundNs{},fireId{};
     combustion::Clock fire{};
     bool flammable{};
+    SourceState origin{};
     double volume() const {return collision->volume*size.x*size.y*size.z;}
     double mass() const {return .1*volume();}
     double scale() const {return despawn>0 ? std::clamp(life/despawn,0.,1.) : 1.;}
@@ -151,6 +162,7 @@ class World {
         if(active.size()>=std::min(config.maxObjects,hardLimit)) {++result.limited;return;}
         auto& b=active.emplace_back();
         b.collision=collision ? collision : shape;
+        b.origin=source.origin;
         b.flammable=source.flammable;b.name=source.name;b.data=source.data;b.shape=shape;b.size=size;b.mode=rule.mode;b.id=++sequence;
         b.despawn=std::clamp(source.despawn.value_or(config.despawn),0.,100.);
         b.duration=b.life=sampledLife(rule,rng.unit(),b.despawn);
@@ -177,6 +189,19 @@ class World {
         }
     }
     void fracture(Break const& source,Rule rule,double probability,Stats& result) {
+        // When a simulated leaf detaches, emit small chips as feedback
+        // even if no animated door was in the visible hardware budget.
+        if(source.hinged && source.rule.mode==Mode::MainRule) {
+            auto chips=rule;
+            chips.mode=Mode::Particles;
+            for(unsigned i=0;i<6;++i) {
+                Vec sample{rng.unit(),rng.unit(),rng.unit()};
+                double side=(.08+.05*rng.unit())*chips.scale;
+                emit(source,chips,mesh::cube(),source.block+source.model.min+sample.times(source.model.size()),
+                     {side,side,side},result);
+            }
+            return;
+        }
         double volume=source.model.volume();
         Vec center=source.block+source.model.center();
         Vec size=source.model.size()*rule.scale;

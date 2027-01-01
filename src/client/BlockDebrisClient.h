@@ -29,26 +29,32 @@ struct Pending {
     Break event;
 };
 struct Queue {
+    static constexpr size_t capacity=512;
     std::mutex guard;
     std::vector<Pending> events;
     unsigned dropped{};
     void changed(ll::event::BlockChangedEvent const& e) {
         if(controls::paused()) return;
-        if(e.layer()!=0 || !e.newBlock().isAir() || e.previousBlock().isAir()) return;
+        if(e.layer()!=0 || e.previousBlock().isAir() ||
+           (!e.newBlock().isAir() && !e.newBlock().getMaterial().mLiquid)) return;
         auto& region=e.blockSource();
         auto const& block=e.previousBlock();
+        bool hinged=false;
         if(!region.getLevel().isClientSide() || block.getMaterial().mLiquid || excluded(block.getTypeName()) ||
-           vegetation::ownsBreak(block,region,e.pos())) return;
+           vegetation::ownsBreak(block,region,e.pos(),hinged)) return;
         auto const& p=e.pos();
         AABB local;
         auto shape=bounds(block.getBlockType().getVisualShape(block,local));
+        if(!shape.valid() && hinged)shape=Bounds{};
         if(!shape.valid() || shape.min.x< -1 || shape.min.y< -1 || shape.min.z< -1 ||
            shape.max.x>2 || shape.max.y>2 || shape.max.z>2) return;
         Pending entry{reinterpret_cast<uintptr_t>(&region.getDimension()),
                       {{double(p.x),double(p.y),double(p.z)},block.getTypeName(),shape,{},block.getData()}};
         entry.event.flammable=block.mDirectData->mFlameOdds!=FlameOdds::Never;
+        entry.event.origin={p.x,p.y,p.z,block.mNetworkId,block.mHasRuntimeId};
+        entry.event.hinged=hinged;
         std::lock_guard lock(guard);
-        if(events.size()<128) events.push_back(std::move(entry));
+        if(events.size()<capacity) events.push_back(std::move(entry));
         else ++dropped;
     }
 };
@@ -208,10 +214,18 @@ public:
             result.dropped=queue->dropped;queue->dropped=0;
         }
         result.observed=unsigned(pending.size());
+        // Avoid a quadratic search when a blast removes a large wall.
+        // Keep the first pre-break state if the same cell changed twice.
+        std::array<uint16_t,native::Queue::capacity*2> cells{};
         for(auto& item:pending) if(item.dimension==dimension) {
             auto const p=item.event.block;
-            bool duplicate=std::any_of(changes.begin(),changes.end(),[&](Break const& e){return (e.block-p).sq()==0;});
-            if(!duplicate) {configure(item.event);changes.push_back(std::move(item.event));}
+            auto const& o=item.event.origin;
+            size_t slot=(uint32_t(o.x)*73856093u ^ uint32_t(o.y)*19349663u ^ uint32_t(o.z)*83492791u)&(cells.size()-1);
+            while(cells[slot] && (changes[cells[slot]-1].block-p).sq()!=0)slot=(slot+1)&(cells.size()-1);
+            if(cells[slot])continue;
+            configure(item.event);
+            changes.push_back(std::move(item.event));
+            cells[slot]=uint16_t(changes.size());
         }
         auto const eye=player.getEyePos();
         result.spawn=world.spawn(changes,replayEye.value_or(Vec{eye.x,eye.y,eye.z}));

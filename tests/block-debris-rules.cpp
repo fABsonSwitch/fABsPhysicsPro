@@ -26,6 +26,29 @@ static Json fixture() {
 }
 int main(int argc,char** argv) {
     auto defaults=cfg::parse(cfg::defaults());
+    assert(defaults.settings.main.scale==.2);
+    assert(close(defaults.duration("stone",0),.9) && close(defaults.duration("stone",1),1.2));
+    auto previous=cfg::defaults();
+    previous["client"]["blockSettings"]=fixture().at("client").at("blockSettings");
+    // A player can deliberately restore the old settings after upgrading.
+    assert(!cfg::upgradeUntouched(previous));
+    previous.erase("fragmentDefaults");
+    auto changed=previous;
+    changed["client"]["blockSettings"]["Lifetime"]=2.;
+    auto original=changed;
+    assert(!cfg::upgradeUntouched(changed) && changed==original);
+    auto custom=fixture();
+    assert(!cfg::upgradeUntouched(custom) && custom==fixture());
+    assert(cfg::upgradeUntouched(previous) && previous==cfg::defaults());
+    assert(!cfg::upgradeUntouched(previous));
+    World compactWorld;
+    defaults.apply(compactWorld.config);
+    Break block{{0,2,0},"minecraft:stone"};
+    assert(compactWorld.spawn({&block,1},{}).spawned>1);
+    for(auto const& shard:compactWorld.bodies()){
+        assert(close(shard.size.x,.2) && close(shard.size.y,.2) && close(shard.size.z,.2));
+        assert(shard.life>=.89999 && shard.life<=1.20001);
+    }
     assert(defaults.grabKeyCode==0 && cfg::parse(fixture()).grabKeyCode==0);
     auto binding=fixture();
     binding["input"]=Json::object();

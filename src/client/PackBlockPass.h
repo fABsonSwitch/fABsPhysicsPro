@@ -5,12 +5,23 @@
 // only. Shared schematics, materials, chunks and other blocks stay untouched.
 namespace cbp=::ClientBlockPipeline;
 using PackBlocks=std::vector<cbp::CustomGeometryBlock>;
+// One cache per active level. In-flight section jobs can only populate the
+// cache they started with. No terrain rebuilds are requested for debris.
+struct TerrainTiles {
+    uintptr_t dimension{};
+    std::mutex guard;
+    std::map<uint64_t,debris::draw::Skin> byState;
+    std::set<uint16_t> seen;
+};
+std::atomic<std::shared_ptr<TerrainTiles>> terrainTiles;
 std::atomic_uint64_t packBuilds{},packGates{},packCaptures{},packHidden{},packMissed{};
 struct PackWork {
     std::shared_ptr<Slot> slot;
     Cell local;
     std::vector<pack::Box> boxes;
     bool failed{};
+    uint64_t identity{};
+    uint16_t lookup{};
 };
 struct PackGate final : cbp::ISchematicsMapper {
     std::shared_ptr<cbp::ISchematicsMapper> inner;
@@ -23,12 +34,13 @@ struct PackGate final : cbp::ISchematicsMapper {
                  cbp::BlockLookupData const& data,::BlockPos const& pos,::Matrix const& transform) const override {
         ::Block const* type=data.mBlock;
         bool const mine=type && pos.x==work->local.x && pos.y==work->local.y && pos.z==work->local.z &&
-                        state(*type)==work->slot->state && db::packBlock(type->getTypeName());
+                        (!work->slot || state(*type)==work->slot->state) && db::packBlock(type->getTypeName());
         // Only a model that has already been drawn may hide its block.
-        if(mine && work->slot->conceals(state(*type))) {++packHidden;return;}
+        if(mine && work->slot && work->slot->conceals(state(*type))) {++packHidden;return;}
         size_t const first=boxes.size();
         inner->execute(boxes,faces,area,opaque,culling,block,data,pos,transform);
         if(!mine) return;
+        work->identity=state(*type);
         try {
             for(size_t i=first;i<boxes.size();++i)
                 work->boxes.push_back({boxes[i].mMatrix->_m,unsigned(std::popcount(unsigned(boxes[i].mMask->faceMask)&63u))});
@@ -40,9 +52,11 @@ struct PackScope {
     static inline thread_local PackScope* current{};
     PackScope* const previous=current;
     std::shared_ptr<Requests const> view;
+    std::shared_ptr<TerrainTiles> tiles;
     ::BlockPos origin;
     std::vector<Swap> swaps;
-    PackScope(std::shared_ptr<Requests const> cells,::BlockPos pos):view(std::move(cells)),origin(pos) {current=this;}
+    PackScope(std::shared_ptr<Requests const> cells,std::shared_ptr<TerrainTiles> cache,::BlockPos pos)
+        :view(std::move(cells)),tiles(std::move(cache)),origin(pos) {current=this;}
     PackScope(PackScope const&)=delete;
     PackScope& operator=(PackScope const&)=delete;
     ~PackScope() {
@@ -54,16 +68,30 @@ struct PackScope {
         current=previous;
     }
     void gate(std::shared_ptr<PackBlocks> const& list) {
-        if(!list) return;
+        if(!list || list->empty()) return;
+        std::array<uint16_t,8> queued{};
+        size_t count=0;
+        std::unique_lock<std::mutex> lock;
+        if(tiles)lock=std::unique_lock(tiles->guard);
         for(size_t i=0;i<list->size();++i) {
             auto& block=(*list)[i];
             auto const& p=*block.mPosition;
             Cell const local{p.x,p.y,p.z};
             if(local.x>15 || local.y>15 || local.z>15) continue;
-            auto const found=view->cells.find({origin.x+local.x,origin.y+local.y,origin.z+local.z});
             std::shared_ptr<cbp::ISchematicsMapper>& mapper=block.mSchematicsMapper;
-            if(found==view->cells.end() || !mapper || found->second->kind!=Fixture::None) continue;
-            auto next=std::make_shared<PackGate>(mapper,std::make_shared<PackWork>(PackWork{found->second,local,{}}));
+            if(!mapper) continue;
+            std::shared_ptr<Slot> slot;
+            if(view) {
+                auto const found=view->cells.find({origin.x+local.x,origin.y+local.y,origin.z+local.z});
+                if(found!=view->cells.end())slot=found->second;
+            }
+            auto const lookup=std::bit_cast<uint16_t>(block.mBlockId.get());
+            if(!slot) {
+                if(!tiles || tiles->byState.size()>=2048 || count==queued.size() || tiles->seen.contains(lookup) ||
+                   std::find(queued.begin(),queued.begin()+count,lookup)!=queued.begin()+count) continue;
+                queued[count++]=lookup;
+            }else if(slot->kind!=Fixture::None) continue;
+            auto next=std::make_shared<PackGate>(mapper,std::make_shared<PackWork>(PackWork{slot,local,{},false,0,lookup}));
             swaps.push_back({list,i,next});
             mapper=std::move(next);
             ++packGates;
@@ -76,7 +104,7 @@ struct PackScope {
             std::optional<Mesh> found;
             unsigned hits=0;
             if(!work.failed) for(auto const& [layer,mesh]:*streams.mStreams) {
-                if(layer==::BlockRenderLayer::RenderlayerBlend) continue;
+                if(work.slot && layer==::BlockRenderLayer::RenderlayerBlend) continue;
                 auto const& d=*mesh.mMeshData;
                 mce::PrimitiveMode const mode=d.mMode;
                 bool const plain=d.mIndices->empty();
@@ -90,7 +118,17 @@ struct PackScope {
             if(found) ++packCaptures;else ++packMissed;
             // The face is in this section already. A change of permission
             // queues another build, which then leaves the block out.
-            s.gate->work->slot->observe(work.slot->state,std::move(found));
+            if(found && tiles) {
+                debris::draw::Skin skin;
+                if(pack::skinFromFaces(*found,skin)) {
+                    std::lock_guard lock(tiles->guard);
+                    if(tiles->byState.size()<2048) {
+                        tiles->byState.insert_or_assign(work.identity,skin);
+                        tiles->seen.insert(work.lookup);
+                    }
+                }
+            }
+            if(work.slot)work.slot->observe(work.slot->state,std::move(found));
         }
     }
 };
@@ -167,18 +205,22 @@ LL_TYPE_INSTANCE_HOOK(PackSection,ll::memory::HookPriority::Normal,::RenderChunk
     InFlight guard;
     auto const now=packState.load();
     std::shared_ptr<Requests const> view;
+    std::shared_ptr<TerrainTiles> cache;
     ::BlockPos const at=*geometry.mPosition;
     if(!forExport && enabled && (now==pack::Probe::State::Watch || now==pack::Probe::State::Ready)) {
         view=requests.load();
         auto const& source=mLocalSource.get();
+        cache=terrainTiles.load();
+        if(!source || (cache && cache->dimension!=reinterpret_cast<uintptr_t>(static_cast<::Dimension*>(source->mDimension))))
+            cache.reset();
         if(view && (!source || view->dimension!=reinterpret_cast<uintptr_t>(static_cast<::Dimension*>(source->mDimension)) ||
            std::none_of(view->cells.begin(),view->cells.end(),[&](auto const& cell){
                auto const& k=cell.first;
                return (k[0]&~15)==at.x && (k[1]&~15)==at.y && (k[2]&~15)==at.z;
            }))) view.reset();
     }
-    if(view) {
-        PackScope scope(std::move(view),at);
+    if(view || cache) {
+        PackScope scope(std::move(view),std::move(cache),at);
         ++packBuilds;
         origin(geometry,leaves,lighting,forExport,capabilities);
         return;

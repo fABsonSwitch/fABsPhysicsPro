@@ -4,6 +4,15 @@
 #include <limits>
 using namespace physics_pro::debris;
 int main() {
+    for(unsigned face=0;face<6;++face){
+        assert(draw::textureFace(face,true,false)==0);
+        assert(draw::textureFace(face,true,true)==2);
+        assert(draw::textureFace(face,false,false)==face);
+    }
+    assert(draw::tintColor(true,0xff000000).sq()==3);
+    assert(draw::tintColor(true,0xff00ff00).y==1);
+    assert(draw::tintColor(false,0x112233).sq()==3);
+    assert(std::round(draw::fragmentLight(0)*.4*15)>0);
     draw::Skin skin;
     for(unsigned i=0;i<6;++i) skin.tiles[i]={{i/8.,.25},{(i+1)/8.,.5},i};
     assert(skin.valid());

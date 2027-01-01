@@ -19,6 +19,22 @@ struct Skin {
                std::all_of(tiles.begin(),tiles.end(),[](Tile const& t){return t.valid();});
     }
 };
+inline unsigned textureFace(unsigned side,bool door,bool upper) {
+    // In blocks.json the lower door is the up/down texture and the
+    // upper panel is the side texture. Each half is its own block state.
+    return door ? (upper?2u:0u) : side;
+}
+inline Vec tintColor(bool tinted,uint32_t color) {
+    if(!tinted || !(color&0xffffffu))return {1,1,1};
+    return {double((color>>16)&255)/255.,double((color>>8)&255)/255.,double(color&255)/255.};
+}
+inline double fragmentLight(double light) {
+    // Four-bit particle lighting rounds low intensities to zero after
+    // face shading. Keep a dark, visible texel even at the lower bound.
+    // The darkest face receives 0.4 of this value. It must still round
+    // to at least one step in the four-bit triangle light channel.
+    return std::clamp(light,.09,1.);
+}
 struct Vertex {Vec position,normal,color;UV uv;double alpha=1.;};
 struct Instance {
     Shape shape;
