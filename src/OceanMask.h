@@ -142,6 +142,9 @@ class OceanMask {
 public:
     // This limit bounds memory per layer and is independent of Java's 2..96 block search range.
     static constexpr int maxRadius=512;
+    // A four-column margin amortizes camera drift. The full search halo plus
+    // two columns keeps edge seeds away from usable vertices and bilinear taps.
+    static constexpr int slack=4;
     void clear() {
         auto const next=generation+1;
         *this={};
@@ -151,6 +154,15 @@ public:
     int remaining() const {return int(pending.size()-cursor);}
     uint64_t revision() const {return generation;}
     int layerY() const {return level;}
+    int centerX() const {return startX+width/2;}
+    int centerZ() const {return startZ+width/2;}
+    bool within(int x,int z,int distance) const {
+        return width && std::abs(int64_t(x)-centerX())<=distance && std::abs(int64_t(z)-centerZ())<=distance;
+    }
+    // True when update() with these arguments must move to a new area.
+    bool moves(int x,int z,int layerY,int radius,int searchRange=32) const {
+        return width!=2*(radius+searchRange+2+slack)+1 || layerY!=level || range!=searchRange || !within(x,z,slack);
+    }
     int side() const {return width;}
 
     // The read callback is invoked only here. All queries below are read-only.
@@ -164,14 +176,13 @@ public:
             clear();
             return 0;
         }
-        // A four-column margin amortizes camera drift. The full search halo plus
-        // two columns keeps edge seeds away from usable vertices and bilinear taps.
-        constexpr int slack=4;
-        int const half=radius+searchRange+2+slack;
-        if(width!=2*half+1 || layerY!=level || range!=searchRange ||
-           std::abs(int64_t(centerX)-startX-half)>slack ||
-           std::abs(int64_t(centerZ)-startZ-half)>slack)
-            move(centerX,centerZ,layerY,half,searchRange);
+        if(moves(centerX,centerZ,layerY,radius,searchRange))
+            move(centerX,centerZ,layerY,radius+searchRange+2+slack,searchRange);
+        return finish(read,columnBudget);
+    }
+    // Read queued columns without moving.
+    template<class Read>
+    int finish(Read&& read,int columnBudget=INT32_MAX) {
         int reads=0;
         while(cursor<pending.size() && reads<columnBudget) {
             int const i=pending[cursor];

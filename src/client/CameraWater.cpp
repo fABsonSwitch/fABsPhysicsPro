@@ -1,6 +1,7 @@
 #include "client/CameraWater.h"
 #include "client/OceanCell.h"
 #include "Waterline.h"
+#include "OceanShore.h"
 #include "EntityWater.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "BoatPoseApi.h"
@@ -20,12 +21,10 @@ namespace physics_pro {
 namespace {
 using namespace waterline;
 struct Surface {
-    classic::OceanMask mask;
+    classic::OceanShore shore;
     FppWaveStateV1 wave{};
     fft::Frame spectral{};
     ExportedOcean pack{};
-    std::uintptr_t dimension{};
-    int x{},z{},refresh{};
 };
 Surface surface;
 EntityWater<> entities;
@@ -35,11 +34,11 @@ std::atomic_uint pending{};
 
 Result immersion(Dimension* dim,Vec3 const& camera) {
     std::unique_lock lock(guard,std::try_to_lock);
-    if(!lock || !dim || surface.dimension!=reinterpret_cast<std::uintptr_t>(dim) ||
-       !(std::abs(camera.x-surface.x)<=8 && std::abs(camera.z-surface.z)<=8) ||
-       !surface.mask.ready()) return {};
-    auto const column=surface.mask.column(int(std::floor(camera.x)),int(std::floor(camera.z)));
-    return sampleLayer({camera.x,camera.y,camera.z},surface.mask,column,
+    if(!lock) return {};
+    auto const* mask=surface.shore.view(reinterpret_cast<std::uintptr_t>(dim),camera.x,camera.z);
+    if(!mask) return {};
+    auto const column=mask->column(int(std::floor(camera.x)),int(std::floor(camera.z)));
+    return sampleLayer({camera.x,camera.y,camera.z},*mask,column,
         fABsPhysicsPro_GetWaveApi(1),surface.wave,surface.pack.originX,surface.pack.originZ,surface.spectral);
 }
 
@@ -95,10 +94,11 @@ float entityLift(Actor const& actor,float alpha) {
 
 bool debrisWave(Dimension& dim,double x,double y,double z,FppWaveSampleV1& sample) {
     std::unique_lock lock(guard,std::try_to_lock);
-    if(!lock || surface.dimension!=reinterpret_cast<std::uintptr_t>(&dim) ||
-       !(std::abs(x-surface.x)<=8 && std::abs(z-surface.z)<=8) || !surface.mask.ready()) return false;
-    auto const column=surface.mask.column(int(std::floor(x)),int(std::floor(z)));
-    auto const hit=waterline::sampleLayer({x,y,z},surface.mask,column,fABsPhysicsPro_GetWaveApi(1),
+    if(!lock) return false;
+    auto const* mask=surface.shore.view(reinterpret_cast<std::uintptr_t>(&dim),x,z);
+    if(!mask) return false;
+    auto const column=mask->column(int(std::floor(x)),int(std::floor(z)));
+    auto const hit=waterline::sampleLayer({x,y,z},*mask,column,fABsPhysicsPro_GetWaveApi(1),
         surface.wave,surface.pack.originX,surface.pack.originZ,surface.spectral,&sample);
     return hit.inRange && sample.contact==FPP_WAVE_INSIDE;
 }
@@ -143,7 +143,13 @@ void updateWaterCamera(Dimension& dim,double x,double y,double z,
             }
         }
     }
-    if(layer<low) return clearWaterCamera();
+    if(layer<low) {
+        entities.clear();
+        std::lock_guard lock(guard);
+        surface.shore.dry(reinterpret_cast<std::uintptr_t>(&dim),ix,iz);
+        surface.spectral={};
+        return;
+    }
     auto read=[&](int a,int b,int c)->classic::OceanColumn {
         if(!blocks.hasChunksAt(BlockPos{a,b,c},0,false)) return {};
         if(type(a,b,c)!=8 || type(a,b+1,c)!=0) return {};
@@ -154,24 +160,11 @@ void updateWaterCamera(Dimension& dim,double x,double y,double z,
     };
     auto const world=reinterpret_cast<std::uintptr_t>(&dim);
     std::lock_guard lock(guard);
-    if(surface.dimension!=world) surface={};
-    surface.dimension=world;
-    surface.x=ix; surface.z=iz;
     surface.pack=pack;
     surface.wave=wave;
     surface.spectral=spectral;
-    auto& mask=surface.mask;
-    if(mask.ready()) {
-        // Refresh the local obstruction field without scanning the entire
-        // volume every tick. The column directly below the player comes first.
-        mask.invalidate(ix,iz);
-        for(int i=0;i<64;++i) {
-            int const n=surface.refresh;
-            surface.refresh=(n+1)%(81*81);
-            mask.invalidate(ix+n%81-40,iz+n/81-40);
-        }
-    }
-    mask.update(ix,iz,layer,8,read,384);
+    surface.shore.update(world,ix,iz,layer,read,
+        [&](int a,int b){return blocks.hasChunksAt(BlockPos{a,layer,b},0,false);});
 }
 
 bool enableWaterCamera() {
