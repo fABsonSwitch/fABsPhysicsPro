@@ -63,12 +63,17 @@ float fppFftCoverage(vec2 point,float history,float depth) {
     vec4 clockState=texelFetch2D(colortex22,ivec2(0),0);
     // v190b supplies the same phase time to the wave transform and foam noise.
     float seconds=1.5*(clockState.x+clockState.y*texelFetch2D(colortex22,ivec2(1,0),0).z*(0.77*@SPEED@));
+    // Noise only attenuates coverage. Skip both noise fields when even its
+    // upper bound cannot reach the threshold. Leave a margin for rounding
+    // and preserve the original multiplication order for visible foam.
+    float maximum=history*(1.35*1.25*@FOAM_AMOUNT@);
+    float bubbles=pow(max(fppFftPattern(uv,dx,dy),0.0),2.25);
+    if(bubbles+sqrt(clamp(maximum,0.0,1.0))<0.99999) return 0.0;
     float a=fppFftNoise(point*0.026+0.06*seconds);
     float b=fppFftNoise(point*0.024-0.07*seconds-40.0);
     float clear=1.0-clamp(0.75*max(a,b),0.0,1.0);
     float noise=min(1.0,0.1+pow(clear,5.0));
     float amount=clamp(history*(1.35*1.25*@FOAM_AMOUNT@)*noise,0.0,1.0);
     if(amount<=0.0) return 0.0;
-    float bubbles=pow(max(fppFftPattern(uv,dx,dy),0.0),2.25);
     return clamp(bubbles+sqrt(amount)-1.0,0.0,1.0)*@FOAM_OPACITY@*clamp(depth,0.0,1.0);
 }

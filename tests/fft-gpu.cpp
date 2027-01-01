@@ -50,7 +50,8 @@ static std::string read(std::filesystem::path const& dir,char const* file) {
     return text.str();
 }
 int main(int argc,char** argv) try {
-    ensure(argc==4 || argc==5,"Usage fft-gpu ROOT SIDE HEADING [WATER_MATERIAL]");
+    ensure(argc==4 || argc==5,"Usage fft-gpu ROOT SIDE HEADING [WATER_MATERIAL|--timing]");
+    bool const timing=argc==5 && std::string(argv[4])=="--timing";
     std::filesystem::path root=argv[1];
     Settings cfg;
     int const n=cfg.resolution=std::stoi(argv[2]);
@@ -297,7 +298,7 @@ int main(int argc,char** argv) try {
             glMemoryBarrier(0xffffffff);
             ensure(glGetError()==0,"Compute dispatch");
         }
-        if(argc==5 && frame==0)
+        if(argc==5 && !timing && frame==0)
             captureWater(compile("water.vsh",0x8b31),std::stof(argv[4]),texture[4],texture[2]);
         ++frame;
         std::cout<<n<<" side, "<<seconds<<" s";
@@ -354,6 +355,110 @@ int main(int argc,char** argv) try {
         }
         ensure(peakMip<.001,"Mip average mismatch");
         std::cout<<" mip peak "<<peakMip<<"\n";
+    }
+    if(timing) {
+        // Only time the ocean compute passes. Exclude readbacks, CPU reference,
+        // texture allocation and shader compilation from the measured interval.
+#pragma warning(push)
+#pragma warning(disable:4191)
+        API(void,glGenQueries,GLsizei,GLuint*);
+        API(void,glBeginQuery,GLenum,GLuint);
+        API(void,glEndQuery,GLenum);
+        API(void,glGetQueryObjectui64v,GLuint,GLenum,std::uint64_t*);
+        API(void,glDeleteQueries,GLsizei,GLuint const*);
+#pragma warning(pop)
+        GLuint query{};
+        glGenQueries(1,&query);
+        // Readback left the mip atlas on unit zero. Restore the active wave clock.
+        glActiveTexture(0x84c0);
+        glBindTexture(GL_TEXTURE_2D,texture[4]);
+        constexpr GLenum elapsed=0x88bf, result=0x8866;
+        constexpr int batch=64;
+        for(int pass=0;pass<=5;++pass) {
+            std::vector<double> samples;
+            for(int round=0;round<15;++round) {
+                glBeginQuery(elapsed,query);
+                for(int j=0;j<batch;++j) {
+                    for(int k=0;k<5;++k) {
+                        if(pass!=5 && k!=pass) continue;
+                        glUseProgram(programs[k]);
+                        if(k==4) glDispatchCompute(1,4,1);
+                        else if(k<2) glDispatchCompute(n*4,1,1);
+                        else glDispatchCompute(n/16,n/4,1);
+                        glMemoryBarrier(0xffffffff);
+                    }
+                }
+                glEndQuery(elapsed);
+                std::uint64_t ns{};
+                glGetQueryObjectui64v(query,result,&ns);
+                ensure(glGetError()==0 && ns,"GPU timer");
+                if(round>=4) samples.push_back(double(ns)/(1000.*batch));
+            }
+            std::sort(samples.begin(),samples.end());
+            std::cout<<"GPU us "<<(pass==5?"all":names[pass])<<" median "<<samples[samples.size()/2]
+                     <<" range "<<samples.front()<<".."<<samples.back()<<"\n";
+        }
+        if(std::filesystem::exists(root/"fpp-fft-foam.r8")) {
+            // Compare the standalone normal and foam material across resolutions.
+            auto lookup=[&](char const* path,int width,int height) {
+                auto bytes=read(root,path);
+                ensure(bytes.size()==size_t(width)*height,"R8 size");
+                GLuint tex{};
+                glGenTextures(1,&tex);
+                glBindTexture(GL_TEXTURE_2D,tex);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+                glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+                glTexImage2D(GL_TEXTURE_2D,0,0x8229,width,height,0,GL_RED,GL_UNSIGNED_BYTE,bytes.data());
+                return tex;
+            };
+            GLuint framebuffer{},target{};
+            glGenFramebuffers(1,&framebuffer);
+            glBindFramebuffer(0x8d40,framebuffer);
+            glGenTextures(1,&target);
+            glActiveTexture(0x84c6);
+            GLuint inputs[]={texture[4],texture[3],pyramid,lookup("fpp-fft-foam.r8",2048,2048),
+                             lookup("fpp-foam-levels.r8",1026,2069)};
+            char const* samplers[]={"colortex22","fppFftNormals","fppFftMip","fppFftFoam","fppFoamLevels"};
+            auto draw=program({compile("screen.vsh",0x8b31),compile("water.fsh",0x8b30)});
+            glUseProgram(draw);
+            for(int i=0;i<5;++i) {
+                glActiveTexture(0x84c0+i);
+                glBindTexture(GL_TEXTURE_2D,inputs[i]);
+                glUniform1i(glGetUniformLocation(draw,samplers[i]),i);
+            }
+            glActiveTexture(0x84c6);
+            glBindTexture(GL_TEXTURE_2D,target);
+            for(int width:{1718,1920,3440}) {
+                int height=width==1718?664:width==1920?1080:1440;
+                glTexImage2D(GL_TEXTURE_2D,0,0x881a,width,height,0,GL_RGBA,GL_FLOAT,nullptr);
+                glFramebufferTexture2D(0x8d40,0x8ce0,GL_TEXTURE_2D,target,0);
+                glViewport(0,0,width,height);
+                std::vector<double> samples;
+                for(int round=0;round<15;++round) {
+                    glBeginQuery(elapsed,query);
+                    for(int j=0;j<8;++j) glRectf(-1,-1,1,1);
+                    glEndQuery(elapsed);
+                    std::uint64_t ns{};
+                    glGetQueryObjectui64v(query,result,&ns);
+                    ensure(glGetError()==0 && ns,"Material timer");
+                    if(round>=4) samples.push_back(double(ns)/8000.);
+                }
+                std::sort(samples.begin(),samples.end());
+                std::cout<<"Material us "<<width<<"x"<<height<<" median "<<samples[samples.size()/2]
+                         <<" range "<<samples.front()<<".."<<samples.back()<<"\n";
+                std::vector<unsigned short> px(size_t(width)*height*4);
+                glReadPixels(0,0,width,height,GL_RGBA,0x140b,px.data());
+                ensure(glGetError()==0,"Material readback");
+                std::ofstream file(root/(std::to_string(width)+".rgba16f"),std::ios::binary);
+                file.write(reinterpret_cast<char const*>(px.data()),px.size()*2);
+                int foam=0;
+                for(size_t i=3;i<px.size();i+=4) if(px[i]) ++foam;
+                ensure(foam>0 && foam<width*height,"Expected both foam and clear water in timing scene");
+                std::cout<<"foam pixels "<<foam<<"\n";
+            }
+        }
+        glDeleteQueries(1,&query);
     }
     return 0;
 } catch(std::exception const& e) {
