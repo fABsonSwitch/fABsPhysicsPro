@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdio>
 #include <thread>
+#include <random>
 using namespace physics_pro;
 using namespace physics_pro::dynamic_blocks;
 
@@ -108,7 +109,61 @@ static void hiding() {
     assert(!packed.observe(5,vegetation::capture({})));
     assert(packed.rejected() && !packed.read() && !packed.permit(packed.read()));
 }
+static void nearestBudget() {
+    struct Site {int key,kind,parts;double distance;bool trial,loaded;};
+    auto less=[](Site const& a,Site const& b){
+        return preferBlock(a.trial,a.distance,a.key,b.trial,b.distance,b.key);
+    };
+    std::mt19937 rng(12817);
+    unsigned cases=0;
+    for(int size:{0,1,19,20,21,50,256,4096,5120})for(size_t limit:{0u,1u,5u,20u,64u,256u}){
+        for(int mode=0;mode<6;++mode){
+            // Kind zero is a plant column, one a door, two a sign.
+            std::vector<Site> sites;
+            for(int i=0;i<size;++i){
+                int kind=mode==1?0:int(rng()%3);
+                bool loaded=mode==0 || (mode!=2 && rng()%4!=0);
+                sites.push_back({i,kind,mode==3?64:1+int(rng()%16),double(rng()%57),mode==4,loaded});
+            }
+            std::shuffle(sites.begin(),sites.end(),rng);
+            auto oracle=sites;
+            std::sort(oracle.begin(),oracle.end(),less);
+            int remaining=512;
+            Ids expected;
+            for(auto const& site:oracle){
+                if(expected.size()==limit)break;
+                if(!site.loaded || (!site.kind && site.parts>remaining))continue;
+                if(!site.kind)remaining-=site.parts;
+                expected.push_back(site.key);
+            }
+            Ids picked,visited(size,0);
+            int used=0;
+            auto count=nearestEligible(sites,limit,less,[&](Site const& site){
+                assert(++visited[site.key]==1);
+                if(!site.loaded)return false;
+                if(!site.kind){
+                    if(used+site.parts>512)return false;
+                    used+=site.parts;
+                }
+                picked.push_back(site.key);
+                return true;
+            });
+            assert(expected==picked && picked.size()==count && count<=limit);
+            ++cases;
+        }
+    }
+    std::vector<int> list;
+    for(int i=50;i>0;--i)list.push_back(i);
+    Ids picks;
+    nearestEligible(list,20,std::less<int>{},[&](int id){
+        if(id==1 || id==4 || id==9)return false;
+        picks.push_back(id);return true;
+    });
+    assert(picks.size()==20 && picks.front()==2 && picks.back()==23);
+    std::printf("%u nearest-object comparisons passed, including mixed plant and hardware slots\n",cases+1);
+}
 int main() {
+    nearestBudget();
     names();attempts();trials();singleSlot();breaks();hiding();
     std::puts("Pack block capture trials, budget, break ownership and fallback passed");
 }

@@ -310,16 +310,21 @@ public:
         if(row.rule!=rule) {drop(world,k);row={p,rule,world.age,0,door?2u:1u};}
         row.seen=world.age;
     }
-    // Rank all currently known objects together. The retained plant prefix
-    // can subsequently be selected by the original vegetation comparator.
-    template<class World,class List>
-    size_t choose(World& world,List const& plants,Cell eye,Vec camera,BlockSource& source) {
+    // Keep the same ordering for foliage alone and mixed hardware scenes.
+    // An invalid plant can yield its slot to either type of object.
+    template<class World,class List,class Accept>
+    void choose(World& world,List& plants,Cell eye,Vec camera,BlockSource& source,Accept accept) {
         auto const limit=world.rules.global().maxLoadedDynamicBlocks;
-        if(seen.empty()) return std::min(limit,plants.size());
-        struct Choice {double distance;Key k;bool hardware;bool needsModel{};};
+        if(seen.empty()) {
+            db::nearestEligible(plants,limit,[](auto const* a,auto const* b){
+                return db::preferBlock(a->needsModel,a->distance,key(a->bottom),b->needsModel,b->distance,key(b->bottom));
+            },[&](auto* plant){return accept(*plant);});
+            return;
+        }
+        struct Choice {double distance;Key k;typename List::value_type plant;bool needsModel{};};
         std::vector<Choice> list;
         list.reserve(plants.size()+seen.size());
-        for(auto const* p:plants) list.push_back({p->distance,key(p->bottom),false,p->needsModel});
+        for(auto* p:plants) list.push_back({p->distance,key(p->bottom),p,p->needsModel});
         for(auto it=seen.begin();it!=seen.end();) {
             auto const& row=it->second;
             if(world.age-row.seen>600 || !vines::inRange(eye,row.cell.x>>4,row.cell.z>>4,world.rules.global()) ||
@@ -328,18 +333,15 @@ public:
                 it=seen.erase(it);
                 continue;
             }
-            if(row.retry<=world.age) list.push_back({vines::distanceSquared(camera,row.box()),it->first,true});
+            if(row.retry<=world.age) list.push_back({vines::distanceSquared(camera,row.box()),it->first,nullptr});
             ++it;
         }
-        auto const n=std::min(limit,list.size());
-        std::partial_sort(list.begin(),list.begin()+n,list.end(),[](Choice const& a,Choice const& b){
-            return db::preferBlock(a.needsModel,a.distance,a.k,b.needsModel,b.distance,b.k);
-        });
-        size_t keepPlants=0;
         std::set<Key> selected;
-        for(size_t i=0;i<n;++i) {
-            if(!list[i].hardware) {++keepPlants;continue;}
-            auto const k=list[i].k;
+        db::nearestEligible(list,limit,[](Choice const& a,Choice const& b){
+            return db::preferBlock(a.needsModel,a.distance,a.k,b.needsModel,b.distance,b.k);
+        },[&](Choice const& item){
+            if(item.plant)return accept(*item.plant);
+            auto const k=item.k;
             auto const type=seen.at(k).rule->type;
             selected.insert(k);
             if(type==db::Type::HangingSign) {
@@ -347,13 +349,13 @@ public:
             } else if(leaves.try_emplace(k).second) {
                 if(type==db::Type::Door) ++stats.doors;else ++stats.traps;
             }
-        }
+            return true;
+        });
         for(auto it=leaves.begin();it!=leaves.end();) {
             if(selected.contains(it->first)) {++it;continue;}
             it->second.retire(world);it=leaves.erase(it);
         }
         std::erase_if(signs,[&](auto const& entry){return !selected.contains(entry.first);});
-        return keepPlants;
     }
     template<class World,class Scene,class Targets>
     void advance(World& world,Scene& scene,Targets& targets,bool drawable,uint64_t oldTick,int result,

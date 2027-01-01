@@ -84,6 +84,21 @@ inline bool preferBlock(bool trialA,double distanceA,Key const& keyA,
     return keyA<keyB;
 }
 
+// Charge a slot only after a candidate is accepted. Usually the first prefix
+// fills the budget. If an unloaded or invalid column is encountered, rank
+// more of the remaining suffix without retrying any item this tick.
+template<class List,class Less,class Accept>
+size_t nearestEligible(List& items,size_t limit,Less less,Accept accept) {
+    size_t used=0,first=0,window=std::min(limit,items.size());
+    while(used<limit && first<items.size()) {
+        auto stop=first+std::min(window,items.size()-first);
+        std::partial_sort(items.begin()+first,items.begin()+stop,items.end(),less);
+        for(;first<stop && used<limit;++first)if(accept(items[first]))++used;
+        window=std::min(items.size(),window*2);
+    }
+    return used;
+}
+
 // Remove columns that are waiting for another attempt. Until a pack state has
 // supplied a model, keep only one trial column so vanilla plants keep the rest
 // of the budget. state(item) is empty for vanilla. A running trial goes first,

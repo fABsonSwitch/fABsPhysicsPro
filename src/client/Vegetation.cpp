@@ -562,23 +562,18 @@ struct World {
             [&](Candidate const& c){return live.contains(key(c.bottom));},
             [](Candidate const& c){return c.distance;});
         for(auto* c:sorted)c->needsModel=ledger.needsModel(c->trial);
-        auto const count=fixtures.choose(*this,sorted,eye,pos,source);
-        std::partial_sort(sorted.begin(),sorted.begin()+count,sorted.end(),[&](auto const* a,auto const* b){
-            return db::preferBlock(a->needsModel,a->distance,key(a->bottom),b->needsModel,b->distance,key(b->bottom));
-        });
         std::set<Key> keep;
         size_t parts=0;
-        for(size_t n=0;n<count;++n) {
-            auto& candidate=*sorted[n];
+        fixtures.choose(*this,sorted,eye,pos,source,[&](Candidate& candidate) {
             auto const p=candidate.bottom;
             auto const k=key(p);
             auto const amount=size_t(candidate.top-p.y+1);
-            if(!amount || amount>maxColumn || amount+parts>maxParts || !source.hasChunksAt(at(p),0,false)) continue;
+            if(!amount || amount>maxColumn || amount+parts>maxParts || !source.hasChunksAt(at(p),0,false))return false;
             if(!live.contains(k)) {
                 auto const* rule=lookup(source.getBlock(at(p)));
                 if(!rule || (p.y>source.getMinHeight() && linked(*rule,source.getBlock({p.x,p.y-1,p.z}))) ||
                    (candidate.top<source.getMaxHeight()-1 && linked(*rule,source.getBlock({p.x,candidate.top+1,p.z})))) {
-                    candidate.retry=age+20;continue;
+                    candidate.retry=age+20;return false;
                 }
                 Stem s;
                 s.first=age;s.rule=rule;s.trial=candidate.trial;
@@ -589,7 +584,7 @@ struct World {
                     uint8_t const light=kind==Fixture::Lantern?b.getBlockType().getLightEmission(b).mValue:0;
                     s.parts.push_back({{p.x,y,p.z},std::make_shared<Slot>(state(b),kind,light),{}});
                 }
-                if(s.parts.size()!=amount) {candidate.retry=age+20;continue;}
+                if(s.parts.size()!=amount) {candidate.retry=age+20;return false;}
                 for(auto& piece:s.parts) {
                     touch(piece.cell);
                     stats.chains+=piece.slot->kind==Fixture::Chain;
@@ -600,7 +595,8 @@ struct World {
             keep.insert(k);
             nearest.push_back(&live.at(k));
             parts+=amount;
-        }
+            return true;
+        });
         for(auto it=live.begin();it!=live.end();) {
             if(keep.contains(it->first)) {++it;continue;}
             retire(it->second);
