@@ -73,6 +73,8 @@ class Contacts {
         try {
             uint64_t last=0;
             std::array<std::shared_ptr<Ocean>,3> slots{};
+            std::shared_ptr<Ocean> current;
+            float phase{};
             for(;;) {
                 Clock time;
                 {
@@ -82,13 +84,23 @@ class Contacts {
                     last=requested;
                     time=next;
                 }
+                // Frozen waves keep their phase. Amplitude lives in the clock,
+                // so the published grid is still the exact answer.
+                if(current && float(time.seconds)==phase) {
+                    std::lock_guard lock(guard);
+                    complete={current,settings,time,last,true};
+                    continue;
+                }
                 auto const free=std::find_if(slots.begin(),slots.end(),
                     [](auto const& slot){return !slot || slot.use_count()==1;});
                 if(free==slots.end()) continue;
-                if(!*free) *free=std::make_shared<Ocean>(settings);
+                // Later grids copy the first and share its spectrum.
+                if(!*free) *free=current ? std::make_shared<Ocean>(*current) : std::make_shared<Ocean>(settings);
                 if(!(*free)->update(float(time.seconds),false)) continue;
+                current=*free;
+                phase=float(time.seconds);
                 std::lock_guard lock(guard);
-                complete={*free,settings,time,last,true};
+                complete={current,settings,time,last,true};
             }
         } catch(...) {
             failed=true;

@@ -27,6 +27,7 @@ vec3 fppRippleNormal(vec2 relativeXZ,vec3 normalIn) {
     if(!fppRippleLive(selector)) return normalIn;
     vec2 uv=relativeXZ/64.0+0.5;
     vec2 dx=vec2(1.0/fppRippleSize,0.0);
+    if(any(greaterThan(abs(uv-0.5),vec2(0.5+dx.x)))) return normalIn;
     float c=fppRippleRaw(uv,selector);
     float l=fppRippleRaw(uv-dx,selector);
     float r=fppRippleRaw(uv+dx,selector);

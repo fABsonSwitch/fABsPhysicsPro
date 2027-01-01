@@ -51,18 +51,25 @@ vec3 fppFftTap(vec2 uv,float layer,float lod) {
     if(lod==low) return first;
     return mix(first,fppFftLod(uv,layer,low+1.0),lod-low);
 }
+// Pick the mip once for all four taps instead of repeating the choice and
+// the level blend inside each of them.
+vec3 fppFftSpline(vec4 at,vec2 left,float layer,float level) {
+    vec3 bottom=mix(fppFftLod(at.zy,layer,level),fppFftLod(at.xy,layer,level),left.x);
+    vec3 top=mix(fppFftLod(at.zw,layer,level),fppFftLod(at.xw,layer,level),left.x);
+    return mix(top,bottom,left.y);
+}
 vec3 fppFftCubic(vec2 uv,float layer,float lod) {
     // The last level is one texel with identical wrapped neighbors.
     if(lod>=@LAST@.0) return fppFftLod(uv,layer,@LAST@.0);
+    float low=floor(lod);
     vec2 q=fract(uv)*fppFftN-0.5;
     vec2 a=fract(q),b=1.0-a;
     vec2 l=b*b*b/6.0,r=a*a*a/6.0;
     vec2 left=l+(4.0-6.0*a*a+3.0*a*a*a)/6.0;
-    vec2 low=(floor(q)+0.5-l/left)/fppFftN;
-    vec2 high=(floor(q)+1.5+r/(1.0-left))/fppFftN;
-    vec3 bottom=mix(fppFftTap(vec2(high.x,low.y),layer,lod),fppFftTap(low,layer,lod),left.x);
-    vec3 top=mix(fppFftTap(high,layer,lod),fppFftTap(vec2(low.x,high.y),layer,lod),left.x);
-    return mix(top,bottom,left.y);
+    vec4 at=vec4((floor(q)+0.5-l/left)/fppFftN,(floor(q)+1.5+r/(1.0-left))/fppFftN);
+    vec3 first=fppFftSpline(at,left,layer,low);
+    if(lod==low) return first;
+    return mix(first,fppFftSpline(at,left,layer,low+1.0),lod-low);
 }
 vec3 fppFftNormal(vec2 p,float weight,out float crest) {
     crest=0.0;

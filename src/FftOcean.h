@@ -3,6 +3,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <emmintrin.h>
+#include <memory>
 #include <numbers>
 #include <span>
 #include <stdexcept>
@@ -141,6 +143,64 @@ inline V encode(V horizontal,V depth,int layer,int n,float history,Settings cons
     }
     return {.5f+.5f*normal.x,foam,.5f+.5f*normal.z};
 }
+// Mode data never changes between updates, so copies of an ocean share it.
+// Cells are stored with z contiguous: the horizontal pass works on several
+// rows at once and reads one value for each of them.
+struct Spectrum {
+    std::vector<float> fr,fi,br,bi,kx,kz;
+    std::vector<float> omega; // One quadrant, x then z, each 0..n/2.
+};
+
+// Several independent radix-2 transforms side by side. A vector lane belongs
+// to one transform, so each value sees the operations of the scalar version
+// in the same order. No contraction or reassociation is allowed here.
+inline constexpr int lanes=8;
+struct Plane {float *re,*im;};
+struct Twiddle {
+    __m128 r,i;
+    explicit Twiddle(Complex c):r(_mm_set1_ps(c.r)),i(_mm_set1_ps(c.i)) {}
+};
+struct Wide {
+    __m128 r,i;
+    static Wide load(Plane p,int k) {return {_mm_loadu_ps(p.re+k),_mm_loadu_ps(p.im+k)};}
+    void store(Plane p,int k) const {_mm_storeu_ps(p.re+k,r);_mm_storeu_ps(p.im+k,i);}
+    Wide operator+(Wide b) const {return {_mm_add_ps(r,b.r),_mm_add_ps(i,b.i)};}
+    Wide operator-(Wide b) const {return {_mm_sub_ps(r,b.r),_mm_sub_ps(i,b.i)};}
+    Wide operator*(Twiddle const& b) const {
+        return {_mm_sub_ps(_mm_mul_ps(r,b.r),_mm_mul_ps(i,b.i)),
+                _mm_add_ps(_mm_mul_ps(r,b.i),_mm_mul_ps(i,b.r))};
+    }
+};
+// Run stages len=2 up to len=last. Two stages share one pass over memory.
+inline void stages(Plane p,int n,int last,Complex const* roots) {
+    int half=1;
+    for(;half*4<=last;half*=4) {
+        int const delta=n/(4*half),stride=half*lanes;
+        for(int j=0;j<half;++j) {
+            Twiddle const a(roots[2*j*delta]),b(roots[j*delta]),c(roots[(j+half)*delta]);
+            for(int row=j;row<n;row+=4*half) for(int k=row*lanes;k<(row+1)*lanes;k+=4) {
+                auto const p0=Wide::load(p,k),p1=Wide::load(p,k+stride)*a;
+                auto const p2=Wide::load(p,k+2*stride),p3=Wide::load(p,k+3*stride)*a;
+                auto const q0=p0+p1,q1=p0-p1,q2=(p2+p3)*b,q3=(p2-p3)*c;
+                (q0+q2).store(p,k);
+                (q1+q3).store(p,k+stride);
+                (q0-q2).store(p,k+2*stride);
+                (q1-q3).store(p,k+3*stride);
+            }
+        }
+    }
+    if(half*2<=last) {
+        int const delta=n/(2*half),stride=half*lanes;
+        for(int j=0;j<half;++j) {
+            Twiddle const a(roots[j*delta]);
+            for(int row=j;row<n;row+=2*half) for(int k=row*lanes;k<(row+1)*lanes;k+=4) {
+                auto const p0=Wide::load(p,k),p1=Wide::load(p,k+stride)*a;
+                (p0+p1).store(p,k);
+                (p0-p1).store(p,k+stride);
+            }
+        }
+    }
+}
 } // namespace detail
 
 // Temporary contact approximation while the renderer has no displacement readback.
@@ -174,8 +234,9 @@ inline Sample fallback(Settings const& settings,double fftSeconds,double x,doubl
 class Ocean {
     Settings settings;
     int n,area;
-    std::vector<detail::Mode> modes;
-    std::vector<Bin> work;
+    std::shared_ptr<detail::Spectrum const> modes;
+    // Three complex fields. Work holds strips of eight columns in turn.
+    std::vector<float> work,strip,turns;
     std::vector<V> displacement,normalFoam,temp,filtered;
     std::vector<Complex> roots;
     std::vector<int> reverse;
@@ -193,25 +254,136 @@ class Ocean {
     void initialize() {
         initializedRotation=settings.rotation;
         float const a=settings.rotation*(std::numbers::pi_v<float>/180.f),c=std::cos(a),s=std::sin(a);
-        for(int l=0;l<4;++l) for(int z=0;z<n;++z) for(int x=0;x<n;++x)
-            modes[l*area+z*n+x]=detail::mode(x,z,l,n,c,s,settings.turbulence);
+        auto next=std::make_shared<detail::Spectrum>();
+        for(auto* v:{&next->fr,&next->fi,&next->br,&next->bi,&next->kx,&next->kz}) v->resize(4*area);
+        int const half=n/2,side=half+1;
+        next->omega.resize(4*side*side);
+        for(int l=0;l<4;++l) for(int z=0;z<n;++z) for(int x=0;x<n;++x) {
+            auto const m=detail::mode(x,z,l,n,c,s,settings.turbulence);
+            int const k=l*area+x*n+z;
+            next->fr[k]=m.forward.r;next->fi[k]=m.forward.i;
+            next->br[k]=m.backward.r;next->bi[k]=m.backward.i;
+            next->kx[k]=m.kx;next->kz[k]=m.kz;
+            if(x<=half && z<=half) next->omega[(l*side+x)*side+z]=m.omega;
+        }
+        modes=std::move(next);
     }
-    void transform(int first,int stride) {
-        for(int i=0;i<n;++i) if(reverse[i]>i) std::swap(work[first+i*stride],work[first+reverse[i]*stride]);
-        for(int len=2;len<=n;len*=2) {
-            int const half=len/2, delta=n/len;
-            for(int row=0;row<n;row+=len) for(int j=0;j<half;++j) {
-                int const k=first+(row+j)*stride;
-                auto const a=work[k];
-                auto const b=work[k+half*stride]*roots[j*delta];
-                work[k]=a+b;
-                work[k+half*stride]=a-b;
+    // Mirroring or swapping x and z leaves the frequency unchanged. Evaluate
+    // each rotation once, then lay out cosine and sine rows for every z.
+    void rotate(int layer,float time) {
+        int const half=n/2,side=half+1;
+        float const* omega=modes->omega.data()+layer*side*side;
+        float *c=turns.data(),*s=c+side*n;
+        for(int x=0;x<=half;++x) {
+            for(int z=x;z<=half;++z) {
+                float const angle=omega[x*side+z]*time;
+                c[x*n+z]=c[z*n+x]=std::cos(angle);
+                s[x*n+z]=s[z*n+x]=std::sin(angle);
             }
         }
+        for(int x=0;x<=half;++x) for(int z=1;z<half;++z) {
+            c[x*n+n-z]=c[x*n+z];
+            s[x*n+n-z]=s[x*n+z];
+        }
+    }
+    // Plane f of a strip: fields x, y, z with real and imaginary parts.
+    detail::Plane plane(float* strips,int field) const {
+        int const size=n*detail::lanes;
+        return {strips+2*field*size,strips+(2*field+1)*size};
+    }
+    void rows(int layer,int z) {
+        using detail::lanes;
+        auto const& m=*modes;
+        int const half=n/2;
+        float const *cosines=turns.data(),*sines=cosines+(half+1)*n;
+        detail::Plane const px=plane(strip.data(),0),py=plane(strip.data(),1),pz=plane(strip.data(),2);
+        __m128 const negative=_mm_set1_ps(-0.f);
+        for(int x=0;x<n;++x) {
+            int const turn=(x<=half?x:n-x)*n+z,cell=layer*area+x*n+z,out=reverse[x]*lanes;
+            for(int k=0;k<lanes;k+=4) {
+                auto read=[&](std::vector<float> const& v){return _mm_loadu_ps(v.data()+cell+k);};
+                __m128 const c=_mm_loadu_ps(cosines+turn+k),s=_mm_loadu_ps(sines+turn+k);
+                __m128 const back=_mm_xor_ps(s,negative);
+                __m128 const fr=read(m.fr),fi=read(m.fi),br=read(m.br),bi=read(m.bi);
+                __m128 const hr=_mm_add_ps(_mm_sub_ps(_mm_mul_ps(fr,c),_mm_mul_ps(fi,back)),
+                                           _mm_sub_ps(_mm_mul_ps(br,c),_mm_mul_ps(bi,s)));
+                __m128 const hi=_mm_add_ps(_mm_add_ps(_mm_mul_ps(fr,back),_mm_mul_ps(fi,c)),
+                                           _mm_add_ps(_mm_mul_ps(br,s),_mm_mul_ps(bi,c)));
+                // Conjugate all three fields once before the horizontal pass.
+                __m128 const nr=_mm_xor_ps(hr,negative),ni=_mm_xor_ps(hi,negative);
+                __m128 const kx=read(m.kx),kz=read(m.kz);
+                _mm_storeu_ps(px.re+out+k,_mm_mul_ps(ni,kx));
+                _mm_storeu_ps(px.im+out+k,_mm_mul_ps(nr,kx));
+                _mm_storeu_ps(py.re+out+k,hr);
+                _mm_storeu_ps(py.im+out+k,ni);
+                _mm_storeu_ps(pz.re+out+k,_mm_mul_ps(ni,kz));
+                _mm_storeu_ps(pz.im+out+k,_mm_mul_ps(nr,kz));
+            }
+        }
+        for(int f=0;f<3;++f) detail::stages(plane(strip.data(),f),n,n,roots.data());
+        // Turn finished rows into the bit-reversed input of the column pass.
+        int const size=n*lanes;
+        for(int f=0;f<6;++f) for(int x=0;x<n;x+=4) {
+            float* to=work.data()+(x/lanes)*6*size+f*size+(x&(lanes-1));
+            float const* from=strip.data()+f*size+x*lanes;
+            for(int k=0;k<lanes;k+=4) {
+                __m128 a=_mm_loadu_ps(from+k),b=_mm_loadu_ps(from+lanes+k);
+                __m128 c=_mm_loadu_ps(from+2*lanes+k),d=_mm_loadu_ps(from+3*lanes+k);
+                _MM_TRANSPOSE4_PS(a,b,c,d);
+                _mm_storeu_ps(to+reverse[z+k]*lanes,a);
+                _mm_storeu_ps(to+reverse[z+k+1]*lanes,b);
+                _mm_storeu_ps(to+reverse[z+k+2]*lanes,c);
+                _mm_storeu_ps(to+reverse[z+k+3]*lanes,d);
+            }
+        }
+    }
+    void columns(int layer,int x) {
+        using detail::lanes;
+        float* data=work.data()+(x/lanes)*6*n*lanes;
+        for(int f=0;f<3;++f) detail::stages(plane(data,f),n,n/2,roots.data());
+        // Only the real part is published, so the last stage computes no other.
+        int const half=n/2;
+        float const even[4]{0.f,-0.f,0.f,-0.f};
+        __m128 const flipEven=_mm_loadu_ps(even),flipOdd=_mm_xor_ps(flipEven,_mm_set1_ps(-0.f));
+        __m128 const height=_mm_set1_ps(vertical[layer]);
+        V* out=displacement.data()+layer*area+x;
+        for(int z=0;z<half;++z) {
+            detail::Twiddle const root(roots[z]);
+            __m128 const flip=(z&1)?flipOdd:flipEven; // half is even
+            for(int k=0;k<lanes;k+=4) {
+                __m128 top[3],bottom[3];
+                for(int f=0;f<3;++f) {
+                    auto const p=plane(data,f);
+                    int const at=z*lanes+k,to=at+half*lanes;
+                    __m128 const a=_mm_loadu_ps(p.re+at);
+                    __m128 const b=_mm_sub_ps(_mm_mul_ps(_mm_loadu_ps(p.re+to),root.r),
+                                              _mm_mul_ps(_mm_loadu_ps(p.im+to),root.i));
+                    top[f]=_mm_xor_ps(_mm_add_ps(a,b),flip);
+                    bottom[f]=_mm_xor_ps(_mm_sub_ps(a,b),flip);
+                }
+                top[1]=_mm_mul_ps(top[1],height);
+                bottom[1]=_mm_mul_ps(bottom[1],height);
+                interleave(&out[z*n+k].x,top);
+                interleave(&out[(z+half)*n+k].x,bottom);
+            }
+        }
+    }
+    // Write four x, y, z triples.
+    static void interleave(float* out,__m128 const (&p)[3]) {
+        __m128 const xy=_mm_unpacklo_ps(p[0],p[1]),XY=_mm_unpackhi_ps(p[0],p[1]);
+        __m128 const zx=_mm_shuffle_ps(p[2],p[0],_MM_SHUFFLE(1,1,0,0)); // z0 z0 x1 x1
+        __m128 const yz=_mm_shuffle_ps(p[1],p[2],_MM_SHUFFLE(1,1,1,1)); // y1 y1 z1 z1
+        __m128 const zX=_mm_shuffle_ps(p[2],p[0],_MM_SHUFFLE(3,3,2,2)); // z2 z2 x3 x3
+        __m128 const YZ=_mm_shuffle_ps(p[1],p[2],_MM_SHUFFLE(3,3,3,3)); // y3 y3 z3 z3
+        _mm_storeu_ps(out,_mm_shuffle_ps(xy,zx,_MM_SHUFFLE(2,0,1,0)));
+        _mm_storeu_ps(out+4,_mm_shuffle_ps(yz,XY,_MM_SHUFFLE(1,0,2,0)));
+        _mm_storeu_ps(out+8,_mm_shuffle_ps(zX,YZ,_MM_SHUFFLE(2,0,2,0)));
     }
     int index(int x,int z) const {return (z&(n-1))*n+(x&(n-1));}
     // Layer 3 samples the cubic B-spline exactly halfway between texel centers.
     void filter(V const* source) {
+        temp.resize(area);
+        filtered.resize(area);
         auto sum=[](V a,V b,V c,V d){return ((b+c)*23.f+(a+d))*(1.f/48.f);};
         for(int z=0;z<n;++z) for(int x=0;x<n;++x)
             temp[z*n+x]=sum(source[index(x-2,z)],source[index(x-1,z)],source[index(x,z)],source[index(x+1,z)]);
@@ -246,8 +418,8 @@ class Ocean {
     }
 public:
     explicit Ocean(Settings s={}) : settings(s),n(check(s)),area(n*n),
-        modes(4*area),work(area),displacement(4*area),normalFoam(4*area),
-        temp(area),filtered(area),roots(n/2),reverse(n) {
+        work(6*area),strip(6*n*detail::lanes),turns(2*(n/2+1)*n),
+        displacement(4*area),normalFoam(4*area),roots(n/2),reverse(n) {
         settings.heading(s.rotation);
         for(int i=0;i<n/2;++i) {
             float const angle=tau*i/n;
@@ -267,36 +439,9 @@ public:
         float const time=fftSeconds*1.5f;
         if(!std::isfinite(time) || !std::isfinite(time*64.f)) return false;
         for(int l=0;l<4;++l) {
-            // Mirroring x or z leaves the frequency unchanged. Compute each
-            // rotation once, retaining each cell's own amplitude and direction.
-            auto const* layer=modes.data()+l*area;
-            int const half=n/2;
-            for(int z=0;z<=half;++z) {
-                int const row=z*n, opposite=(n-z)*n;
-                bool const pair=z>0 && z<half;
-                for(int x : {0,half}) {
-                    auto const turn=layer[row+x].turn(time);
-                    work[row+x]=layer[row+x].phase(turn);
-                    if(pair) work[opposite+x]=layer[opposite+x].phase(turn);
-                }
-                for(int x=1;x<half;++x) {
-                    auto const turn=layer[row+x].turn(time);
-                    work[row+x]=layer[row+x].phase(turn);
-                    work[row+n-x]=layer[row+n-x].phase(turn);
-                    if(pair) {
-                        work[opposite+x]=layer[opposite+x].phase(turn);
-                        work[opposite+n-x]=layer[opposite+n-x].phase(turn);
-                    }
-                }
-            }
-            for(int i=0;i<n;++i) transform(i*n,1);
-            for(int i=0;i<n;++i) transform(i,n);
-            for(int z=0;z<n;++z) for(int x=0;x<n;++x) {
-                int const k=z*n+x;
-                auto const& p=work[k];
-                float const sign=((x+z)&1)?-1.f:1.f;
-                displacement[l*area+k]={sign*p.x.r,sign*p.y.r*vertical[l],sign*p.z.r};
-            }
+            rotate(l,time);
+            for(int z=0;z<n;z+=detail::lanes) rows(l,z);
+            for(int x=0;x<n;x+=detail::lanes) columns(l,x);
             if(shading) surface(l);
         }
         ready=true;

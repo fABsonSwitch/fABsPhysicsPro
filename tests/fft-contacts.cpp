@@ -114,5 +114,24 @@ int main() {
     point.y=70;
     assert(fft::contact(retained,point,13.f,{}, {},contact,true));
     assert(contact.contact==FPP_WAVE_OUTSIDE);
-    std::cout<<"FFT tags, contact worker, midnight wrap, retained grids and teardown passed\n";
+    {
+        WaveControls frozen{};
+        frozen.speed=0;
+        fft::Contacts worker(settings,frozen);
+        auto waitFor=[&](int tick,uint64_t serial,float rain) {
+            auto frame=worker.advance(tick,rain,rain);
+            for(int i=0;i<1000 && frame.serial<serial;++i) {
+                std::this_thread::sleep_for(1ms);
+                frame=worker.advance(tick,rain,rain);
+            }
+            assert(frame.grid && frame.serial==serial);
+            return frame;
+        };
+        auto clear=waitFor(1000,1,0);
+        auto storm=waitFor(1030,2,1);
+        assert(storm.clock.seconds==clear.clock.seconds);
+        assert(storm.grid==clear.grid);
+        assert(storm.clock.amplitude()!=clear.clock.amplitude());
+    }
+    std::cout<<"FFT tags, contact worker, midnight wrap, frozen phase, retained grids and teardown passed\n";
 }
