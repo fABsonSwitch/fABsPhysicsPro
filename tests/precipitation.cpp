@@ -23,6 +23,36 @@ int main() {
     assert(precipitationAt(false,true,72,71,warm)==Precipitation::Snow && observed==71);
     assert(precipitationAt(false,true,INT_MIN,INT_MIN,warm)==Precipitation::Rain && observed==INT_MIN);
 
+    // Compare every height at the edges, including fallback calls that depend
+    // on the actual spawn Y. Repeat with different weather in a new tick.
+    int reads=0,probes=0;
+    for(int tick=0;tick<2;++tick) {
+        SpawnClimate cache{-300,17};
+        for(int dy=-1;dy<=26;++dy) for(int x=-315;x<=-285;++x) for(int z=2;z<=32;++z) {
+            int const floorY=60+(x+z)%7;
+            int const y=floorY+dy;
+            auto classify=[&](bool& reusable) {
+                return precipitationAt(x%7==0,z%9!=0,y,floorY,[&](int base) {
+                    if(x%11==0) {
+                        reusable=false;
+                        return y%2==0;
+                    }
+                    return base<floorY+tick+1;
+                });
+            };
+            bool ignored=true;
+            auto const expected=classify(ignored);
+            ++probes;
+            auto const actual=cache.get(x,z,y,floorY,[&](bool& reusable) {
+                ++reads;
+                return classify(reusable);
+            });
+            assert(actual==expected);
+        }
+    }
+    assert(reads*10<probes*6);
+    std::cout<<"Spawn climate "<<reads<<" reads for "<<probes<<" comparisons\n";
+
     FppPrecipitationV1 d{0.1,2.4,0,0,3,0,0.23f,0xAFFFFFFFu,FPP_RAIN,0};
     Vector v{0.1,-0.6,0};
     for(int i=1;i<=20;++i) {

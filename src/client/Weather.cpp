@@ -229,6 +229,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     // Limit failed probes so a tiny opening cannot block a frame.
     int const attempts = left*(batched ? 6 : 4);
     WeatherEffects effects;
+    SpawnClimate climateColumns{x,z};
     for (int attempt=0; attempt<attempts && left; ++attempt) {
         double const dx = 2.*unit()-1., dy = 2.*unit()-1., dz = 2.*unit()-1.;
         if (dx*dx+dy*dy+dz*dz > 1.) continue;
@@ -237,13 +238,16 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         if(py<bottom || py>=top) continue;
         int const motionHeight=std::max(bottom,heights.top(px,pz,topAt));
         if(py<motionHeight || !blocks.canSeeSky(p) || !blocks.getBlock(p).isAir()) continue;
-        BlockPos const column{px,y,pz};
-        auto const& biome=blocks.getBiome(column);
-        auto const kind=precipitationAt(desert(biome),permitsPrecipitation(biome),py,motionHeight,
-            [&](int base) {
+        auto const kind=climateColumns.get(px,pz,py,motionHeight,[&](bool& reusable) {
+            auto const& biome=blocks.getBiome(BlockPos{px,y,pz});
+            return precipitationAt(desert(biome),permitsPrecipitation(biome),py,motionHeight,[&](int base) {
                 auto const temperature=biome.getTemperature(blocks,BlockPos{px,base,pz});
-                return std::isfinite(temperature) ? temperature>=0.15f : weather->isRainingAt(blocks,p);
+                if(std::isfinite(temperature)) return temperature>=0.15f;
+                // The fallback uses the candidate's actual Y, even for the same base.
+                reusable=false;
+                return weather->isRainingAt(blocks,p);
             });
+        });
         if (kind == Precipitation::None) continue;
         Vector const wind=field.direction(px,py,pz);
         auto const v = launchWeather(kind,wind,strength,unit);

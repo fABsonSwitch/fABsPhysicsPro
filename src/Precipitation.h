@@ -4,15 +4,45 @@
 
 namespace physics_pro {
 
+inline int precipitationBase(int spawnY,int motionHeight) {
+    return int(std::max(int64_t(spawnY)-14,int64_t(motionHeight)));
+}
+
 // The biome and permission are sampled at camera Y in the candidate XZ column.
 // Java then evaluates temperature on that biome at the lower end of the spawn range.
 template<class WarmEnough>
 Precipitation precipitationAt(bool desert,bool permits,int spawnY,int motionHeight,WarmEnough&& warmEnough) {
     if(spawnY<motionHeight || (!desert && !permits)) return Precipitation::None;
     if(desert) return Precipitation::Dust;
-    int const base=int(std::max(int64_t(spawnY)-14,int64_t(motionHeight)));
+    int const base=precipitationBase(spawnY,motionHeight);
     return climate(false,true,warmEnough(base));
 }
+
+// One spawn pass uses one camera Y and one world. Cache the climate decision,
+// never a biome reference. Temperature changes with the lower sample height.
+class SpawnClimate {
+    struct Entry {
+        int base{};
+        std::optional<Precipitation> kind;
+    };
+    int cx,cz;
+    std::array<Entry,29*29> cells{};
+public:
+    SpawnClimate(int x,int z):cx(x),cz(z){}
+    template<class Read>
+    Precipitation get(int x,int z,int spawnY,int motionHeight,Read&& read) {
+        if(spawnY<motionHeight) return Precipitation::None;
+        int const base=precipitationBase(spawnY,motionHeight);
+        int64_t const i=int64_t(x)-cx+14,j=int64_t(z)-cz+14;
+        bool reusable=true;
+        if(i<0 || i>=29 || j<0 || j>=29) return read(reusable);
+        auto& entry=cells[size_t(i+29*j)];
+        if(entry.kind && entry.base==base) return *entry.kind;
+        auto const kind=read(reusable);
+        if(reusable) entry={base,kind};
+        return kind;
+    }
+};
 
 // Call once per surviving particle after incrementing age. Construction already
 // moved it once at launch speed. The caller handles distance and collision.

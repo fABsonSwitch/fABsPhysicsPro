@@ -167,6 +167,7 @@ bool blocksActive{},weatherRenderer{};
 SprintStats sprintStats;
 uint64_t weatherTicks{},weatherMicros{},peakWeatherMicros{};
 int weatherPeak{};
+struct WeatherPeakSample {uint64_t simulation{};int before{},after{};} slowestWeather;
 struct DebrisTotals {uint64_t ticks{},steps{},spawned{},wet{},sleeping{},contacts{},waves{},currents{};};
 std::array<DebrisTotals,3> perDimension{};
 uint64_t blockEvents{},fragments{},droppedEvents{},blockContacts{},peakObjects{},terrainReads{};
@@ -606,19 +607,25 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             (weather_particles::levelKey()==reinterpret_cast<uintptr_t>(&level) ||
              weather_particles::publish(*local,nullptr,state,needsWeatherModel));
         weatherScene.extended(batch,settings.performanceLimits.weatherParticles);
+        int const beforeWeather=weatherScene.liveCount();
         auto start=std::chrono::steady_clock::now();
         if(step.replay) weatherScene.beginReplayBirths(replay::weatherSeed(windTick));
         updateWeatherEffects(level,*camera,viewEye,settings,weatherBudget,weatherScene,field,
                              replay::weatherSource(state,unit),batch,windTick,replay::weatherSource<true>(state,unit));
         weatherReady=weatherScene.liveCount()>0;
         if(batch && weatherReady) {
+            auto const simulated=std::chrono::steady_clock::now();
             weatherReady=weather_particles::publish(*local,&weatherScene,state,needsWeatherModel);
             if(step.replay && weatherReady && !(state.flags&PLAYBACK_STATE_EXPORTING))
                 rainHistory.mark(reinterpret_cast<uintptr_t>(dimensionHere),state.currentTick,viewEye);
             auto const micros=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now()-start).count());
             weatherMicros+=micros;
-            peakWeatherMicros=std::max(peakWeatherMicros,micros);
+            if(micros>peakWeatherMicros) {
+                peakWeatherMicros=micros;
+                slowestWeather={uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                    simulated-start).count()),beforeWeather,weatherScene.liveCount()};
+            }
             weatherPeak=std::max(weatherPeak,weatherScene.liveCount());
             ++weatherTicks;
         } else if(weather_particles::levelKey()) weather_particles::clear();
@@ -1094,8 +1101,10 @@ void clearSceneLocked() {
         splashAudio.started,splashAudio.failed);
     splashAudio={};
     if(weatherTicks) ll::mod::NativeMod::current()->getLogger().info(
-        "Weather ticks {} peak {} average {} us max {} us {}",weatherTicks,weatherPeak,weatherMicros/weatherTicks,
-        peakWeatherMicros,weather_particles::diagnostics());
+        "Weather ticks {} peak {} average {} us max {} us (simulate {} publish {} us, count {} to {}) {}",
+        weatherTicks,weatherPeak,weatherMicros/weatherTicks,peakWeatherMicros,slowestWeather.simulation,
+        peakWeatherMicros-slowestWeather.simulation,slowestWeather.before,slowestWeather.after,weather_particles::diagnostics());
+    slowestWeather={};
     weatherTicks=weatherMicros=peakWeatherMicros=0;
     weatherPeak=0;
     clearTransientLocked();
