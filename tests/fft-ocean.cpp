@@ -66,6 +66,39 @@ void frequencies() {
     assert(field.setHeading(359) && !field.setHeading(1));
 }
 
+// Independent direct sums on both sides of a strip boundary and on the
+// wrap seam. Visit modes in natural order without the worker's permutation.
+void stripEdges() {
+    for(int n:{32,64,128,256}) {
+        Settings s;
+        s.resolution=n;
+        s.rotation=37.f;
+        float const angle=s.rotation*(std::numbers::pi_v<float>/180.f);
+        float const c=std::cos(angle),sn=std::sin(angle);
+        Ocean grid(s);
+        constexpr float seconds=1.375f;
+        assert(grid.update(seconds,false));
+        for(int l=0;l<4;++l) {
+            int const x[]={7,8,n-1,0},z[]={8,8,0,n-2};
+            Sample expected[4]{};
+            for(int j=0;j<n;++j) for(int i=0;i<n;++i) {
+                auto const m=detail::mode(i,j,l,n,c,sn,s.turbulence);
+                auto const bin=m.phase(m.turn(seconds*1.5f));
+                for(int p=0;p<4;++p) {
+                    double const a=2.*std::numbers::pi*((x[p]*i+z[p]*j)%n)/n;
+                    double const cs=std::cos(a),ss=std::sin(a);
+                    auto project=[&](Complex v){return v.r*cs+v.i*ss;};
+                    expected[p]=expected[p]+Sample{project(bin.x),project(bin.y),project(bin.z)};
+                }
+            }
+            for(int p=0;p<4;++p) {
+                auto ref=expected[p]*((x[p]+z[p])%2 ? -1. : 1.);
+                check(grid.positions(l)[z[p]*n+x[p]],ref.x,ref.y*vertical[l],ref.z);
+            }
+        }
+    }
+}
+
 void channels() {
     Settings s;
     s.resolution=64;
@@ -133,6 +166,7 @@ void timing() {
 int main() {
     settings();
     frequencies();
+    stripEdges();
     channels();
     timing();
     std::puts("FFT settings, directions, direct Fourier sums, normals, foam and contacts passed.");

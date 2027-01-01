@@ -144,17 +144,23 @@ inline V encode(V horizontal,V depth,int layer,int n,float history,Settings cons
     return {.5f+.5f*normal.x,foam,.5f+.5f*normal.z};
 }
 // Mode data never changes between updates, so copies of an ocean share it.
-// Cells are stored with z contiguous: the horizontal pass works on several
-// rows at once and reads one value for each of them.
+// The horizontal pass consumes eight rows of each field at a time. Keep a
+// strip contiguous in transform order so each cache line is read just once.
+inline constexpr int lanes=8;
+// Stagger adjacent scratch strips by one cache line. Without the pad
+// the transpose writes the same sets at every power-of-two resolution.
+constexpr int stripPitch(int n) {return 6*n*lanes+16;}
+struct alignas(64) Modes {
+    float fr[lanes],fi[lanes],br[lanes],bi[lanes],kx[lanes],kz[lanes];
+};
 struct Spectrum {
-    std::vector<float> fr,fi,br,bi,kx,kz;
+    std::vector<Modes> strips;
     std::vector<float> omega; // One quadrant, x then z, each 0..n/2.
 };
 
 // Several independent radix-2 transforms side by side. A vector lane belongs
 // to one transform, so each value sees the operations of the scalar version
 // in the same order. No contraction or reassociation is allowed here.
-inline constexpr int lanes=8;
 struct Plane {float *re,*im;};
 struct Twiddle {
     __m128 r,i;
@@ -255,15 +261,18 @@ class Ocean {
         initializedRotation=settings.rotation;
         float const a=settings.rotation*(std::numbers::pi_v<float>/180.f),c=std::cos(a),s=std::sin(a);
         auto next=std::make_shared<detail::Spectrum>();
-        for(auto* v:{&next->fr,&next->fi,&next->br,&next->bi,&next->kx,&next->kz}) v->resize(4*area);
+        using detail::lanes;
+        next->strips.resize(4*area/lanes);
         int const half=n/2,side=half+1;
         next->omega.resize(4*side*side);
-        for(int l=0;l<4;++l) for(int z=0;z<n;++z) for(int x=0;x<n;++x) {
+        for(int l=0;l<4;++l) for(int block=0;block<n;block+=lanes)
+        for(int row=0;row<n;++row) for(int k=0;k<lanes;++k) {
+            int const x=reverse[row],z=block+k;
             auto const m=detail::mode(x,z,l,n,c,s,settings.turbulence);
-            int const k=l*area+x*n+z;
-            next->fr[k]=m.forward.r;next->fi[k]=m.forward.i;
-            next->br[k]=m.backward.r;next->bi[k]=m.backward.i;
-            next->kx[k]=m.kx;next->kz[k]=m.kz;
+            auto& group=next->strips[(l*area+block*n)/lanes+row];
+            group.fr[k]=m.forward.r;group.fi[k]=m.forward.i;
+            group.br[k]=m.backward.r;group.bi[k]=m.backward.i;
+            group.kx[k]=m.kx;group.kz[k]=m.kz;
             if(x<=half && z<=half) next->omega[(l*side+x)*side+z]=m.omega;
         }
         modes=std::move(next);
@@ -293,15 +302,18 @@ class Ocean {
     }
     void rows(int layer,int z) {
         using detail::lanes;
-        auto const& m=*modes;
+        auto const* groups=modes->strips.data()+(layer*area+z*n)/lanes;
         int const half=n/2;
         float const *cosines=turns.data(),*sines=cosines+(half+1)*n;
         detail::Plane const px=plane(strip.data(),0),py=plane(strip.data(),1),pz=plane(strip.data(),2);
         __m128 const negative=_mm_set1_ps(-0.f);
-        for(int x=0;x<n;++x) {
-            int const turn=(x<=half?x:n-x)*n+z,cell=layer*area+x*n+z,out=reverse[x]*lanes;
+        for(int row=0;row<n;++row) {
+            // Bit reversal is its own inverse. The strip already holds
+            // this row's six inputs, only the phase needs its original x.
+            int const x=reverse[row],turn=(x<=half?x:n-x)*n+z,out=row*lanes;
+            auto const& m=groups[row];
             for(int k=0;k<lanes;k+=4) {
-                auto read=[&](std::vector<float> const& v){return _mm_loadu_ps(v.data()+cell+k);};
+                auto read=[&](float const* v){return _mm_load_ps(v+k);};
                 __m128 const c=_mm_loadu_ps(cosines+turn+k),s=_mm_loadu_ps(sines+turn+k);
                 __m128 const back=_mm_xor_ps(s,negative);
                 __m128 const fr=read(m.fr),fi=read(m.fi),br=read(m.br),bi=read(m.bi);
@@ -323,8 +335,9 @@ class Ocean {
         for(int f=0;f<3;++f) detail::stages(plane(strip.data(),f),n,n,roots.data());
         // Turn finished rows into the bit-reversed input of the column pass.
         int const size=n*lanes;
+        int const pitch=detail::stripPitch(n);
         for(int f=0;f<6;++f) for(int x=0;x<n;x+=4) {
-            float* to=work.data()+(x/lanes)*6*size+f*size+(x&(lanes-1));
+            float* to=work.data()+(x/lanes)*pitch+f*size+(x&(lanes-1));
             float const* from=strip.data()+f*size+x*lanes;
             for(int k=0;k<lanes;k+=4) {
                 __m128 a=_mm_loadu_ps(from+k),b=_mm_loadu_ps(from+lanes+k);
@@ -339,7 +352,7 @@ class Ocean {
     }
     void columns(int layer,int x) {
         using detail::lanes;
-        float* data=work.data()+(x/lanes)*6*n*lanes;
+        float* data=work.data()+(x/lanes)*detail::stripPitch(n);
         for(int f=0;f<3;++f) detail::stages(plane(data,f),n,n/2,roots.data());
         // Only the real part is published, so the last stage computes no other.
         int const half=n/2;
@@ -418,7 +431,7 @@ class Ocean {
     }
 public:
     explicit Ocean(Settings s={}) : settings(s),n(check(s)),area(n*n),
-        work(6*area),strip(6*n*detail::lanes),turns(2*(n/2+1)*n),
+        work(detail::stripPitch(n)*(n/detail::lanes)),strip(6*n*detail::lanes),turns(2*(n/2+1)*n),
         displacement(4*area),normalFoam(4*area),roots(n/2),reverse(n) {
         settings.heading(s.rotation);
         for(int i=0;i<n/2;++i) {
