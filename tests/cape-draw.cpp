@@ -42,6 +42,16 @@ static Result steady(bool old,double rate,int frames=1000) {
     return out;
 }
 int main() {
+    assert(m::capeGeometry("geometry.cape") && m::capeGeometry("cape"));
+    for(auto name:{"geometry.epicfight.player","geometry.humanoid.custom","geometry.cape_rack",""})
+        assert(!m::capeGeometry(name));
+    assert(m::usableCape("textures/pack/blue",false));
+    assert(!m::usableCape("textures/pack/blue",true));
+    assert(!m::usableCape("",false));
+    assert(m::usableCape("",false,true));
+    assert(!m::usableCape("",true,true));
+    assert(!m::usableCape("textures/entity/cape_invisible",false,true));
+    assert(!m::usableCape("pack/Textures/Entity/Cape_Invisible.PNG",false));
     for(bool width:{false,true})for(bool height:{false,true})
     for(bool classic:{false,true})for(auto id:{"","00000000-0000-0000-0000-000000000000","cape-id"}) {
         auto actual=m::capeSource(width,height,id,classic);

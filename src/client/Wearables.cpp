@@ -66,7 +66,7 @@ struct Slot {
     Simulation sim;
     Pose last,now;
     Vec lastFeet{},nowFeet{};
-    bool live{},dynamic{},seen{},sneaking{};
+    bool live{},dynamic{},seen{},sneaking{},chestplate{};
     std::shared_ptr<mce::TexturePtr const> texture,skin;
     std::shared_ptr<ActorResourceDefinition> model;
 };
@@ -101,6 +101,28 @@ masking::CapeSource capeSource(Player const& player) {
     auto const& data=skin->mSkinImpl.get()->mObject;
     return masking::capeSource(data.mCapeImage->mWidth!=0,data.mCapeImage->mHeight!=0,
                                *data.mCapeId,data.mIsPersonaCapeOnClassicSkin);
+}
+// Some resource packs bind the cape directly through the render controller.
+// An unused cape bone on the player body is not evidence of a worn cape.
+bool drawsCape(Player const& player) {
+    auto* anim=player.mAnimationComponent.get();
+    if(!anim || anim->mRenderParams->mActor!=&player)return false;
+    auto* client=anim->tryGetClient();
+    if(!client)return false;
+    for(auto const& entry:*client->mRenderControllersToProcess) {
+        auto geometry=entry.mGeo.lock();
+        if(geometry && masking::capeGeometry(geometry->mGeoName->getString()))return true;
+    }
+    return false;
+}
+bool capeTexture(debris::particles::Resource const& model,mce::TexturePtr const& tex,bool equipped) {
+    if(!tex.mClientTexture)return false;
+    auto const& map=*model->mTextureMap;
+    auto body=map.find("default");
+    std::string_view path;
+    if(tex.mResourceLocationPtr)path=tex.mResourceLocationPtr->mPath->value;
+    return masking::usableCape(path,
+        body!=map.end() && body->second.mTexturePtrs->mColorTexture.get().mClientTexture.get()==tex.mClientTexture.get(),equipped);
 }
 std::atomic_bool enabled{};
 uintptr_t world{};
@@ -610,7 +632,18 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             if(uuid)target.uuid=uuid.asString();
             if(!self)target.playerName=player.getRealName();
         }
-        auto const sourceCape=capeSource(player);
+        auto sourceCape=capeSource(player);
+        debris::particles::Resource model;
+        if(sourceCape==masking::CapeSource::None) {
+            model=debris::particles::definition(player);
+            if(model) {
+                auto const& map=*model->mTextureMap;
+                auto cape=map.find("cape");
+                if(cape!=map.end() && capeTexture(model,cape->second.mTexturePtrs->mColorTexture.get(),false) &&
+                   drawsCape(player))
+                    sourceCape=masking::CapeSource::Client;
+            }
+        }
         bool const equippedCape=sourceCape!=masking::CapeSource::None;
         if(sourceCape==masking::CapeSource::Client)++stats.clientCapes;
         ++(equippedCape?stats.capes:stats.capeless);
@@ -649,7 +682,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             rig.emplace("body",Part{body,{{-.25,0.,-.125},{.25,.75,.125}}});
         }
         ++stats.rigs;
-        auto model=debris::particles::definition(player);
+        if(!model)model=debris::particles::definition(player);
         if(!model){++stats.noModel;return true;}
         // One loaded-cell lookup per wearer on the simulation thread.
         // Feed both channels to the light map. Pre-darkening vertex colours
@@ -699,7 +732,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                 auto handle=group->getTexture(::ResourceLocation{Core::PathView(piece.path.c_str())},false,std::nullopt,cg::TextureSetLayerType::Color);
                 tex=std::make_shared<mce::TexturePtr>(handle);
             }
-            if(layer.name.empty() && tex && masking::placeholderCape(tex->mResourceLocationPtr->mPath->value)) {
+            if(layer.name.empty() && tex && !capeTexture(model,*tex,true)) {
                 ++stats.placeholder;continue;
             }
             if(!tex || !tex->mClientTexture) {++stats.unresolved;++stats.missing;continue;}
@@ -709,25 +742,19 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             if(tex->mClientTexture->mIsMissingTexture!=IsMissingTexture::No) {
                 ++stats.badTexture;++stats.missing;continue;
             }
-            if(layer.name.empty() && sourceCape==masking::CapeSource::Client) {
-                // A skin can be changing while the render definition is
-                // available. Never substitute a body atlas for the cape.
-                auto const& map=*model->mTextureMap;
-                auto body=map.find("default");
-                if(body!=map.end() && body->second.mTexturePtrs->mColorTexture.get().mClientTexture.get()==tex->mClientTexture.get()) {
-                    ++stats.placeholder;continue;
-                }
-                ++stats.clientReady;
-            }
+            if(layer.name.empty() && sourceCape==masking::CapeSource::Client)++stats.clientReady;
             auto& slot=state.slots[{layer.part,layer.name}];
             if(slot.seen)continue;
+            bool const armored=layer.name.empty() && !view.hasElytra && a::includesPart(armor,"chest");
             auto const pose=it->second.pose;
             bool fresh=!slot.live || slot.dynamic!=layer.dynamic || detached(slot.now.origin,pose.origin);
             slot.last=fresh?pose:slot.now;slot.now=pose;
+            slot.chestplate=armored;
             slot.lastFeet=fresh?feet:slot.nowFeet;slot.nowFeet=feet;
             slot.dynamic=layer.dynamic;
             if(layer.dynamic) {
-                if(fresh && !slot.sim.initialize(piece.mesh.cloth,pose)){++stats.failed;continue;}
+                auto const anchor=capeAnchor(pose,armored);
+                if(fresh && !slot.sim.initialize(piece.mesh.cloth,anchor)){++stats.failed;continue;}
                 std::vector<Collider> parts;
                 parts.reserve(rig.size());
                 for(auto const& [name,part]:rig) {
@@ -735,7 +762,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
                     auto old=state.rig.find(name);
                     parts.push_back({fresh || old==state.rig.end()?part.pose:old->second.pose,part.pose,part.box});
                 }
-                Frame frame{pose,parts,{}};
+                Frame frame{anchor,parts,{}};
                 frame.localPlayer=self;
                 frame.underwater=player.isUnderLiquid(SharedTypes::v1_26_20::MaterialType::Water);
                 frame.changeInstantly=slot.sneaking!=player.isSneaking();
@@ -853,7 +880,10 @@ void render(Level& level,BaseActorRenderContext& view,Vec camera,double partial,
                             {std::clamp(double(v.u),0.,1.),a::textureV(textureSource,v.v)},alpha});
                     });
                 };
-                bool ok=slot.dynamic?slot.sim.draw(partial,emit,smooth,0,&pose):drawStatic(*piece.cloth,pose,emit);
+                bool ok;
+                if(!slot.dynamic)ok=drawStatic(*piece.cloth,capeAnchor(pose,slot.chestplate),emit);
+                else if(slot.chestplate)ok=drawArmoredCape(slot.sim,*piece.cloth,pose,partial,emit,smooth);
+                else ok=slot.sim.draw(partial,emit,smooth,0,&pose);
                 std::optional<Batch> skin;
                 if(ok && piece.player) {
                     skin.emplace();

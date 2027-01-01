@@ -227,7 +227,39 @@ static void glide() {
     }
 }
 
+static void chestplate() {
+    auto cape=c::skinCapePattern();
+    for(auto const& body:{south,west}) {
+        CHECK(near(c::capeAnchor(body,false).origin,body.origin));
+        c::Simulation sim;
+        CHECK(sim.initialize(cape,body));
+        auto const before=sim.position(22);
+        // The solver has a bare torso from the last tick. The next render
+        // already has the plate and a moving collar.
+        auto live=body;
+        live.origin=body.apply({0.,0.,.06});
+        for(double partial:{0.,.25,.5,.75,1.}) {
+            Mesh mesh;
+            CHECK(c::drawArmoredCape(sim,*cape,live,partial,
+                [&](m::Triangle const& face,Vec,float){mesh.push_back(face);},true));
+            CHECK(mesh.size()==320);
+            visit(mesh,[&](auto at,size_t index,auto const& vertex) {
+                auto local=live.local(vertex.position);
+                if(at.row==0) {
+                    CHECK(near(local,Vec{(at.column-5.)/16.,0.,3.125/16.}));
+                } else if(at.row<=13) {
+                    CHECK(local.z>3./16.);
+                } else if(at.row==16) {
+                    CHECK(near(vertex.position,*sim.position(index,partial)));
+                }
+            });
+        }
+        CHECK(near(*before,*sim.position(22)));
+    }
+}
+
 int main() {
+    chestplate();
     glide();
     poses();
     attachment();

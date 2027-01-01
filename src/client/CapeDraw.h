@@ -62,4 +62,13 @@ inline bool placeholderCape(std::string_view path) {
     if(ends(".png"))path.remove_suffix(4);
     return ends(empty);
 }
+// A named texture alone can be an unused resource on a capeless skin.
+// Only infer a cape without skin metadata from a selected cape geometry.
+inline bool capeGeometry(std::string_view name) noexcept {
+    return name=="geometry.cape" || name=="cape";
+}
+inline bool usableCape(std::string_view path,bool bodyAtlas,bool equipped=false) {
+    // An uploaded skin may have a live texture without a resource-pack path.
+    return !bodyAtlas && (equipped || !path.empty()) && !placeholderCape(path);
+}
 }

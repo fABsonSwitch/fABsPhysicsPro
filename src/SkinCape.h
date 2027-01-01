@@ -3,6 +3,41 @@
 #include <numbers>
 
 namespace physics_pro::cloth {
+// The cape starts two pixels behind the body pivot. A chestplate adds a
+// pixel to the back and slightly more at the shoulder seams.
+inline constexpr double chestCapeGap=1.125/16.;
+inline Pose capeAnchor(Pose body,bool chestplate) {
+    if(chestplate)body.origin=body.apply({0.,0.,chestCapeGap});
+    return body;
+}
+
+// Physics runs on ticks. Recheck the interpolated sheet against the current
+// animated chest at draw time without feeding corrections back as velocity.
+inline Vec clearChest(Vec point,Pose const& body) {
+    auto local=body.local(point);
+    constexpr double back=.125+chestCapeGap;
+    if(local.z>=back || std::abs(local.x)>.375 || local.y<-.0625 || local.y>.875)
+        return point;
+    local.z=back;
+    return body.apply(local);
+}
+template<class Emit>
+bool drawArmoredCape(Simulation const& sim,Pattern const& pattern,Pose const& body,
+                     double partial,Emit&& emit,bool smooth) {
+    std::array<Vec,187> sheet;
+    if(pattern.nodes().size()!=sheet.size())return false;
+    auto const pin=capeAnchor(body,true);
+    for(size_t i=0;i<sheet.size();++i) {
+        auto const& node=pattern.nodes()[i];
+        if(node.locked())sheet[i]=pin.apply(node.position);
+        else {
+            auto point=sim.position(i,partial);
+            if(!point)return false;
+            sheet[i]=clearChest(*point,body);
+        }
+    }
+    return sim.draw(partial,emit,smooth,0,nullptr,sheet);
+}
 // Ten pixels across and sixteen down, hinged at the back of the torso.
 // Store model UVs here. The renderer flips V once when sampling the cape.
 inline std::shared_ptr<Pattern const> skinCapePattern() {
