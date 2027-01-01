@@ -70,7 +70,7 @@ struct Stats {
     size_t tagged{};
 };
 inline Stats submit(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraPos,
-                    mce::TexturePtr const& atlas,Resource const& resource,Build const& built) {
+                    mce::TexturePtr const& atlas,Resource const& resource,Build const& built,float daylight=1.f) {
     auto& stack=screen.camera.worldMatrixStack.get();
     if(drawing || !resource || !atlas.mResourceLocationPtr || !atlas.mClientTexture ||
        built.faces.empty() || stack.stack->empty()) return {Result::Unavailable};
@@ -100,7 +100,7 @@ inline Stats submit(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraP
         p.mWorldPos.get()=Vec3{float(s.center.x),float(s.center.y),float(s.center.z)};
         p.mParticleDirection.get()=Vec3{float(s.normal.x),float(s.normal.y),float(s.normal.z)};
         p.mColor.get()=mce::Color(float(s.color.x),float(s.color.y),float(s.color.z),float(s.alpha));
-        p.mLightColor.get()=mce::Color(1.f,1.f,1.f,1.f);
+        p.mLightColor.get()=mce::Color(daylight,daylight,daylight,1.f);
         p.mAmbientLighting->sky->mValue=s.sky;
         p.mAmbientLighting->block->mValue=s.blockLight;
         p.mUV0.get()=Vec2{float(s.lo.u),float(s.lo.v)};

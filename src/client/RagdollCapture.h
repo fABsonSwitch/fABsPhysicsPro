@@ -16,6 +16,8 @@ struct Batch {
     std::vector<debris::draw::Vertex> vertices;
     bool triangulated{},tagged{},solid{};
     uint8_t sky=15,blockLight=0;
+    bool capeGrid{};
+    float daylight=1.f;
 };
 bool start(bool breakable,float threshold,int mode,bool tagged,float intensity,bool pvp);
 bool stop();

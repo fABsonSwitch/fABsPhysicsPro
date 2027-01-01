@@ -86,6 +86,7 @@ struct PlayerState {
     Actor const* owner{};
     bool customBack{};
     uint8_t sky=15,blockLight=0;
+    float daylight=1.f;
     Rig rig;
     std::map<std::pair<std::string,std::string>,Slot> slots;
 };
@@ -694,6 +695,8 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             auto const light=blocks.getBrightnessPair(cell);
             state.sky=light.sky->mValue;
             state.blockLight=light.block->mValue;
+            float const daylight=blocks.getBrightness(cell);
+            if(std::isfinite(daylight))state.daylight=std::clamp(daylight,0.f,1.f);
         }
         std::vector<Box> boxes;
         struct Step {Slot* slot;Frame frame;std::vector<Collider> parts;bool ok=false;};
@@ -859,6 +862,8 @@ void render(Level& level,BaseActorRenderContext& view,Vec camera,double partial,
                 if(tag.second.empty() && !slot.cape->beginDraw())continue;
                 Batch batch;
                 batch.sky=state.sky;batch.blockLight=state.blockLight;
+                batch.capeGrid=tag.second.empty();
+                batch.daylight=state.daylight;
                 batch.definition=slot.model;batch.texture=slot.texture;batch.triangulated=true;
                 auto const& piece=pieces.at(tag.second).mesh;
                 batch.vertices.reserve(piece.cloth->drawVertices());
@@ -888,6 +893,7 @@ void render(Level& level,BaseActorRenderContext& view,Vec camera,double partial,
                 if(ok && piece.player) {
                     skin.emplace();
                     skin->sky=state.sky;skin->blockLight=state.blockLight;
+                    skin->daylight=state.daylight;
                     skin->definition=slot.model;skin->texture=slot.skin;skin->triangulated=true;
                     skin->vertices.reserve(piece.player->drawVertices());
                     target=&*skin;

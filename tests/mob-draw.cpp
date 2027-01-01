@@ -5,6 +5,26 @@ using namespace physics_pro::debris;
 namespace p=physics_pro::debris::particles;
 int main() {
     Vec const grey{.8,.8,.8};
+    draw::Vertex const a{{0,1,0},{},grey,{.17,.03}},b{{1,1,0},{},grey,{.15,.03}},
+                       c{{1,0,0},{},grey,{.15,.06}},d{{0,0,0},{},grey,{.17,.06}};
+    for(bool back:{false,true}) {
+        std::array cell{a,b,c,a,c,d};
+        if(back){std::swap(cell[1],cell[2]);std::swap(cell[4],cell[5]);}
+        p::Build sheet;
+        std::vector<draw::Vertex> grid;
+        for(int i=0;i<160;++i)grid.insert(grid.end(),cell.begin(),cell.end());
+        assert(p::mob::capeCells(sheet,grid) && sheet.faces.size()==160);
+        auto const& face=sheet.faces.front();
+        assert(p::valid(face) && face.normal.z==(back?1.:-1.));
+        assert(face.lo.u==(back?.17:.15) && face.hi.u==(back?.15:.17));
+        assert(face.lo.v==.03 && face.hi.v==.06 && face.color.x==.8);
+        assert(face.halfWidth==.5 && face.halfHeight==.5);
+        assert(!p::mob::capeCells(sheet,std::span{cell}.first(3)) && sheet.faces.size()==160);
+        cell[back?4:5].position.z=.04;
+        assert(p::mob::capeCells(sheet,cell) && sheet.faces.size()==1 && p::valid(sheet.faces[0]));
+        std::swap(cell[4],cell[5]);
+        assert(p::mob::capeCells(sheet,cell) && sheet.faces.size()>1);
+    }
     std::array<draw::Vertex,3> points{{{{0,0,0},{},grey,{.25,.25}},
                                        {{1,0,0},{},grey,{.33,.32}},
                                        {{.4,.75,0},{},grey,{.27,.31}}}};

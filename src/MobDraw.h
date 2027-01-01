@@ -72,6 +72,49 @@ inline bool append(Build& result,std::span<draw::Vertex const> vertices,bool tag
     return out.size()>before;
 }
 
+// Skin capes consist of rectangular texels. Splitting them along the longest
+// diagonal smears lettering because a sprite has only two UV corners.
+inline bool capeCells(Build& result,std::span<draw::Vertex const> vertices) {
+    if(vertices.empty() || vertices.size()%6 || vertices.size()>160*6)return false;
+    Build ready;
+    ready.faces.reserve(vertices.size()/6);
+    for(size_t i=0;i<vertices.size();i+=6) {
+        auto v=vertices.subspan(i,6);
+        auto const& a=v[0];
+        // visibleSide reverses each triangle independently. A fold across
+        // the diagonal needs both triangles to retain their own winding.
+        bool const reverse=v[1].uv.v!=a.uv.v;
+        auto const& b=v[reverse?2:1];
+        auto const& c=v[reverse?1:2];
+        auto const& d=v[reverse?4:5];
+        auto const& diagonal=v[reverse?5:4];
+        Vec x=(b.position-a.position+c.position-d.position)*.25;
+        Vec y=(a.position-d.position+b.position-c.position)*.25;
+        Vec bend=(a.position-b.position+c.position-d.position)*.25;
+        auto lo=a.uv,hi=c.uv;
+        if(!reverse){x=x*(-1.);std::swap(lo.u,hi.u);}
+        if(diagonal.uv.u==c.uv.u && diagonal.uv.v==c.uv.v &&
+           a.uv.v==b.uv.v && c.uv.v==d.uv.v && a.uv.u==d.uv.u && b.uv.u==c.uv.u &&
+           x.sq()>1.e-12 && y.sq()>1.e-12 && bend.sq()<.04*std::min(x.sq(),y.sq()) &&
+           std::abs(x.dot(y))<.2*std::sqrt(x.sq()*y.sq())) {
+            auto right=x.unit(),normal=x.cross(y).unit(),up=normal.cross(right);
+            // Bound all four corners in the local plane so bent neighbours
+            // still meet. Leave the simulated nodes and their normals alone.
+            auto const width=std::sqrt(x.sq())+std::abs(y.dot(right))+std::abs(bend.dot(right));
+            auto const height=y.dot(up)+std::abs(bend.dot(up));
+            Sprite cell{(a.position+b.position+c.position+d.position)*.25,right,up,normal,
+                        (a.color+b.color+c.color+d.color)*.25,width,height,a.alpha,lo,hi};
+            if(valid(cell) && ready.faces.size()<faceCap) {
+                ready.faces.push_back(cell);
+                continue;
+            }
+        }
+        if(!append(ready,v,false))return false;
+    }
+    result=std::move(ready);
+    return true;
+}
+
 // One model may expand to more sprites than a single particle submission,
 // especially on packs that need strips. Validate all batches before drawing.
 inline bool batches(std::vector<Build>& output,std::span<draw::Vertex const> vertices,bool tagged) {

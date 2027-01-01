@@ -376,14 +376,16 @@ bool drawMob(void* context,ragdoll::native::Batch const& batch) {
         auto const& v=batch.vertices;
         if(batch.triangulated) {
             std::vector<particles::Build> chunks;
-            if(!particles::mob::batches(chunks,v,batch.tagged)) return false;
+            if(batch.capeGrid && !batch.tagged) {
+                if(!particles::mob::capeCells(chunks.emplace_back(),v))return false;
+            } else if(!particles::mob::batches(chunks,v,batch.tagged)) return false;
             for(auto& chunk:chunks) {
                 if(!batch.tagged && (batch.sky!=15 || batch.blockLight!=0))
                     for(auto& face:chunk.faces) {
                         face.sky=batch.sky;
                         face.blockLight=batch.blockLight;
                     }
-                if(particles::submit(view.screen,view.target,view.camera,texture,batch.definition,chunk).result!=
+                if(particles::submit(view.screen,view.target,view.camera,texture,batch.definition,chunk,batch.daylight).result!=
                     particles::Result::Submitted) return false;
             }
             return true;
