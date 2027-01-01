@@ -30,6 +30,9 @@
 #include "mc/client/renderer/block/BlockGraphics.h"
 #include "mc/world/level/block/definition/BlockDefinition.h"
 #include "mc/world/level/block/definition/BlockDefinitionGroup.h"
+#include "mc/world/level/block/definition/BlockPermutationDescription.h"
+#include "mc/world/actor/RenderParams.h"
+#include "mc/util/MolangScriptArg.h"
 #include "mc/world/level/block/components/BlockMaterialInstance.h"
 #include "mc/world/level/block/components/BlockMaterialInstancesDescription.h"
 #include "mc/client/renderer/block/TextureItem.h"
@@ -74,6 +77,7 @@ struct Key {
     uint32_t color{};
     unsigned tint{};
     SourceState source{};
+    bool resolved{};
 };
 struct Frame {
     uint64_t serial{};
@@ -99,7 +103,7 @@ struct Record {
 };
 std::mutex diagnosticLock;
 std::array<Record,LayerCount> records;
-std::atomic_uint64_t customResolved{},customFallback{};
+std::atomic_uint64_t customResolved{},customFallback{},permuted{},evaluations{},reused{};
 constexpr size_t maxInstances=512,maxVertices=49152;
 std::atomic<std::shared_ptr<Frame const>> latest,history;
 // The block pass owns the authoritative atlas and interpolation fraction.
@@ -167,13 +171,7 @@ std::atomic_uint64_t spriteInner{};
 
 // Data-driven full cubes can bypass the custom mesh pipeline entirely.
 // Read their live block definition, never the legacy default dirt slot.
-bool definitionSkin(Level& level,std::string const& name,draw::Skin& skin) {
-    auto const* group=level.getBlockDefinitions();
-    if(!group)return false;
-    auto const& defs=*group->mBlockDefinitions;
-    auto it=defs.find(name);
-    if(it==defs.end() || !it->second)return false;
-    auto const& groupData=*it->second->mBaseComponents;
+BlockMaterialInstancesDescription const* materialTable(BlockComponentGroupDescription const& groupData) {
     auto const& map=*groupData.mCerealDescriptions->mMap;
     BlockComponentDescription const* desc=nullptr;
     for(auto const& [key,c]:map)
@@ -183,8 +181,38 @@ bool definitionSkin(Level& level,std::string const& name,draw::Skin& skin) {
         auto const& id=c->getName();
         if(id=="minecraft:material_instances" || id=="material_instances"){desc=c.get();break;}
     }
-    if(!desc)return false;
-    auto const& instances=static_cast<BlockMaterialInstancesDescription const&>(*desc);
+    return static_cast<BlockMaterialInstancesDescription const*>(desc);
+}
+bool definitionSkin(Level& level,Block const& original,Key const& key,draw::Skin& skin) {
+    auto const* group=level.getBlockDefinitions();
+    if(!group)return false;
+    auto const& defs=*group->mBlockDefinitions;
+    auto it=defs.find(key.name);
+    if(it==defs.end() || !it->second)return false;
+    auto const& def=*it->second;
+    auto table=materialTable(*def.mBaseComponents);
+    // The source cell is already air. Evaluate the pack's compiled
+    // conditions against its original registered state in pack order.
+    for(auto const& entry:*def.mPermutationDescriptions) {
+        auto const* candidate=materialTable(*entry.mComponents);
+        if(!candidate)continue;
+        auto const& test=*entry.mCondition;
+        bool match=false;
+        ++evaluations;
+        if(auto value=std::get_if<float>(&*test.mImpl)) match=*value!=0.f;
+        else if(std::get<0>(*test.mImpl)) {
+            RenderParams params{};
+            params.mBlock=&original;
+            params.mLevel=&level;
+            params.mBlockPos=BlockPos{key.source.x,key.source.y,key.source.z};
+            params.mVariables=nullptr;
+            auto const& result=test.evalGeneric(params);
+            match=result.mType==MolangScriptArgType::Float && result.mPOD.mFloat!=0.f;
+        }
+        if(match){table=candidate;++permuted;}
+    }
+    if(!table)return false;
+    auto const& instances=*table;
     auto const& materials=*instances.mMaterials;
     auto const& aliases=*instances.mMaterialMappings;
     static constexpr std::array<std::string_view,6> faces{"down","up","north","south","west","east"};
@@ -219,7 +247,7 @@ draw::Skin resolveSkin(Key& key,Level& level) {
     auto graphics=BlockGraphics::getForBlock(*ref);
     if(!graphics) return {};
     bool const custom=!key.name.starts_with("minecraft:");
-    bool const captured=custom && (vegetation::terrainSkin(*ref,skin) || definitionSkin(level,key.name,skin));
+    bool const captured=custom && (vegetation::terrainSkin(*ref,skin) || definitionSkin(level,*ref,key,skin));
     if(custom) {
         if(captured)++customResolved;
         else ++customFallback;
@@ -275,6 +303,7 @@ draw::Skin resolveSkin(Key& key,Level& level) {
     key.tint=unsigned(type.mTintMethod);
     // Untinted faces (TintMethod::None) retain the source atlas RGB.
     skin.tint=draw::tintColor(key.tint!=0 && !key.white,tint);
+    key.resolved=!custom || captured;
     return skin;
 }
 
@@ -592,7 +621,8 @@ std::string renderDiagnostics() {
        <<" guiHeld="<<stalls.menu<<" stale="<<stalls.stale<<" streak="<<stalls.longest<<" oldestMs="<<stalls.oldest<<']';
     stalls={};rawMotion={};motion={};
     out<<" [packMaterial resolved="<<customResolved.load()
-       <<" fallback="<<customFallback.load()<<"] [spriteStatus";
+       <<" fallback="<<customFallback.load()<<" conditions="<<evaluations.load()
+       <<" matched="<<permuted.load()<<" reused="<<reused.load()<<"] [spriteStatus";
     for(auto n:spriteResults) out<<' '<<n;
     out<<" inner="<<spriteInner.load()<<" player="<<spritePlayer<<" other="<<spriteOther
        <<" bodies="<<spriteBodies<<" faces="<<spriteFaces<<" skipped="<<spriteSkipped
@@ -651,6 +681,7 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
         frame->resources=definition;
     }
     auto& keys=frame->keys;
+    bool const sameResources=old && old->level==frame->level && definition && old->resources.lock()==definition;
     // Index exact source cells once per publish. A blast can span hundreds
     // of cells with different atlas variants even in a single-material wall.
     std::array<uint16_t,maxInstances*2> indices{};
@@ -668,6 +699,11 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
            b.position.y<blocks.getMinHeight() || b.position.y>=blocks.getMaxHeight()) continue;
         bool const white=b.transientParticle && !b.sprintParticle && mining::untinted(b.name);
         auto const& o=b.origin;
+        draw::Instance const* last=nullptr;
+        if(old && old->level==frame->level) {
+            while(previous<old->instances.size() && old->instances[previous].id<b.id) ++previous;
+            if(previous<old->instances.size()) last=&old->instances[previous];
+        }
         size_t slot=(uint32_t(o.x)*73856093u ^ uint32_t(o.y)*19349663u ^ uint32_t(o.z)*83492791u ^
                      o.runtime ^ b.data ^ uint32_t(white) ^ (o.captured?0u:std::hash<std::string>{}(b.name)))&(indices.size()-1);
         while(indices[slot]){
@@ -680,7 +716,15 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
             if(index>=maxInstances){++overflow;continue;}
             indices[slot]=uint16_t(index+1);
             keys.push_back({b.name,b.data,white,0,0,b.origin});
-            frame->skins.push_back(resolveSkin(keys.back(),player.getLevel()));
+            // A fragment keeps its source across ticks. Reuse successful
+            // lookups only while the same body and resource set survive.
+            auto const* prior=sameResources && last && last->id==b.id ? &old->keys[last->skin] : nullptr;
+            if(prior && prior->resolved && prior->source==o && prior->data==b.data &&
+               prior->white==white && prior->name==b.name) {
+                keys.back()=*prior;
+                frame->skins.push_back(old->skins[last->skin]);
+                ++reused;
+            } else frame->skins.push_back(resolveSkin(keys.back(),player.getLevel()));
             if(rules) animations.push_back(rules->animation(b.name));
         }
         if(!frame->skins[index].valid()) {++missing;continue;}
@@ -694,11 +738,6 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
         float light=cell;
         if(!taggedPack && pos.y+1<blocks.getMaxHeight())
             light=std::max(light,blocks.getBrightness({pos.x,pos.y+1,pos.z}));
-        draw::Instance const* last=nullptr;
-        if(old && old->level==frame->level) {
-            while(previous<old->instances.size() && old->instances[previous].id<b.id) ++previous;
-            if(previous<old->instances.size()) last=&old->instances[previous];
-        }
         bool const animated=rules && !b.transientParticle;
         Visual const visual=b.fire.burning()?Visual{b.fire.scale(),1.f}:
             animated?sample(animations[index],float(b.life)):Visual{};
