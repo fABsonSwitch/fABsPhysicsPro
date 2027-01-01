@@ -41,7 +41,7 @@ public:
     }
     bool load() {
         auto& mod=*ll::mod::NativeMod::current();
-        constexpr auto version="1.0.1-beta.2";
+        constexpr auto version="1.0.1-beta.3";
         mod.getLogger().info("fABs’ Physics Pro | Boat API v1 | {}",version);
 #ifdef LL_PLAT_C
         try {

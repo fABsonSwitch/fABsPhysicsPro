@@ -4,7 +4,7 @@ Open **ModMenuBE → fABs’ Physics Pro → Controls**. Choose **Unbound** befo
 
 | Action | Default | Behaviour |
 | --- | --- | --- |
-| Open physics settings | F7 | Opens the registered ModMenuBE settings while playing. |
+| Open physics settings | F9 | Opens the registered ModMenuBE settings while playing. |
 | Menu physics | F6 | In the pause, start, death or disconnect menu, let the buttons move and turn. Press again to return them to the original layout. |
 | Grab debris | Unbound | Hold while aiming at a loose physical block fragment. Release to drop. Changing the key releases the current grip. |
 | Toggle debug overlay | Unbound | Toggles the session display once per press. |

@@ -125,3 +125,8 @@
 
 
 ## Project specific
+# Keep shipped asset bytes stable when a new checkout uses core.autocrlf.
+packs/PhysicsPro/particles/liquid_surface.json text eol=lf
+shaders/ripple_signal.json text eol=lf
+packs/PhysicsPro/textures/terrain_texture.json text eol=crlf
+src/third_party/playback/LICENSE text eol=lf
