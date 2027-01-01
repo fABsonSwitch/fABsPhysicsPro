@@ -13,6 +13,39 @@ using Key=std::array<int,3>;
 inline Key key(Cell p) {return {p.x,p.y,p.z};}
 inline Key section(Cell p) {return {p.x>>4,p.y>>4,p.z>>4};}
 inline constexpr size_t maxFaces=24,maxColumn=64,maxParts=512;
+// Bedrock extensions share the normal dynamic-object limit. Leave the Java
+// import/export format untouched and let explicit mappings win on upgrades.
+inline bool canopy(std::string_view id) {
+    return id.starts_with("minecraft:") &&
+        (id.ends_with("_leaves") || id=="minecraft:leaves" || id=="minecraft:leaves2" ||
+         id=="minecraft:azalea_leaves_flowered");
+}
+inline void includeFoliage(dynamic_blocks::Draft& draft) {
+    if(!draft.global.enabled || draft.rows.empty())return;
+    auto extend=[&](std::string_view shortName) {
+        if(draft.rows.size()>=dynamic_blocks::rowLimit)return;
+        dynamic_blocks::Rule r;
+        r.id="minecraft:"+std::string(shortName);
+        if(std::any_of(draft.rows.begin(),draft.rows.end(),[&](auto const& row){
+            return row.id==r.id || row.partner==r.id;
+        }))return;
+        // Single leaves stay on the tree. Keep ordinary block break effects.
+        bool const leaf=canopy(r.id);
+        r.bottomFixed=!leaf;r.noGravity=shortName!="seagrass";r.linked=false;
+        r.stiffness=leaf?2300.:110.;r.damping=leaf?90.:48.;
+        draft.put(std::move(r));
+    };
+    for(auto id:{"short_grass","tallgrass","fern","bush","firefly_bush","short_dry_grass","tall_dry_grass",
+                 "deadbush","dead_bush","seagrass","dandelion","poppy","yellow_flower","red_flower",
+                 "blue_orchid","allium","azure_bluet","red_tulip","white_tulip","pink_tulip","orange_tulip",
+                 "oxeye_daisy","cornflower","lily_of_the_valley","wither_rose","torchflower","wildflowers",
+                 "pink_petals","open_eyeblossom","closed_eyeblossom","azalea","flowering_azalea",
+                 "oak_sapling","spruce_sapling","birch_sapling","jungle_sapling","dark_oak_sapling",
+                 "acacia_sapling","cherry_sapling","pale_oak_sapling","sapling","mangrove_propagule",
+                 "leaves","leaves2","oak_leaves","birch_leaves","spruce_leaves","acacia_leaves",
+                 "jungle_leaves","dark_oak_leaves","cherry_leaves","mangrove_leaves","pale_oak_leaves",
+                 "azalea_leaves","flowering_azalea_leaves","azalea_leaves_flowered"})extend(id);
+}
 // Only ask for hardware states on vanilla chain/lantern families. A custom
 // namespace keeps its own rule even if its short name is "chain".
 inline bool linkedBreak(dynamic_blocks::Rule const* rule) {

@@ -74,12 +74,13 @@ static void singleSlot() {
     auto pick=[&](std::optional<uint64_t> state) {
         return preferBlock(ledger.needsModel(state),.25,1,ledger.needsModel({}),4.,2);
     };
-    assert(!pick(5)); // nearby packed model cannot evict the only visible plant
+    assert(pick(5)); // a nearby eligible trial gets a chance even in a busy area
     ledger.missed(5,0);
-    assert(!pick(5));
+    assert(pick(5)); // cooldown filtering is handled separately by limitTrials
     ledger.captured(5);
     assert(pick(5) && pick({}));
-    assert(preferBlock(false,10.,2,true,.1,1)); // hardware against a closer trial
+    assert(!preferBlock(false,10.,2,true,.1,1));
+    assert(preferBlock(false,.1,2,true,.1,1)); // prefer a proven mesh on a tie
     assert(preferBlock(false,.5,1,false,.5,2)); // deterministic tie
     assert(!preferBlock(true,.5,2,true,.5,1));
 }

@@ -383,7 +383,7 @@ struct World {
         if(!rule || rule->type!=db::Type::Vine) return nullptr;
         auto const& type=block.getBlockType();
         if(type.getBlockEntityType()!=BlockActorType::Undefined) return nullptr;
-        if(type.mIsOpaqueFullBlock && (name.starts_with("minecraft:") || name.find(':')==name.npos ||
+        if(type.mIsOpaqueFullBlock && !canopy(name) && (name.starts_with("minecraft:") || name.find(':')==name.npos ||
            rule->id!=name)) return nullptr;
         return rule;
     }
@@ -391,11 +391,12 @@ struct World {
         // Pack geometry may carry the full-block flag with collision disabled.
         // Resolve it once per selected piece, outside the discovery loop.
         auto const& type=b.getBlockType();
-        if(!type.mIsOpaqueFullBlock) return true;
+        if(!type.mIsOpaqueFullBlock || canopy(b.getTypeName())) return true;
         auto const box=type.getCollisionShape(b,region,pos,{});
         return box.max.x<=box.min.x || box.max.y<=box.min.y || box.max.z<=box.min.z;
     }
     bool linked(db::Rule const& r,Block const& b) const {
+        if(canopy(r.id))return false;
         auto const* other=lookup(b);
         return other && rules.canLink(r.id,other->id);
     }
@@ -583,7 +584,7 @@ struct World {
                 s.first=age;s.rule=rule;s.trial=candidate.trial;
                 for(int y=p.y;y<=candidate.top;++y) {
                     auto const& b=source.getBlock({p.x,y,p.z});
-                    if(!linked(*rule,b) || !safeShape(b,source,{p.x,y,p.z})) break;
+                    if((y==p.y ? lookup(b)!=rule : !linked(*rule,b)) || !safeShape(b,source,{p.x,y,p.z})) break;
                     auto const kind=fixture(b.getTypeName());
                     uint8_t const light=kind==Fixture::Lantern?b.getBlockType().getLightEmission(b).mValue:0;
                     s.parts.push_back({{p.x,y,p.z},std::make_shared<Slot>(state(b),kind,light),{}});
@@ -776,6 +777,7 @@ bool start(std::filesystem::path const& path) {
         confirmedTypes.clear();
         auto draft=db::config::profile(path);
         if(!draft.global.enabled || draft.rows.empty()) return true;
+        includeFoliage(draft);
         auto instance=std::make_unique<World>();
         instance->rules.apply(draft);
         auto breakTable=std::make_shared<db::Catalog const>(instance->rules);

@@ -252,6 +252,23 @@ static void suspended() {
     assert(!config.findBedrock("lantern",-1,hanging) && !config.findBedrock("chain",-1,vertical));
 }
 int main() {
+    auto draft=pp::dynamic_blocks::defaults();
+    includeFoliage(draft);
+    auto const n=draft.rows.size();
+    includeFoliage(draft);
+    assert(draft.rows.size()==n && draft.global.maxLoadedDynamicBlocks==20);
+    pp::dynamic_blocks::Catalog table;
+    table.apply(draft);
+    for(auto id:{"short_grass","poppy","fern","reeds","rose_bush","kelp"})
+        assert(table.findBedrock(id) && table.findBedrock(id)->bottomFixed);
+    assert(table.findBedrock("seagrass",0) && table.findBedrock("seagrass",2)->linked);
+    assert(!table.findBedrock("grass_block") && !table.findBedrock("demo:oak_leaves"));
+    auto leaf=table.findBedrock("oak_leaves");
+    assert(leaf && canopy(leaf->id) && !leaf->bottomFixed && !linkedBreak(leaf));
+    assert(!canopy("demo:oak_leaves") && !canopy("minecraft:leaf_litter"));
+    draft.rows.clear();
+    includeFoliage(draft);
+    assert(draft.rows.empty());
     pp::dynamic_blocks::Rule setting;
     assert(!linkedBreak(nullptr) && linkedBreak(&setting));
     setting.linked=false;

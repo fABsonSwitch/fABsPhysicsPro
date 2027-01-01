@@ -79,8 +79,9 @@ public:
 template<class Key>
 inline bool preferBlock(bool trialA,double distanceA,Key const& keyA,
                         bool trialB,double distanceB,Key const& keyB) {
+    if(distanceA!=distanceB)return distanceA<distanceB;
     if(trialA!=trialB)return !trialA;
-    return distanceA==distanceB?keyA<keyB:distanceA<distanceB;
+    return keyA<keyB;
 }
 
 // Remove columns that are waiting for another attempt. Until a pack state has
