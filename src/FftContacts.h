@@ -122,10 +122,11 @@ public:
     // Tick thread only. A completed contact grid may lag the clock by a tick.
     double simulationTime() const {return clock.seconds;}
     double phasePerTick() const {return .05*clock.speed*double(.77f)*waves.speed;}
-    Frame advance(int gameTime,float rain,float thunder) {
+    Frame advance(int gameTime,float rain,float thunder,Clock const* replayClock=nullptr) {
         int const now=(gameTime%24000+24000)%24000;
         bool const reset=previous<0 || (age<4 && previous<4 && now>20);
-        if(reset) {
+        if(replayClock) clock=*replayClock;
+        else if(reset) {
             clock={};
             clock.seconds=now*0.0385;
         } else {

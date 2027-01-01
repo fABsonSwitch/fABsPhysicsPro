@@ -1,6 +1,7 @@
 #undef NDEBUG
 #include "ReplayView.h"
 #include "ReplayWeather.h"
+#include "ReplayPrecipitation.h"
 #include "WeatherParticleBatch.h"
 #include "client/PlaybackClient.h"
 #include "WeatherScene.h"
@@ -96,6 +97,35 @@ static std::vector<double> storm(PlaybackState state,int first,bool detached,uin
     return rings;
 }
 int main() {
+    {
+        RainHistory saved;
+        WeatherScene scene;
+        Vector const camera{662.,68.,-3551.5};
+        for(int tick:{79,144}) {
+            scene.begin(11);
+            scene.beginReplayBirths(weatherSeed(tick));
+            assert(scene.launch(Precipitation::Rain,camera,{0,-1,0},SurfaceConfig{},live));
+            scene.entry(camera,1.,1.f);
+            saved.mark(11,tick,camera);
+            saved.leave(scene);
+            scene={};
+        }
+        assert(!saved.restore(scene,12,79,camera));
+        assert(!saved.restore(scene,11,78,camera));
+        assert(!saved.restore(scene,11,79,{630.,68.,-3551.5}));
+        assert(saved.restore(scene,11,79,camera));
+        assert(scene.liveCount()==1 && scene.ripples().empty());
+        std::vector<FppPrecipitationV1> particles;
+        std::vector<uint32_t> seeds;
+        scene.snapshot(particles,seeds);
+        assert(seeds[0]==(weatherSeed(79)+1u)*2654435761u);
+        saved.leave(scene);
+        assert(saved.restore(scene,11,144,camera));
+        scene.snapshot(particles,seeds);
+        assert(seeds[0]==(weatherSeed(144)+1u)*2654435761u);
+        saved={};
+        assert(!saved.restore(scene,11,79,camera));
+    }
     renderClock();
     PlaybackState s{};
     assert(weatherSource(s,live)==live);

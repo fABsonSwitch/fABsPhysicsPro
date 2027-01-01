@@ -128,7 +128,7 @@ void stopWindAudio() {
 
 void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,
                           WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)(),bool batched,
-                          uint64_t windTick,float (*impactUnit)()) {
+                          uint64_t windTick,float (*impactUnit)(),bool preview) {
     auto const& config=settings.weather;
     auto& dimension = camera.getDimension();
     auto const* weather = dimension.mWeather.get();
@@ -169,7 +169,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
     auto const sample=field.camera(x,y,z,exposure,strength);
     publishWind(sample);
 
-    updateWindAudio(reinterpret_cast<uintptr_t>(&dimension),eye,sample,settings.windVolume);
+    if(!preview)updateWindAudio(reinterpret_cast<uintptr_t>(&dimension),eye,sample,settings.windVolume);
     if(!config.weatherParticles || config.extraParticlesPerTick==0) {scene.clearParticles();budget={};return;}
     WeatherHeights heights{x,z};
     auto topAt=[&](int cx,int cz) {
@@ -205,7 +205,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         })) return WeatherHit::Water;
         return WeatherHit::None;
     },impactUnit,[&](Vector p) {
-        if(impacts.take(p.x,p.z))
+        if(!preview && impacts.take(p.x,p.z))
             level.addParticle(ParticleType::RainSplash,{float(p.x),float(p.y),float(p.z)},Vec3{},0,nullptr,false);
     });
     int const density=state->density;

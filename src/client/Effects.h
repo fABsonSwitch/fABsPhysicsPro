@@ -60,5 +60,5 @@ class WeatherScene;
 class WindDomain;
 void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,
                           WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)(),bool batched,
-                          uint64_t windTick,float (*impactUnit)());
+                          uint64_t windTick,float (*impactUnit)(),bool preview=false);
 }

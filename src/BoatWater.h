@@ -147,7 +147,8 @@ public:
     }
 
     void begin(std::uintptr_t dimensionId, FppWaveApiV1 const* waves, float rain, float thunder,
-               ExportedOcean pack={},int gameTime=0,std::optional<uint64_t> levelTick={}) {
+               ExportedOcean pack={},int gameTime=0,std::optional<uint64_t> levelTick={},
+               fft::Clock const* replayClock=nullptr) {
         if (!waves) { *this = {}; return; }
         if (dimension != dimensionId || !api) {
             *this = {};
@@ -179,7 +180,7 @@ public:
                     }
                     contacts=std::make_unique<fft::Contacts>(profile,profileWaves);
                 }
-                spectral=contacts->advance(gameTime,rain,thunder);
+                spectral=contacts->advance(gameTime,rain,thunder,replayClock);
             }
         } else api->advance(&state, 1./20., rain, thunder);
         if (cache) cache->beginTick();

@@ -8,6 +8,37 @@ using namespace physics_pro;
 int main() {
     using namespace replay;
     assert(oceanSeed(24000)==0 && oceanSeed(24400)==400);
+    WaveHistory history;
+    fft::Clock baseline,at79;
+    ocean_packets::Controls waves;
+    waves.speed=1.45f;
+    for(int i=0;i<=144;++i) {
+        float const storm=i<40?.25f:.91f;
+        if(i)baseline.advance(.05,storm,waves.speed);
+        auto const got=history.at(10,0,i,waves,storm);
+        assert(got.seconds==baseline.seconds && got.speed==baseline.speed && got.scale==baseline.scale);
+        if(i==79)at79=got;
+    }
+    auto const rewind=history.at(10,0,79,waves,0.f);
+    assert(rewind.seconds==at79.seconds && rewind.scale==at79.scale && rewind.speed==at79.speed);
+    assert(history.at(10,1,79,waves,0.f).seconds!=at79.seconds);
+    auto const steady=history.at(10,1,79,waves,.9f);
+    assert(history.at(11,1,79,waves,.9f).seconds!=steady.seconds);
+    history.clear();
+    assert(history.at(11,1,79,waves,0.f).seconds==steady.seconds);
+    waves.speed=0.f;
+    assert(history.at(11,1,79,waves,1.f).seconds==0.);
+    assert(history.at(11,1,24000,waves,1.f).seconds==0.);
+    waves.speed=1.45f;
+    fft::Clock longRun;
+    for(int i=0;i<24129;++i)longRun.advance(.05,.91f,waves.speed);
+    auto const far=history.at(11,1,24129,waves,.91f,true);
+    assert(std::abs(far.seconds-longRun.seconds)<1e-6);
+    assert(history.at(11,1,24129,waves,.25f).seconds!=far.seconds);
+    history.clear();
+    auto const before=history.at(11,1,24127,waves,.91f,true);
+    auto const after=history.at(11,1,24128,waves,.91f,true);
+    assert(after.seconds>before.seconds && after.seconds-before.seconds<.1);
     PlaybackState s{};
     s.flags=PLAYBACK_STATE_REPLAY_ACTIVE|PLAYBACK_STATE_EXPORTING|PLAYBACK_STATE_HAS_TICK_ALPHA;
     s.seekGeneration=55;

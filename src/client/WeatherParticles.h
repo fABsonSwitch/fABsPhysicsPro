@@ -83,7 +83,8 @@ inline uintptr_t levelKey() {
 // Client tick only. Empty spans are a resource availability check. The
 // published frame does not alias any of the caller's arrays or solver state.
 inline bool publish(LocalPlayer& player,std::span<FppPrecipitationV1 const> items,
-                    std::span<uint32_t const> seeds,PlaybackState const& state) {
+                    std::span<uint32_t const> seeds,PlaybackState const& state,bool& needsModel) {
+    needsModel=false;
     auto fail=[](){clear();return false;};
     try {
         auto client=ll::service::getClientInstance();
@@ -94,12 +95,12 @@ inline bool publish(LocalPlayer& player,std::span<FppPrecipitationV1 const> item
         ResourceLocation const path{Core::PathView(detail::asset)};
         auto tex=group->getTexture(path,false,std::nullopt,cg::TextureSetLayerType::Color);
         if(!detail::textureReady(tex)) return fail();
-        auto model=debris::particles::definition(player);
-        if(!model) {
-            auto old=detail::latest.load();
-            if(old && old->level==key) model=old->resource.lock();
-        }
-        if(!model) {++detail::noModel;return fail();}
+        // First person and replay cameras can lack an avatar. The particle
+        // path only needs a live material definition, never the avatar skin.
+        auto old=detail::latest.load();
+        auto model=debris::particles::definition(player,{},
+            old && old->level==key ? old->resource : std::weak_ptr<::ActorResourceDefinition>{});
+        if(!model) {needsModel=true;++detail::noModel;return fail();}
         auto f=std::make_shared<detail::Frame>(tex);
         if(state.flags&PLAYBACK_STATE_REPLAY_ACTIVE)
             f->sample=replay::WeatherSample{state.seekGeneration,state.currentTick};
@@ -109,6 +110,9 @@ inline bool publish(LocalPlayer& player,std::span<FppPrecipitationV1 const> item
             if(!collect(f->rows,items,seeds,light)) {++detail::rejected;return fail();}
             detail::reads+=light.samples;
             detail::skipped+=items.size()-f->rows.size();
+            // An empty resource probe is valid. A populated simulation with
+            // no drawable rows must not suppress the game's own rain.
+            if(f->rows.empty()) return fail();
             detail::peak.store(std::max(detail::peak.load(),f->rows.size()));
         } else if(!seeds.empty()) {++detail::rejected;return fail();}
         ++detail::published;
