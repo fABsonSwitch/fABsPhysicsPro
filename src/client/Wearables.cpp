@@ -597,8 +597,9 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         for(auto& [tag,slot]:state.slots)slot.seen=false;
     }
     size_t active=0;
-    level.forEachPlayer([&](Player& player) {
+    auto updateWearer=[&](Player& player) {
         bool self=&player==local;
+        if(active>=masking::layerLimit && catalog.empty())return true;
         if(!group || !player.hasRuntimeID() || &player.getDimension()!=dimension || player.isSpectator() ||
            player.isInvisible() || !player.isAlive() || (self && client->getOptions().getPlayerViewPerspective()==0))return true;
         a::Actor target;
@@ -627,8 +628,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         auto plan=book.plan(target,catalog,view,camera,feet,armor);
         // The empty name is reserved for the built-in cape. Imported pieces
         // require a nonempty name and never override this internal slot.
-        if(plan.cape==Route::DynamicCape || plan.cape==Route::StaticCape)
-            plan.layers.push_back({"body","",plan.cape==Route::DynamicCape});
+        masking::includeSkinCape(plan);
         // Back owns the cape from selection until removal, including the
         // first frame, texture uploads, armour coverage and missed draws.
         bool const customBack=masking::replacesCape(plan.cape);
@@ -636,7 +636,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         auto& state=states[uint64_t(player.getRuntimeID().rawID)];
         if(state.owner!=&player){state={};state.owner=&player;}
         state.customBack=customBack;
-        if(plan.layers.empty()){++stats.hidden;return true;}
+        if(plan.layers.empty() || active>=masking::layerLimit){++stats.hidden;return true;}
         auto rig=snapshot(player,feet,1.f,&state.draw);
         if(!rig.contains("body")) {
             ++stats.fallback;
@@ -662,9 +662,9 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         std::vector<Box> boxes;
         struct Step {Slot* slot;Frame frame;std::vector<Collider> parts;bool ok=false;};
         std::vector<Step> steps;
-        steps.reserve(std::min<size_t>(16,plan.layers.size()));
+        steps.reserve(std::min(masking::layerLimit-active,plan.layers.size()));
         for(auto const& layer:plan.layers) {
-            if(active>=16)break;
+            if(active>=masking::layerLimit)break;
             auto const& piece=pieces.at(layer.name);
             auto const& rules=piece.mesh.rules;
             auto it=rig.find(a::playerPart(layer.part));
@@ -763,7 +763,9 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         }
         state.rig=std::move(rig);
         return true;
-    });
+    };
+    Player* priority=local->hasRuntimeID() && level.getRuntimePlayer(local->getRuntimeID())==local?local:nullptr;
+    masking::visitWearers(priority,updateWearer,[&](auto&& visit){level.forEachPlayer(visit);});
     for(auto& [id,state]:states)std::erase_if(state.slots,[](auto const& s){return !s.second.seen;});
     std::erase_if(states,[](auto const& s){return s.second.slots.empty() && !s.second.customBack;});
     visible=states.empty()?0:key;

@@ -4,6 +4,21 @@
 
 namespace physics_pro::wearables::masking {
 namespace a=cloth::assignments;
+inline constexpr size_t layerLimit=16;
+// Use the level's live player, never a camera proxy or a stale world pointer.
+// Account for the local outfit before remote wearers, exactly once.
+template<class Player,class Visit,class Enumerate>
+void visitWearers(Player* local,Visit&& visit,Enumerate&& enumerate) {
+    if(local)visit(*local);
+    enumerate([&](Player& wearer){
+        if(&wearer!=local)visit(wearer);
+        return true;
+    });
+}
+inline void includeSkinCape(a::Plan& plan) {
+    if(plan.cape==cloth::Route::DynamicCape || plan.cape==cloth::Route::StaticCape)
+        plan.layers.insert(plan.layers.begin(),a::Layer{"body","",plan.cape==cloth::Route::DynamicCape});
+}
 // Camera ownership is a per-viewport decision. Other wearers stay visible.
 template<class Query> bool hideDraw(bool local,int view,uint32_t slot,uint64_t actor,int32_t tick,Query&& query) {
     return local && (view==0 || (view==1 && query(slot,actor,tick)==1u));

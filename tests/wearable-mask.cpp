@@ -50,7 +50,40 @@ static void poseOwnership() {
     assert(calls==4);
     std::puts("Visible 17/75 selection, stale frames and local camera masks passed.");
 }
+static void crowdedWorld() {
+    using physics_pro::cloth::Route;
+    for(auto route:{Route::Stock,Route::AssignedBack,Route::AssignedElytra,Route::StaticCape,Route::DynamicCape}){
+        a::Plan plan;
+        plan.cape=route;
+        for(size_t i=0;i<m::layerLimit;++i)plan.layers.push_back({"body","scarf",true});
+        m::includeSkinCape(plan);
+        bool const cape=route==Route::StaticCape || route==Route::DynamicCape;
+        assert(plan.layers.size()==m::layerLimit+size_t(cape));
+        assert(plan.layers.front().name.empty()==cape);
+        if(cape)assert(plan.layers.front().dynamic==(route==Route::DynamicCape));
+    }
+    // Reorder a full server roster with 32 possible local positions. Verify
+    // no player gets two updates and an empty local outfit consumes no slot.
+    std::array<int,32> roster{};
+    for(int i=0;i<32;++i)roster[i]=i;
+    for(int index=-1;index<32;++index)for(int localLayers:{0,1,5,16,21}){
+        int* local=index<0?nullptr:&roster[index];
+        std::array<int,32> calls{},used{};
+        size_t active=0;
+        m::visitWearers(local,[&](int& player){
+            ++calls[player];
+            auto count=player==index?localLayers:1;
+            for(int i=0;i<count && active<m::layerLimit;++i){
+                ++used[player];++active;
+            }
+        },[&](auto&& visit){for(auto& player:roster)visit(player);});
+        for(int c:calls)assert(c==1);
+        assert(active==m::layerLimit);
+        if(local)assert(used[index]==(std::min)(localLayers,int(m::layerLimit)));
+    }
+}
 int main(){
+    crowdedWorld();
     poseOwnership();
     using physics_pro::cloth::Route;
     assert(m::replacesCape(Route::AssignedBack));
