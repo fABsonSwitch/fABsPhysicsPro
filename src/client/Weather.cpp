@@ -18,7 +18,6 @@
 #include "mc/world/actor/Actor.h"
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/Level.h"
-#include "mc/world/level/Tick.h"
 #include "mc/world/level/Weather.h"
 #include "mc/world/level/biome/Biome.h"
 #include "mc/world/level/block/Block.h"
@@ -128,7 +127,8 @@ void stopWindAudio() {
 }
 
 void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects const& settings,
-                          WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)(),bool batched) {
+                          WeatherBudget& budget, WeatherScene& scene, WindDomain& field, float (*unit)(),bool batched,
+                          uint64_t windTick,float (*impactUnit)()) {
     auto const& config=settings.weather;
     auto& dimension = camera.getDimension();
     auto const* weather = dimension.mWeather.get();
@@ -154,7 +154,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
         return;
     }
     float const strength=state->strength;
-    field.begin(reinterpret_cast<uintptr_t>(&dimension),level.getCurrentTick().tickID);
+    field.begin(reinterpret_cast<uintptr_t>(&dimension),windTick);
     WeatherColumns columns{x,z};
     auto height=[&](int cx,int cz) {
         return columns.get(cx,cz,[&](int a,int b)->std::optional<int> {
@@ -204,7 +204,7 @@ void updateWeatherEffects(Level& level, Actor& camera, Vector eye, ClientEffects
             return y>=bottom && y+1<top && source({x,y,z}) && blocks.getBlock({x,y+1,z}).isAir();
         })) return WeatherHit::Water;
         return WeatherHit::None;
-    },unit,[&](Vector p) {
+    },impactUnit,[&](Vector p) {
         if(impacts.take(p.x,p.z))
             level.addParticle(ParticleType::RainSplash,{float(p.x),float(p.y),float(p.z)},Vec3{},0,nullptr,false);
     });

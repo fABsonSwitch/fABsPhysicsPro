@@ -82,6 +82,9 @@ public:
         }
     }
     void clearParticles() { live.clear(); }
+    // Sprite tile and roll must not depend on the number of births before a
+    // seek. Existing particles keep their original seed for their lifetime.
+    void beginReplayBirths(uint32_t first) { serial=first; }
     int liveCount() const { return int(live.size()); }
 
     template<class Random>

@@ -30,6 +30,9 @@ inline bool editorPaused(uint32_t flags) {
 struct Step {
     bool replay, clear, hold;
     bool seek; // the same replay continues after this clear
+    // Playback supplies a camera, not a local player's interaction ray.
+    // Recording still uses the normal game camera.
+    bool localCamera() const { return !replay; }
 };
 
 class Timeline {

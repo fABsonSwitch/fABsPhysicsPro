@@ -45,7 +45,9 @@ inline bool useDrawnView(PlaybackState const& state) {
 inline std::optional<ViewPoint> effectView(PlaybackState const& state,ViewPoint client,
                                            std::optional<ViewPoint> const& drawn) {
     if(useDrawnView(state) && drawn) return drawn;
-    if(freeView(state,client.x,client.y,client.z)) return client;
+    // Before the first render Playback can report the zero vector while
+    // the camera actor is already at the target. Fall back to that actor.
+    if((client.x!=0 || client.y!=0 || client.z!=0) && freeView(state,client.x,client.y,client.z)) return client;
     return {};
 }
 }

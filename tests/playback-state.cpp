@@ -38,6 +38,7 @@ int main() {
         state.flags=flags;
         state.seekGeneration=gen;
         auto s=timeline.advance(snapshot(&api));
+        assert(s.localCamera()==!active);
         assert(s.replay==active && s.clear==clear && s.hold==hold);
     };
     constexpr unsigned play=PLAYBACK_STATE_REPLAY_ACTIVE;

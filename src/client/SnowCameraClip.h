@@ -16,6 +16,7 @@ struct SnowCameraClipStats {
 // Refresh on the client level tick. Default observation never changes a ray.
 bool startSnowCameraClip(Level& level,snow_terrain::Style style,bool adjust=false,
                          snow_terrain::SnowModulation const* modulation=nullptr);
+void suspendSnowCameraClip();
 bool stopSnowCameraClip();
 SnowCameraClipStats snowCameraClipStats();
 }

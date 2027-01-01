@@ -219,6 +219,10 @@ bool startSnowCameraClip(Level& level,st::Style style,bool adjust,st::SnowModula
     return true;
 }
 
+// A replay transition can happen inside an export tick. Forget the old
+// world without asking the loader to change hooks while workers are active.
+void suspendSnowCameraClip() { current.store(nullptr); }
+
 bool stopSnowCameraClip() {
     std::lock_guard lock(lifecycle);
     current.store(nullptr);

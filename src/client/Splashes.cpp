@@ -1,6 +1,7 @@
 #include "BoatRegistry.h"
 #include "client/PlaybackClient.h"
 #include "ReplayView.h"
+#include "ReplayWeather.h"
 #include <bit>
 #include "client/OceanCell.h"
 #include <chrono>
@@ -174,7 +175,7 @@ struct OceanWind {
     uintptr_t dimension{};
     std::optional<ripple::WindMarker> marker;
     unsigned ticks{},submitted{},waiting{};
-    void update(Level& level,Actor& camera,Vector eye,ExportedOcean& pack) {
+    void update(uint64_t tick,Actor& camera,Vector eye,ExportedOcean& pack) {
         if(!pack.windHeading || !pack.fftSide) return;
         static HashedString const signal(ripple::markerEffect);
         auto const id=reinterpret_cast<uintptr_t>(&camera.getDimension());
@@ -187,7 +188,6 @@ struct OceanWind {
         if(!marker && waiting++%20==0) {
             auto client=ll::service::getClientInstance();
             if(client && client->getMinecraftGame_DEPRECATED().getParticleEffectGroup().getParticleEffectInfo(signal)) {
-                auto const tick=level.getCurrentTick().tickID;
                 auto const& wind=overworldWind();
                 marker.emplace(wind.heading(wind.direction(int(std::floor(eye.x)),int(std::floor(eye.y)),tick),tick));
             }
@@ -366,6 +366,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     auto const step=timeline.advance(state);
     if(step.clear) {
         controls::reset();
+        suspendSnowCameraClip();
         clearTransientLocked(step.seek);
         if(logViews) ll::mod::NativeMod::current()->getLogger().info(
             "Playback transition flags {} generation {} tick {}",state.flags,state.seekGeneration,state.currentTick);
@@ -410,6 +411,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             changes.dirty.count(),now.fishingLineLength,now.clothSmoothShading,settings.snow.snowTrackDistance);
     }
     auto& level = event.level();
+    auto const windTick=replay::weatherTick(state,level.getCurrentTick().tickID);
     if(paused!=wasPaused && settings.renderSnow && settings.snow.snowPhysics) {
         // Snow surfaces are baked into chunk meshes. Queue a non-immediate
         // refresh only on a toggle, never on each tick of the suspended state.
@@ -426,7 +428,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
             if(auto* eye=cameraActor(level)) {
                 auto pack=settings.pack;
                 auto pos=vector(eye->getEyePos());
-                oceanWind.update(level,*eye,pos,pack);
+                oceanWind.update(windTick,*eye,pos,pack);
                 oceanWind.send(level,*eye,pos,pack,0.,false,true);
             }
         }
@@ -455,13 +457,13 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     bool const particlesEnabled = settings.oceanParticles && settings.oceanPhysics;
     bool const snowEnabled=settings.snow.snowPhysics && settings.snow.snowTracks;
     auto* camera = cameraActor(level);
-    if(camera && settings.pack.tickClock && !pickAttempted) {
+    if(step.localCamera() && camera && settings.pack.tickClock && !pickAttempted) {
         pickAttempted=true;
         if(!enableWaterPick(level,settings.oceanAdjustHitbox))
             ll::mod::NativeMod::current()->getLogger().warn("Ocean targeting unavailable for this client");
     }
     if(settings.pack.tickClock) updateBoatMasks();
-    if(camera && settings.renderSnow && settings.snow.snowPhysics)
+    if(step.localCamera() && camera && settings.renderSnow && settings.snow.snowPhysics)
         startSnowCameraClip(level,{settings.snow.snowQuality,settings.appearance.snowType==0,
             settings.appearance.snowSmoothShading,settings.appearance.grassSnowy,
             settings.appearance.snowThickness,settings.appearance.snowLOD2},true,&snowDensity);
@@ -472,7 +474,30 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     advanceSplashAudio(reinterpret_cast<std::uintptr_t>(dimensionHere));
     if(weatherScene.begin(reinterpret_cast<uintptr_t>(dimensionHere))) weatherBudget={};
     Vector const eye = camera ? vector(camera->getEyePos()) : Vector{};
-    updateOceanSubdivision(dimensionHere,eye,
+    std::optional<debris::Vec> replayEye;
+    if(step.replay) {
+        if(auto client=ll::service::getClientInstance()) {
+            auto const& p=client->getCamera().mPosition.get();
+            std::optional<replay::ViewPoint> drawn;
+            if(drawnCamera) drawn=replay::ViewPoint{drawnCamera->x,drawnCamera->y,drawnCamera->z};
+            if(auto view=replay::effectView(state,{p.x,p.y,p.z},drawn))
+                replayEye=debris::Vec{view->x,view->y,view->z};
+            if(logViews && replay::useDrawnView(state) && replayViewTicks++%50==0) {
+                auto* owner=client->getLocalPlayer();
+                auto const own=owner?owner->getEyePos() : ::Vec3{};
+                ll::mod::NativeMod::current()->getLogger().info(
+                    "Replay view tick {} mode {} flags {} sampled {} client gap {} player gap {} breaks {} fragments {} actor gap {} weather {}",
+                    state.currentTick,state.cameraMode,state.flags,drawn.has_value(),
+                    drawn?replay::distance(*drawn,{p.x,p.y,p.z}):-1.,
+                    drawn && owner?replay::distance(*drawn,{own.x,own.y,own.z}):-1.,blockEvents,fragments,
+                    drawn && camera?replay::distance(*drawn,{eye.x,eye.y,eye.z}):-1.,weatherScene.liveCount());
+            }
+        }
+    }
+    // Use the same visible area for rain, snow and water as for debris.
+    // Keep actor positions for interaction and motion calculations.
+    Vector const viewEye=replayEye ? Vector{replayEye->x,replayEye->y,replayEye->z} : eye;
+    updateOceanSubdivision(dimensionHere,viewEye,
         settings.pack.tickClock && settings.oceanPhysics && settings.oceanTessellation,
         settings.oceanTessellationDistance);
     if(pendingWaterMesh && dimensionHere) {
@@ -489,7 +514,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     }
     auto* snowDimension = snowEnabled && camera ? &camera->getDimension() : nullptr;
     if(snowEnabled) snowChanges.apply(reinterpret_cast<uintptr_t>(snowDimension));
-    bool const sampleSnow=snowEnabled && tracks.begin(reinterpret_cast<uintptr_t>(snowDimension),eye,settings.snow);
+    bool const sampleSnow=snowEnabled && tracks.begin(reinterpret_cast<uintptr_t>(snowDimension),viewEye,settings.snow);
     if (snowEnabled && !sampleSnow && tracks.collect(snowFrame)) publishSnow(snowFrame);
     timings.begin();
     if (camera && (settings.weather.weatherParticles || settings.weather.windPhysics || settings.windVolume>0.f)) {
@@ -501,7 +526,9 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
              weather_particles::publish(*local,{},{}));
         weatherScene.extended(batch,settings.performanceLimits.weatherParticles);
         auto start=std::chrono::steady_clock::now();
-        updateWeatherEffects(level,*camera,eye,settings,weatherBudget,weatherScene,field,unit,batch);
+        if(step.replay) weatherScene.beginReplayBirths(replay::weatherSeed(windTick));
+        updateWeatherEffects(level,*camera,viewEye,settings,weatherBudget,weatherScene,field,
+                             replay::weatherSource(state,unit),batch,windTick,replay::weatherSource<true>(state,unit));
         if(batch && weatherScene.liveCount()>0) {
             weatherScene.snapshot(weatherItems,weatherSeeds);
             weather_particles::publish(*local,weatherItems,weatherSeeds);
@@ -525,25 +552,6 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     timings.begin();
     std::vector<debris::WaterEntry> blockSpray;
     LocalPlayer* renderOwner=nullptr;
-    std::optional<debris::Vec> replayEye;
-    if(step.replay) {
-        if(auto client=ll::service::getClientInstance()) {
-            auto const& p=client->getCamera().mPosition.get();
-            std::optional<replay::ViewPoint> drawn;
-            if(drawnCamera) drawn=replay::ViewPoint{drawnCamera->x,drawnCamera->y,drawnCamera->z};
-            if(auto view=replay::effectView(state,{p.x,p.y,p.z},drawn))
-                replayEye=debris::Vec{view->x,view->y,view->z};
-            if(logViews && replay::useDrawnView(state) && replayViewTicks++%50==0) {
-                auto* owner=client->getLocalPlayer();
-                auto const own=owner?owner->getEyePos() : ::Vec3{};
-                ll::mod::NativeMod::current()->getLogger().info(
-                    "Replay view tick {} mode {} flags {} sampled {} client gap {} player gap {} breaks {} fragments {}",
-                    state.currentTick,state.cameraMode,state.flags,drawn.has_value(),
-                    drawn?replay::distance(*drawn,{p.x,p.y,p.z}):-1.,
-                    drawn && owner?replay::distance(*drawn,{own.x,own.y,own.z}):-1.,blockEvents,fragments);
-            }
-        }
-    }
     if(blocksActive) {
         if(auto key=controls::takeGrab();key>=0) {
             if(!grabInput.disable(blockAudio.joint) || !grabInput.enable(key))
@@ -656,7 +664,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
     throwable::tick(level,dimensionHere,actors);
     if (!scan) {
         publishBlocks();
-        if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
+        if (settings.renderSnow) updateSnowRenderer(dimensionHere,viewEye);
         if(camera) publishSurface(weatherScene); else clearSurface();
         return;
     }
@@ -742,12 +750,12 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         float const rain = weather ? float(weather->mRainLevel) : 0.f;
         float const thunder = weather ? float(weather->mLightningLevel) : 0.f;
         auto pack=settings.pack;
-        oceanWind.update(level,*camera,eye,pack);
+        oceanWind.update(windTick,*camera,viewEye,pack);
         ocean.begin(reinterpret_cast<std::uintptr_t>(active), fABsPhysicsPro_GetWaveApi(1),
                     rain, thunder, pack, level.getTime(), level.getCurrentTick().tickID);
-        oceanWind.send(level,*camera,eye,pack,ocean.simulationTime(),settings.enhancedSeafoam);
-        if (!settings.pack.tickClock) ocean.anchorAt(eye.x, eye.z);
-        else updateWaterCamera(*active,eye.x,eye.y,eye.z,pack,ocean.waveState(),ocean.spectrum());
+        oceanWind.send(level,*camera,viewEye,pack,ocean.simulationTime(),settings.enhancedSeafoam);
+        if (!settings.pack.tickClock) ocean.anchorAt(viewEye.x,viewEye.z);
+        else updateWaterCamera(*active,viewEye.x,viewEye.y,viewEye.z,pack,ocean.waveState(),ocean.spectrum());
     }
     bool const heave=active && settings.pack.tickClock;
     beginWaterActors(heave?active:nullptr,settings.oceanStickyEntities);
@@ -846,7 +854,7 @@ void onTick(ll::event::ClientLevelTickEvent& event) {
         finishSnow(*snowDimension);
         if (tracks.collect(snowFrame)) publishSnow(snowFrame);
     }
-    if (settings.renderSnow) updateSnowRenderer(dimensionHere,eye);
+    if (settings.renderSnow) updateSnowRenderer(dimensionHere,viewEye);
     if(camera) {
         emitRippleSignals(level,*camera);
         publishSurface(weatherScene);
