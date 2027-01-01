@@ -4,9 +4,59 @@
 #include <type_traits>
 
 namespace physics_pro::ocean_quad {
+// A four-segment patch has at most 16 perimeter and 9 interior
+// samples. Keep the exact interpolation weights and the original
+// corner order, including repeated corners in transition triangles.
+struct Samples {
+    std::array<std::array<float,4>,25> weights{};
+    std::array<std::array<uint8_t,4>,32> corners{};
+    size_t points{},faces{};
+
+    void init(ts::Levels const& levels) {
+        Patch patch;
+        if(!patch.build(levels)) return;
+        for(size_t f=0;f<patch.count;++f) for(size_t j=0;j<4;++j) {
+            auto w=ts::weights(patch.quads[f][j]);
+            size_t n=0;
+            while(n<points && weights[n]!=w) ++n;
+            if(n==points) {
+                if(n==weights.size()) return;
+                weights[points++]=w;
+            }
+            corners[f][j]=static_cast<uint8_t>(n);
+        }
+        faces=patch.count;
+    }
+};
+
+struct Pattern {
+    Samples const* samples{};
+    size_t count{};
+    bool build(ts::Levels const& levels) {
+        count=0;
+        samples=nullptr;
+        size_t index=0;
+        for(int level:levels.outer) {
+            if(level<1 || level>4) return false;
+            index=4*index+size_t(level-1);
+        }
+        if(!index) return false;
+        struct Table {
+            std::array<Samples,256> entries{};
+            Table() {
+                for(int i=1;i<256;++i)
+                    entries[size_t(i)].init({{i/64+1,i/16%4+1,i/4%4+1,i%4+1}});
+            }
+        };
+        static Table const table;
+        samples=&table.entries[index];
+        count=samples->faces;
+        return count!=0;
+    }
+};
 struct Candidate {
     size_t source{};
-    Patch patch{};
+    Pattern patch{};
 };
 template<class Mesh>
 bool replace(Mesh& tess,Candidate const* plans,size_t num,size_t extra) {
@@ -17,7 +67,8 @@ bool replace(Mesh& tess,Candidate const* plans,size_t num,size_t extra) {
     for(size_t i=0;i<num;++i) {
         auto const& p=plans[i];
         if(p.source%4 || p.source>=original || original-p.source<4 || !p.patch.count ||
-           p.patch.count>p.patch.quads.size() || (i && plans[i-1].source>=p.source)) return false;
+           !p.patch.samples || p.patch.count!=p.patch.samples->faces ||
+           (i && plans[i-1].source>=p.source)) return false;
         required+=4*(p.patch.count-1);
     }
     if(required!=extra) return false;
@@ -42,6 +93,7 @@ bool replace(Mesh& tess,Candidate const* plans,size_t num,size_t extra) {
     size_t cursor=original;
     for(size_t f=0;f<num;++f) {
         auto const& patch=plans[f].patch;
+        auto const& samples=*patch.samples;
         auto const start=plans[f].source;
         auto const total=cursor+(patch.count-1)*4;
         auto index=[&](size_t face){return face==0 ? start : cursor+4*(face-1);};
@@ -50,11 +102,11 @@ bool replace(Mesh& tess,Candidate const* plans,size_t num,size_t extra) {
             using T=typename std::remove_reference_t<decltype(stream)>::value_type;
             std::array<T,4> saved{};
             std::copy_n(stream.begin()+start,4,saved.begin());
+            std::array<T,25> values;
+            for(size_t i=0;i<samples.points;++i) values[i]=convert(saved,samples.weights[i]);
             stream.resize(total);
-            for(size_t i=0;i<patch.count;++i) for(size_t j=0;j<4;++j) {
-                auto const w=ts::weights(patch.quads[i][j]);
-                stream[index(i)+j]=convert(saved,w);
-            }
+            for(size_t i=0;i<patch.count;++i) for(size_t j=0;j<4;++j)
+                stream[index(i)+j]=values[samples.corners[i][j]];
         };
         auto nearest=[](auto const& s,auto const& w) {return s[std::max_element(w.begin(),w.end())-w.begin()];};
         auto linear=[](auto const& s,auto const& w){return s[0]*w[0]+s[1]*w[1]+s[2]*w[2]+s[3]*w[3];};

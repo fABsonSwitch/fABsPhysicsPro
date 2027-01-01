@@ -30,7 +30,40 @@ struct Tess {
     uint32_t mCount=12,mMaxVertexCount=12;
 };
 
+static void checkPatterns() {
+    oq::Pattern plan;
+    size_t builds=0;
+    for(int k=0;k<256;++k) {
+        oq::ts::Levels levels{{1+k/64,1+k/16%4,1+k/4%4,1+k%4}};
+        oq::Patch original;
+        bool built=original.build(levels);
+        assert(plan.build(levels)==built);
+        if(!built) { assert(!plan.count && !plan.samples && k==0);continue; }
+        assert(plan.count==original.count);
+        auto const& samples=*plan.samples;
+        assert(samples.points<=25 && samples.faces==plan.count);
+        std::array<bool,25> seen{};
+        for(size_t f=0;f<plan.count;++f)for(int j=0;j<4;++j) {
+            auto i=samples.corners[f][j];
+            assert(i<samples.points);
+            assert(samples.weights[i]==oq::ts::weights(original.quads[f][j]));
+            seen[i]=true;
+        }
+        for(size_t i=0;i<samples.points;++i) {
+            assert(seen[i]);
+            for(size_t j=0;j<i;++j) assert(samples.weights[i]!=samples.weights[j]);
+        }
+        if(k==255)assert(samples.points==25 && samples.faces==16);
+        ++builds;
+    }
+    assert(builds==255);
+    assert(!plan.build({{4,4,4,5}}) && !plan.count && !plan.samples);
+    assert(!plan.build({{0,1,1,1}}) && !plan.count && !plan.samples);
+    std::cout<<"Verified all 256 water layouts, unique samples and exact original interpolation order\n";
+}
+
 int main() {
+    checkPatterns();
     Tess t;
     auto& d=*t.mMeshData;
     d.mColors->assign(12,0xa0112233u);
