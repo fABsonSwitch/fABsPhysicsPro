@@ -48,10 +48,13 @@ inline std::optional<Row> prepare(FppPrecipitationV1 const& p,uint32_t seed) {
     return out;
 }
 struct Pose {Vector world;Basis basis;};
-inline Pose interpolate(Row const& row,Vector eye,float t) {
+inline Vector center(Row const& row,float t) {
     auto const& p=row.previous;
     auto const& v=row.delta;
-    Pose out{{p.x+v.x*t,p.y+v.y*t,p.z+v.z*t},row.basis};
+    return {p.x+v.x*t,p.y+v.y*t,p.z+v.z*t};
+}
+inline Pose interpolate(Row const& row,Vector eye,float t) {
+    Pose out{center(row,t),row.basis};
     if(row.kind==FPP_RAIN) {
         auto const& n=row.basis.normal;
         auto const& w=out.world;

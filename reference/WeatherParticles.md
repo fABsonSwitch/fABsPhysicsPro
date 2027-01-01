@@ -16,7 +16,8 @@ For rain, the five source streaks span 15, 7, 5, 9 and 10 texels. Mean alpha cov
 2. Pass matching spans of `FppPrecipitationV1` and stable 32-bit birth seeds to `publish` after simulation. The client-only batch accepts at most 9492 rows separately from the 512-particle public ABI. The adapter copies values into a new immutable frame. It never retains input spans. Missing seeds use color and kind as a stable but less varied fallback.
 3. The existing render callback tests `levelKey()` against the visible level. After the original callback, and outside the existing recursion guard, call `render(screen,target,cameraPos,partial,level)`. The adapter verifies the subclient and identity world matrix. Rain uses EmitterTransformXY and the existing Java rotation helper. Snow and dust use RotateXYZ. Batches are limited to 4096 each, use particles_blend and share the existing debris recursion guard. There is no replacement of incoming engine data.
 4. The shader and Bedrock receive scene alpha directly. Coverage is already encoded in the texture. BlockSource brightness and sky and block light are sampled on the tick thread with repeated cell and chunk lookups cached during publication. No world queries occur during rendering.
-5. Call `clear()` on world change or disable. The diagnostics report published frames, counts, submitted batches, sampled cells, unavailable assets and rejected inputs.
+5. [WeatherView.h](../src/WeatherView.h) skips quads whose bounding sphere lies outside a side of the view, using the view and projection matrices on the screen context at that draw. It keeps every quad when those matrices cannot be interpreted. Rows keep their order and source batch. `hidden` counts skipped quads and `unculled` counts draws without a usable view.
+6. Call `clear()` on world change or disable. The diagnostics report published frames, counts, submitted batches, sampled cells, unavailable assets and rejected inputs.
 
 ## Checks
 

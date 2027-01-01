@@ -1,5 +1,5 @@
 #pragma once
-#include "WeatherParticleBatch.h"
+#include "WeatherView.h"
 #include "BlockDebrisParticles.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
@@ -29,7 +29,7 @@ struct Frame {
 };
 inline std::atomic<std::shared_ptr<Frame const>> latest{};
 inline std::atomic_uint64_t published{},calls{},batches{},drawn{},textureMiss{},pending{},noModel{},
-                            skipped{},unavailable{},rejected{},reads{},errors{};
+                            skipped{},unavailable{},rejected{},reads{},errors{},hidden{},unculled{};
 inline std::atomic_size_t peak{};
 inline bool textureReady(mce::TexturePtr const& tex) {
     auto const& data=tex.mClientTexture.get();
@@ -151,13 +151,17 @@ inline void render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraPo
             Guard() {debris::particles::drawing=true;}
             ~Guard() {debris::particles::drawing=false;}
         } guard;
-        for(size_t first=0;first<f->rows.size();first+=batchLimit) {
-            auto const count=std::min(batchLimit,f->rows.size()-first);
-            rows.clear();
-            batch.mMERSUniforms->resize(count);
-            for(size_t i=first;i<first+count;++i) {
-                auto const& r=f->rows[i];
-                auto const pose=interpolate(r,eye,partial);
+        // The matrices of this very draw. An unusual camera draws every row.
+        View view;
+        auto& looking=screen.camera.viewMatrixStack.get();
+        auto& lens=screen.camera.projectionMatrixStack.get();
+        if(!looking.stack->empty() && !lens.stack->empty()) {
+            glm::mat4 const v=*looking.top()._m,p=*lens.top()._m;
+            view=View(&v[0][0],&p[0][0],eye);
+        }
+        if(!view) ++detail::unculled;
+        size_t submitted=0;
+        visit(f->rows,eye,partial,view,[&](Row const& r,Pose const& pose) {
                 auto const& basis=pose.basis;
                 auto const& center=pose.world;
                 ParticleRenderData::ParticleData p{.mCustomOrientation=identity};
@@ -181,11 +185,14 @@ inline void render(ScreenContext& screen,Vec3 const& target,Vec3 const& cameraPo
                                                               axis(basis.normal),glm::vec4(0,0,0,1));
                 }
                 rows.push_back(p);
-            }
+        },[&](size_t count) {
+            batch.mMERSUniforms->resize(count);
             ParticleRenderer renderer{};
             renderer.renderParticles(screen,target,cameraPos,batch);
-            ++detail::batches;detail::drawn+=count;
-        }
+            rows.clear();
+            ++detail::batches;detail::drawn+=count;submitted+=count;
+        });
+        detail::hidden+=f->rows.size()-submitted;
     } catch(std::exception const&) {++detail::errors;}
 }
 
@@ -194,7 +201,8 @@ inline std::string diagnostics() {
     auto f=detail::latest.load();
     out<<" [weatherBatch frames="<<detail::published<<" current="<<(f?f->rows.size():0)
        <<" peak="<<detail::peak<<" calls="<<detail::calls<<" batches="<<detail::batches
-       <<" drawn="<<detail::drawn<<" lightReads="<<detail::reads<<" skipped="<<detail::skipped
+       <<" drawn="<<detail::drawn<<" hidden="<<detail::hidden
+       <<" unculled="<<detail::unculled<<" lightReads="<<detail::reads<<" skipped="<<detail::skipped
        <<" missing="<<detail::textureMiss<<" pending="<<detail::pending<<" noModel="<<detail::noModel
        <<" unavailable="<<detail::unavailable<<" rejected="<<detail::rejected<<" errors="<<detail::errors<<']';
     return out.str();
