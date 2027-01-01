@@ -26,7 +26,7 @@ def replace(text, old, new, count=1):
     return text.replace(old, new)
 
 
-def evolve(text, n):
+def evolve(text, n, *, batch=True):
     text = replace(text, f"ivec3({n//16},{n//16},1)", f"ivec3({n//16},{3*n//16},1)")
     text = replace(text, "vec2 history(ivec2 p,bool b) {", """int row;
 vec2 history(ivec2 p,bool b) {
@@ -39,7 +39,27 @@ vec2 history(ivec2 p,bool b) {
                    "ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);\n    ivec2 cell=pixel-ivec2(0,row*N);")
     for image in ("Force","A","B"):
         text = replace(text, "fppRipple"+image+",cell", "fppRipple"+image+",pixel")
-    return text
+    return batch_rows(text) if batch and n == 512 else text
+
+
+def batch_rows(text):
+    """Share one layer schedule across four cells of a 512-square field.
+
+    Each step reads the opposite history buffer. Pixels within a step are
+    independent, including when the camera moves by a fractional cell.
+    """
+    if 'const int N = 512;' not in text or 'const int stageIndex =' not in text:
+        raise ValueError("Expected a 512-cell ripple step")
+    text = replace(text, 'ivec3(32,96,1)', 'ivec3(32,24,1)')
+    text = replace(text, 'row=int(gl_GlobalInvocationID.y)/N;',
+                   'row=int(gl_GlobalInvocationID.y)*4/N;')
+    before, pixel, after = text.partition('    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);')
+    if not pixel or not after.rstrip().endswith('}') or 'pixel-ivec2(0,row*N)' not in after:
+        raise ValueError("Unknown ripple step coordinates")
+    body = after.rstrip()[:-1].strip('\n')
+    return before + """    for(int offset=0;offset<4;offset++) {
+        ivec2 pixel=ivec2(gl_GlobalInvocationID.xy)*ivec2(1,4)+ivec2(0,offset);
+""" + '\n'.join('    ' + line if line else '' for line in body.splitlines()) + '\n    }\n}\n'
 
 
 def water(text):
