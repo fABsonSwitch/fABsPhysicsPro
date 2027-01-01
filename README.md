@@ -6,9 +6,9 @@ A physics mod for Minecraft Bedrock on Windows. Break a block into tumbling frag
 
 [Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/fABsPhysicsPro-1.0.0-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/fABsPhysicsPro-1.0.0-server-windows-x64.zip) · [Release notes and checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v1.0.0)
 
-**Latest pre-release v1.0.1-beta.2** · Updated water, plant physics, capes and replay support
+**Latest pre-release v1.0.1-beta.3** · Updated water, plant physics, capes and replay support
 
-[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/fABsPhysicsPro-1.0.1-beta.2-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/fABsPhysicsPro-1.0.1-beta.2-server-windows-x64.zip) · [Release notes and checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v1.0.1-beta.2)
+[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/fABsPhysicsPro-1.0.1-beta.3-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/fABsPhysicsPro-1.0.1-beta.3-server-windows-x64.zip) · [Release notes and checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v1.0.1-beta.3)
 
 Both DLLs are unsigned and may be blocked by Windows policy. Back up worlds before testing. Two-player synchronisation, PvP and replay exports still need verification. Performance varies with resolution, shaders and scene complexity.
 
@@ -20,20 +20,20 @@ Choose one ZIP for **3LR distant terrain and Physics Pro Advanced water**.
 
 Choose the column matching your client version.
 
-| Shader | Stable v1.0.0 | Preview v1.0.1-beta.2 |
+| Shader | Stable v1.0.0 | Preview v1.0.1-beta.3 |
 | --- | --- | --- |
-| Bliss 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Bliss_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/Bliss_3LR_Physics_Pro.zip) |
-| Complementary Reimagined 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Complementary_Reimagined_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/Complementary_Reimagined_3LR_Physics_Pro.zip) |
-| Complementary Unbound 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Complementary_Unbound_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/Complementary_Unbound_3LR_Physics_Pro.zip) |
-| Spooklementary 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Spooklementary_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/Spooklementary_3LR_Physics_Pro.zip) |
-| Solas 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Solas_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/Solas_3LR_Physics_Pro.zip) |
-| Photon 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Photon_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/Photon_3LR_Physics_Pro.zip) |
-| Derivative 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Derivative_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/Derivative_3LR_Physics_Pro.zip) |
-| MakeUp Ultrafast 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/MakeUp_Ultrafast_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/MakeUp_Ultrafast_3LR_Physics_Pro.zip) |
+| Bliss 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Bliss_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Bliss_3LR_Physics_Pro.zip) |
+| Complementary Reimagined 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Complementary_Reimagined_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Complementary_Reimagined_3LR_Physics_Pro.zip) |
+| Complementary Unbound 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Complementary_Unbound_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Complementary_Unbound_3LR_Physics_Pro.zip) |
+| Spooklementary 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Spooklementary_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Spooklementary_3LR_Physics_Pro.zip) |
+| Solas 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Solas_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Solas_3LR_Physics_Pro.zip) |
+| Photon 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Photon_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Photon_3LR_Physics_Pro.zip) |
+| Derivative 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/Derivative_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Derivative_3LR_Physics_Pro.zip) |
+| MakeUp Ultrafast 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/MakeUp_Ultrafast_3LR_Physics_Pro.zip) | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/MakeUp_Ultrafast_3LR_Physics_Pro.zip) |
 
 Keep the ZIP intact in `mods/arke/shaderpacks/`. Select it in Arke, enable Ocean Physics and restart Minecraft. These are client downloads. The test setup used Arke 0.1.9 and LLLayerRidge 0.1.3-beta.1.
 
-[Preview checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.2/SHA256SUMS-Physics-Pro.txt) · [Stable checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/SHA256SUMS-Physics-Pro.txt)
+[Preview checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/SHA256SUMS-Physics-Pro.txt) · [Stable checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.0/SHA256SUMS-Physics-Pro.txt)
 
 All eight packs were checked in clear weather and rain in an Overworld ocean scene on an RTX 2080 Ti. Bliss has the most testing and remains the recommended choice for the extra liquid and debris rendering passes. The other seven packs focus on waves, foam, ripples and distant terrain. Foam visibility, rain, underwater lighting and boat interiors can vary. Spooklementary has dense fog in rain. Derivative uses Physics Pro’s water simulation in place of its own. Other dimensions, graphics presets and hardware still need testing.
 
