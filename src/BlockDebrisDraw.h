@@ -5,6 +5,12 @@ struct UV {double u{},v{};};
 struct Tile {
     UV lo{},hi{};
     unsigned flip{};
+    // Optional per-face tint from a resource pack, R in the low byte.
+    uint32_t rgba{};
+    Vec color(Vec inherited) const {
+        if(!rgba)return inherited;
+        return {double(rgba&255)/255.,double((rgba>>8)&255)/255.,double((rgba>>16)&255)/255.};
+    }
     bool valid() const {
         return lo.u>=0 && hi.u<=1 && lo.u<hi.u && lo.v>=0 && hi.v<=1 && lo.v<hi.v;
     }
@@ -100,7 +106,7 @@ inline bool append(std::vector<Vertex>& vertices,Instance const& b,Skin const& s
     auto const extent=b.size*(b.oldScale+(b.scale-b.oldScale)*t);
     auto const position=(b.old-camera)+(b.p-b.old)*t;
     auto transform=[&](Vec p) {return position+orientation.apply((p-center).times(extent));};
-    auto const color=skin.tint*std::clamp(b.brightness,0.,1.);
+    auto const light=std::clamp(b.brightness,0.,1.);
     for(auto const& tri:b.shape->faces) {
         auto const a=transform(tri.a),c=transform(tri.c),d=transform(tri.b);
         if(!a.valid() || !c.valid() || !d.valid()) {vertices.resize(first);return false;}
@@ -108,6 +114,7 @@ inline bool append(std::vector<Vertex>& vertices,Instance const& b,Skin const& s
         if(normal.sq()<.5) continue;
         unsigned const which=face((tri.b-tri.a).cross(tri.c-tri.a));
         auto const& tile=skin.tiles[which];
+        auto const color=tile.color(skin.tint)*light;
         auto emit=[&](Vec v,Vec p){vertices.push_back({v,normal,color,project(which,p,tile,b,skin.region),opacity});};
         emit(a,tri.a);emit(d,tri.b);emit(c,tri.c);
     }

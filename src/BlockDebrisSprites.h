@@ -58,10 +58,11 @@ inline void appendRegular(Build& result,std::span<draw::Instance const> items,st
             return orientation.apply(q)*scale;
         };
         auto initial=faces.size();
-        auto const color=skin.tint*std::clamp(b.brightness,0.,1.);
+        auto const light=std::clamp(b.brightness,0.,1.);
         // x and y are the two model-space half extents after local().
         auto add=[&](Vec mid,Vec horizontal,Vec vertical,unsigned side,Vec x,Vec y) {
             auto const& tile=skin.tiles[side];
+            auto const color=tile.color(skin.tint)*light;
             if(tile.flip==1 || tile.flip==2) {
                 auto h=horizontal;
                 horizontal=vertical;vertical=h*(-1.);

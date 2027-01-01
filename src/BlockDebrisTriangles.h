@@ -73,9 +73,10 @@ inline bool append(std::vector<Sprite>& out,draw::Instance const& b,draw::Skin c
         auto q=(p-mid).times(b.size);
         return orientation.apply(q)*scale;
     };
-    auto const albedo=skin.tint*std::clamp(b.brightness,0.,1.);
+    auto const light=std::clamp(b.brightness,0.,1.);
     for(auto const& tri:b.shape->faces) {
         unsigned const side=draw::face((tri.b-tri.a).cross(tri.c-tri.a));
+        auto const albedo=skin.tiles[side].color(skin.tint)*light;
         auto uv=[&](Vec p){return draw::project(side,p,skin.tiles[side],b,skin.region);};
         Vec p[]{tri.a,tri.b,tri.c};
         // Pick the split in model space. In a rotating equilateral or

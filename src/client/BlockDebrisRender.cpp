@@ -60,6 +60,7 @@
 #include "mc/world/level/block/states/BlockStateVariant.h"
 #include "mc/world/level/dimension/Dimension.h"
 #include "ReplayView.h"
+#include "TesseraDebris.h"
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -80,6 +81,7 @@ struct Key {
     bool resolved{};
 };
 struct Frame {
+    pack::Epoch packEpoch{};
     uint64_t serial{};
     std::chrono::steady_clock::time_point publishedAt{};
     bool nether{},taggedPack{};
@@ -236,7 +238,7 @@ bool definitionSkin(Level& level,Block const& original,Key const& key,draw::Skin
     for(auto& t:skin.tiles)if(!t.valid())t=fallback;
     return std::all_of(skin.tiles.begin(),skin.tiles.end(),[](auto const& t){return t.valid();});
 }
-draw::Skin resolveSkin(Key& key,Level& level) {
+draw::Skin resolveSkin(Key& key,Level& level,pack::Materials const& packs) {
     draw::Skin skin{};
     if(key.name.empty() || key.data>65535) return {};
     auto ref=key.source.captured ? Block::tryGetFromRegistry(key.source.runtime) :
@@ -303,7 +305,8 @@ draw::Skin resolveSkin(Key& key,Level& level) {
     key.tint=unsigned(type.mTintMethod);
     // Untinted faces (TintMethod::None) retain the source atlas RGB.
     skin.tint=draw::tintColor(key.tint!=0 && !key.white,tint);
-    key.resolved=!custom || captured;
+    bool const overridden=packs.resolve(*ref,key.name,skin);
+    key.resolved=!custom || captured || overridden;
     return skin;
 }
 
@@ -529,12 +532,16 @@ LL_TYPE_INSTANCE_HOOK(
             double const elapsed=std::chrono::duration<double,std::milli>(now-last).count();
             last=now;
             auto const& prior=view->prior;
+            // A reload can repack the terrain atlas while debris is in flight.
+            // Never interpolate from old UVs into a different texture layout.
+            auto const resources=frame->resources.lock();
             bool const buffered=prior && prior->serial+1==frame->serial && prior->level==frame->level &&
-                !prior->instances.empty() && prior->nether==frame->nether && !prior->resources.expired();
+                prior->packEpoch==frame->packEpoch && !prior->instances.empty() && prior->nether==frame->nether &&
+                resources && prior->resources.lock()==resources;
             double const cursor=clock.sample(frame->serial,view->partial,elapsed,buffered);
             auto const& chosen=cursor<0.?prior:frame;
             double const phase=cursor<0.?1.+cursor:cursor;
-            auto result=particles::render(screen,target,cameraPos,view->texture,chosen->resources.lock(),
+            auto result=particles::render(screen,target,cameraPos,view->texture,resources,
                                           chosen->instances,chosen->skins,phase,false,chosen->nether,chosen->taggedPack);
             if(result.result==particles::Result::Submitted) {++submitted;vertices+=result.count*4;}
             else ++unavailable;
@@ -620,7 +627,8 @@ std::string renderDiagnostics() {
     out<<" [gameplay samples="<<stalls.active<<" held="<<stalls.activeHeld<<" rawHeld="<<stalls.rawActiveHeld
        <<" guiHeld="<<stalls.menu<<" stale="<<stalls.stale<<" streak="<<stalls.longest<<" oldestMs="<<stalls.oldest<<']';
     stalls={};rawMotion={};motion={};
-    out<<" [packMaterial resolved="<<customResolved.load()
+    out<<" [tessera queried="<<pack::queries.load()<<" faces="<<pack::replacements.load()
+       <<" unmapped="<<pack::unmapped.load()<<"] [packMaterial resolved="<<customResolved.load()
        <<" fallback="<<customFallback.load()<<" conditions="<<evaluations.load()
        <<" matched="<<permuted.load()<<" reused="<<reused.load()<<"] [spriteStatus";
     for(auto n:spriteResults) out<<' '<<n;
@@ -681,7 +689,10 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
         frame->resources=definition;
     }
     auto& keys=frame->keys;
-    bool const sameResources=old && old->level==frame->level && definition && old->resources.lock()==definition;
+    pack::Materials packs;
+    frame->packEpoch=packs.epoch;
+    bool const sameResources=old && old->packEpoch==frame->packEpoch && old->level==frame->level &&
+                             definition && old->resources.lock()==definition;
     // Index exact source cells once per publish. A blast can span hundreds
     // of cells with different atlas variants even in a single-material wall.
     std::array<uint16_t,maxInstances*2> indices{};
@@ -724,7 +735,7 @@ void publishRender(LocalPlayer& player,std::span<Body const> bodies,RuleBook con
                 keys.back()=*prior;
                 frame->skins.push_back(old->skins[last->skin]);
                 ++reused;
-            } else frame->skins.push_back(resolveSkin(keys.back(),player.getLevel()));
+            } else frame->skins.push_back(resolveSkin(keys.back(),player.getLevel(),packs));
             if(rules) animations.push_back(rules->animation(b.name));
         }
         if(!frame->skins[index].valid()) {++missing;continue;}
