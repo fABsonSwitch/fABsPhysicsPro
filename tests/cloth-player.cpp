@@ -121,12 +121,12 @@ static void falls() {
     CHECK(detached({},{std::nan(""),0,0}));
 }
 
-// Chest armour is one pixel thick. Only the pinned edge may lie inside it.
+// Compare the bare-body control with the actual armoured anchor and draw path.
 static void armour() {
     auto const cape=skinCapePattern();
     auto shell=java(cubes[1]);
-    shell={shell.min-Vec{1,1,1}*(1/16.),shell.max+Vec{1,1,1}*(1/16.)};
-    unsigned inside=0,pinned=0;
+    shell=detail::expand(shell,1./16.);
+    unsigned inside=0,pinned=0,overlap=0,vertices=0;
     for(double pitch:{0.,45.,80.,-45.,-80.}) {
         auto body=playerBody({},0);
         body.rotation=then(body.rotation,turn(0,pitch));
@@ -139,9 +139,24 @@ static void armour() {
                           p.z>shell.min.z && p.z<shell.max.z;
             (cape->nodes()[i].locked()?pinned:inside)+=in;
         }
+        auto const anchor=capeAnchor(body,true);
+        CHECK(sim.initialize(cape,anchor));
+        for(int i=0;i<80;++i) CHECK(step(sim,anchor,rig(body,body,0,java)));
+        for(size_t i=0;i<cape->nodes().size();++i) if(cape->nodes()[i].locked())
+            CHECK(!detail::inside(body.local(*sim.position(i)),shell));
+        for(double alpha:{0.,.25,.5,.75,1.}) {
+            CHECK(drawArmoredCape(sim,*cape,body,alpha,[&](auto const& face,Vec,float) {
+                for(auto const& v:face.vertices) {
+                    ++vertices;
+                    overlap+=detail::inside(body.local(v.position),shell);
+                }
+            },true));
+        }
     }
-    std::printf("Chest armour, upright to level, both ways: %u free points inside, %u pinned points inside\n",inside,pinned);
+    std::printf("Bare control inside armour: %u free, %u pinned. Armoured draw: %u of %u vertices inside\n",
+                inside,pinned,overlap,vertices);
     CHECK(inside==0 && pinned>0);
+    CHECK(vertices==5*5*320*3 && !overlap);
 }
 
 // Buoyancy and heavy drag belong to submerged eyes, not to wet feet.

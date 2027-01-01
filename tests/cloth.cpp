@@ -177,8 +177,29 @@ static void cape(char const* path) {
     }
     std::printf("Cape passed, 60 local ticks with torso collision averaged %.3f ms/tick.\n",ms);
 }
+static void constraintOrder() {
+    auto trace=[](std::vector<c::Line> const& links,unsigned nodes) {
+        std::vector<std::vector<uint64_t>> order(nodes);
+        for(auto edge:links) {
+            auto key=(uint64_t(edge.a)<<32)|edge.b;
+            order[edge.a].push_back(key);
+            order[edge.b].push_back(key);
+        }
+        return order;
+    };
+    for(unsigned n:{2u,11u,153u,187u,1536u}) {
+        std::vector<c::Line> links;
+        for(unsigned i=0;i<4096+6*1536;++i) {
+            auto a=i%n,b=(a+1+(i*73)%(n-1))%n;
+            links.push_back({a,b});
+        }
+        auto before=trace(links,n);
+        c::detail::orderLinks(links,n);
+        assert(before==trace(links,n));
+    }
+}
 int main(int argc,char** argv) {
-    eligibility();geometry();basic();forces();
+    constraintOrder();eligibility();geometry();basic();forces();
     if(argc>1) cape(argv[1]);
     std::puts("Cloth tests passed.");
 }

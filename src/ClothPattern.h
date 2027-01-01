@@ -68,6 +68,27 @@ struct Corner {uint32_t point{};float u{},v{};};
 struct Face {std::array<Corner,4> corners{};uint8_t count=4;};
 struct Line {uint32_t a{},b{};};
 
+namespace detail {
+// Schedule once per shared pattern. Each link must follow every earlier
+// link touching either endpoint. Independent links can overlap their square
+// roots without changing any point's sequence of reads and writes.
+inline void orderLinks(std::vector<Line>& lines,size_t points) {
+    std::vector<unsigned> depth(points),offsets(lines.size()+1),levels;
+    levels.reserve(lines.size());
+    for(auto link:lines) {
+        auto level=std::max(depth[link.a],depth[link.b]);
+        depth[link.a]=depth[link.b]=level+1;
+        ++offsets[level+1];
+        levels.push_back(level);
+    }
+    for(size_t i=1;i<offsets.size();++i)offsets[i]+=offsets[i-1];
+    std::vector<Line> ordered(lines.size());
+    for(size_t i=0;i<lines.size();++i)
+        ordered[offsets[levels[i]]++]=lines[i];
+    lines.swap(ordered);
+}
+}
+
 class Pattern {
     friend class Simulation;
     struct Data {
@@ -86,7 +107,8 @@ public:
     std::span<Face const> faces() const {return data?std::span<Face const>(data->faces):std::span<Face const>{};}
     size_t drawVertices() const {return data?data->vertices:0;}
     size_t sticks() const {return data?data->lines.size():0;}
-    // Keep explicit lines first and retain repeated face edges in source order.
+    // Build explicit lines first. Every point retains its source order,
+    // including repeated edges and diagonals.
     bool define(std::span<Node const> points,std::span<Face const> polygons,std::span<Line const> extra={},
                 bool addFaceLinks=true) {
         if(points.size()<2 || points.size()>1536 || polygons.size()>1536 || extra.size()>4096) return false;
@@ -114,6 +136,7 @@ public:
             if(addFaceLinks && f.count==4 && (!add(c[0].point,c[2].point) || !add(c[1].point,c[3].point))) return false;
         }
         if(next->lines.empty()) return false;
+        detail::orderLinks(next->lines,points.size());
         data=std::move(next);
         return true;
     }
