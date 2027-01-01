@@ -13,6 +13,10 @@ try {
         $folder = (Resolve-Path "$side/bin/$id").Path
         $binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$folder/$id.dll"))
         if ($binary -match '\bQA[0-9]{3,}\s') { throw "Test instrumentation found in $side DLL. Rebuild before packaging." }
+        # A cached wearable test build can still refer to a local texture.
+        if ($binary.Replace("`0", '') -match 'cloth[/\\]qa[0-9]+\b') {
+            throw "Local cape fixture found in $side DLL. Rebuild before packaging."
+        }
         $manifest = Get-Content "$folder/manifest.json" -Raw -Encoding utf8 | ConvertFrom-Json
         if ($manifest.name -cne $id -or $manifest.entry -cne "$id.dll" -or $manifest.version -cne $version -or
             $manifest.type -cne 'native' -or $manifest.platform -cne $side -or $manifest.modmenu.name -cne "fABs’ Physics Pro" -or
