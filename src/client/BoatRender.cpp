@@ -32,6 +32,7 @@
 #include <cmath>
 #include <mutex>
 #include <numbers>
+#include <thread>
 
 namespace physics_pro {
 namespace {
@@ -107,6 +108,9 @@ bool hull(Actor const& actor) {
 // renderer belonging to a supported hull, preserving its native mesh.
 static_assert(sizeof(ActorRenderer)==360);
 std::array<std::atomic<std::uintptr_t>,2> pendingMasks{};
+std::array<std::thread::id,2> maskOwner{};
+std::atomic_uint preparedMasks{};
+std::atomic<std::uint64_t> maskDraws{},maskShifts{};
 std::uintptr_t regularTarget{},chestTarget{};
 bool regularHooked{},chestHooked{};
 
@@ -123,13 +127,18 @@ void discoverMask(ActorRenderDispatcher& dispatcher,Actor& actor,bool chest) {
     if(!table) return;
     std::array<std::uintptr_t,7> slots{};
     std::memcpy(slots.data(),table,sizeof(slots));
-    if(slots[6] && std::find(slots.begin(),slots.begin()+6,slots[6])==slots.begin()+6)
-        pending.store(slots[6]);
+    if(!slots[6] || std::find(slots.begin(),slots.begin()+6,slots[6])!=slots.begin()+6) return;
+    std::lock_guard lock(lifecycle);
+    if(!active || pending.load()) return;
+    maskOwner[chest]=std::this_thread::get_id();
+    pending.store(slots[6]);
+    preparedMasks.fetch_or(1u<<chest);
 }
 
 template<class Draw>
 void maskDraw(BaseActorRenderContext& ctx,ActorRenderData& data,Draw draw) {
     InFlight guard;
+    ++maskDraws;
     auto* a=data.mActor;
     auto const requested=mode.load();
     if(!active || controls::paused() || requested==BoatRenderMode::Observe || !a || !stockHull(*a) || !a->isInWorld() ||
@@ -159,6 +168,7 @@ void maskDraw(BaseActorRenderContext& ctx,ActorRenderData& data,Draw draw) {
     // Shift this draw only, keeping the actor and subsequent passes intact.
     struct Restore {float& y;float old;~Restore(){y=old;}} restore{data.position->y,pos.y};
     data.position->y=raised;
+    ++maskShifts;
     draw();
 }
 
@@ -290,18 +300,26 @@ LL_TYPE_INSTANCE_HOOK(
 } // namespace
 
 void updateBoatMasks() {
-    auto const a=pendingMasks[0].load(),b=pendingMasks[1].load();
-    if(!active || (!a && !b)) return;
+    if(!preparedMasks.load() || !active || running.load()) return;
     std::lock_guard lock(lifecycle);
-    if(!active) return;
-    // Some packs share a renderer. Register shared methods only once.
-    if(a && a!=chestTarget && !regularTarget) {
-        regularTarget=a;
-        regularHooked=RegularMask::hook()>=0;
-    }
-    if(b && b!=regularTarget && !chestTarget) {
-        chestTarget=b;
-        chestHooked=ChestMask::hook()>=0;
+    if(!active || running.load()) return;
+    // The client tick is between render passes. Only register on the thread
+    // that drew this hull. Suspending unrelated workers here can stop a
+    // heap owner while the loader itself is waiting for that heap.
+    for(unsigned i=0;i<2;++i) {
+        if(!(preparedMasks.load() & (1u<<i)) || maskOwner[i]!=std::this_thread::get_id()) continue;
+        auto const target=pendingMasks[i].load();
+        preparedMasks.fetch_and(~(1u<<i));
+        if(!target || target==regularTarget || target==chestTarget) continue;
+        if(i==0) {
+            regularTarget=target;
+            regularHooked=RegularMask::hook(false)>=0;
+            if(!regularHooked) regularTarget=0;
+        } else {
+            chestTarget=target;
+            chestHooked=ChestMask::hook(false)>=0;
+            if(!chestHooked) chestTarget=0;
+        }
     }
 }
 
@@ -317,6 +335,7 @@ bool enableBoatRender(BoatRenderMode requested) {
     if(running.load()) return false;
     boats=0;chests=0;poses=0;relative=0;identities=0;shifted=0;tilted=0;
     riders=0;riderTilts=0;cameraLifts=0;
+    maskDraws=0;maskShifts=0;
     mode=requested;
     drawLive=BoatDraw::hook()>=0;
     if(drawLive) cameraLive=BoatCamera::hook()>=0;
@@ -339,6 +358,8 @@ bool disableBoatRender() {
     if(chestHooked && !ChestMask::unhook()) return false;
     chestHooked=false;
     regularTarget=chestTarget=0;
+    preparedMasks=0;
+    maskOwner={};
     for(auto& candidate:pendingMasks) candidate.store(0);
     if(riderLive && !SeatDraw::unhook()) return false;
     riderLive=false;
@@ -351,7 +372,7 @@ bool disableBoatRender() {
 
 BoatRenderStats boatRenderStats() {
     return {boats.load(),chests.load(),poses.load(),relative.load(),identities.load(),shifted.load(),tilted.load(),
-            riders.load(),riderTilts.load(),cameraLifts.load()};
+            riders.load(),riderTilts.load(),cameraLifts.load(),maskDraws.load(),maskShifts.load(),preparedMasks.load()};
 }
 } // namespace physics_pro
 #endif

@@ -887,6 +887,12 @@ void clearSceneLocked() {
             s.mode,s.positions,s.count,s.indices,s.metadata);
     }
     updateOceanSubdivision(nullptr,{},false);
+    if(settings.pack.tickClock) {
+        auto const hull=boatRenderStats();
+        if(hull.boats || hull.chestBoats) ll::mod::NativeMod::current()->getLogger().info(
+            "Hull draws {} chest {} tilted {} mask calls {} transformed {} pending {}",
+            hull.boats,hull.chestBoats,hull.tilted,hull.maskDraws,hull.maskShifts,hull.pending);
+    }
     if(settings.oceanTessellation && settings.pack.tickClock) {
         auto const q=oceanSubdivisionStats();
         ll::mod::NativeMod::current()->getLogger().info(

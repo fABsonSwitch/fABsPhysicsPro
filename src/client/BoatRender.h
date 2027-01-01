@@ -10,6 +10,7 @@ enum class BoatRenderMode : std::uint8_t { Observe, Heave, Tilt };
 struct BoatRenderStats {
     std::uint64_t boats{},chestBoats{},poses{},relativeFrames{},identityFrames{},shifted{},tilted{};
     std::uint64_t riders{},riderTilts{},cameraLifts{};
+    std::uint64_t maskDraws{},maskShifts{},pending{};
 };
 
 void updateBoatMasks();
