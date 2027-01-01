@@ -6,6 +6,7 @@ import argparse
 
 
 WATER = "shaders/program/Gbuffers/fpp_fsh.glsl"
+FOG = "shaders/world0/composite1.fsh"
 REFLECTION = "reflectionData = CalculateSpecularReflections(normalData, cube(lightmap.g), viewPos.xyz);"
 COMPOSITE = """
     // Derivative reads transparent albedo for ice and glass only. Water
@@ -36,15 +37,38 @@ def patch_fragment(source: str) -> str:
     return source
 
 
+def patch_fog(source: str) -> str:
+    """Use native fog distance when 3LR has no valid horizon in this frame."""
+    # A cleared horizon has radius zero. Dividing by it fogs out even the
+    # first-person layer. Leave the valid 3LR range and both fog curves intact.
+    changes = (
+        ("#define far float(dhRenderDistance)",
+         "float fppFogRange = hbActive() ? float(dhRenderDistance) : max(far, 1.0);\n"
+         "\t\t#else\n\t\t\tfloat fppFogRange = max(far, 1.0);"),
+        ("-fogDist / far * density", "-fogDist / fppFogRange * density"),
+        ("eyeSkylightFix / far))", "eyeSkylightFix / fppFogRange))"),
+    )
+    if '#include "/include/horizon/bindings.glsl"' not in source:
+        raise ValueError("Expected Derivative horizon bindings")
+    for old, new in changes:
+        if source.count(old) != 1:
+            raise ValueError(f"Unexpected Derivative fog source at {old!r}")
+        source = source.replace(old, new)
+    return source
+
+
 def patch_archive(source: Path, target: Path) -> None:
     with ZipFile(source) as src:
         if b'fpp_fsh.glsl' not in src.read("shaders/world0/gbuffers_water.fsh"):
             raise ValueError("Expected the Physics Pro overworld adapter")
-        fragment = patch_fragment(src.read(WATER).decode()).encode()
+        patches = {
+            WATER: patch_fragment(src.read(WATER).decode()).encode(),
+            FOG: patch_fog(src.read(FOG).decode()).encode(),
+        }
         with ZipFile(target, 'x') as dst:
             dst.comment = src.comment
             for entry in src.infolist():
-                data = fragment if entry.filename == WATER else src.read(entry)
+                data = patches[entry.filename] if entry.filename in patches else src.read(entry)
                 dst.writestr(entry.filename, data, compress_type=entry.compress_type)
 
 
