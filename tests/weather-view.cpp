@@ -166,6 +166,29 @@ int main() {
         wp::visit(rows,facing.eye,.5f,toward,[&](auto const&,auto const&){++seen;},[](size_t){});
         assert(toward && seen==rows.size());
     }
+    // Bedrock uses an identity rotation at pitch 0 and yaw -180. Test the
+    // exact direction, neighbouring angles and a missing projection.
+    {
+        Vector const eye{612.5,147.62,-3516.4};
+        auto const rows=drops(eye,9000);
+        auto const before=hidden;
+        for(double yaw:{0.,-1e-6,1e-6}) for(bool absolute:{false,true}) {
+            auto const c=make(eye,turn(yaw,0,0),{}, {},absolute);
+            check(rows,c,.5f,absolute);
+        }
+        assert(hidden-before>rows.size()*3);
+        auto c=make(eye,turn(0,0,0),{});
+        c.projection.m[0]=.5951516f;
+        c.projection.m[5]=1.5398651f;
+        c.projection.m[14]=-.050000496f;
+        check(rows,c,.5f);
+        for(int i:{0,5,11,14}) {
+            auto bad=c;bad.projection.m[i]=0;
+            assert(!wp::View(bad.view.m,bad.projection.m,eye));
+        }
+        c.projection.m[15]=1;
+        assert(!wp::View(c.view.m,c.projection.m,eye));
+    }
     // Anything unusual draws every row, in the original batches.
     {
         Vector const eye{50,90,70};
@@ -183,7 +206,7 @@ int main() {
             c=good;c.projection.m[i]=bad;all(c);
         }
         auto c=good;c.view=Mat{};for(int i=0;i<4;++i) c.view.m[i*5]=1;
-        all(c);
+        c.projection=c.view;all(c);
         c=good;c.view=Mat{};all(c);
         c=good;c.projection=Mat{};all(c);
         // Orthographic

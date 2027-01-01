@@ -39,8 +39,11 @@ public:
             if(!(std::abs(d-(a==b))<.01)) return;
             identity=identity && v[a*4+b]==double(a==b);
         }
-        // An untouched stack says nothing about the camera.
-        if(identity) return;
+        // The world particle pass uses one matrix even for an active camera.
+        // Looking due north at zero pitch is an identity rotation. Require a
+        // perspective lens to distinguish it from two untouched stacks.
+        if(identity && !(p[0]>0. && p[5]>0. && p[3]==0. && p[7]==0. &&
+                         std::abs(p[11])==1. && p[14]!=0. && p[15]==0.)) return;
         // Vertices are relative to the eye or absolute. Exactly one of the two
         // must put the eye near the view origin.
         auto reach=[&](Vector q) {
