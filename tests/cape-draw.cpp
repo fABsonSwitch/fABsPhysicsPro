@@ -42,6 +42,13 @@ static Result steady(bool old,double rate,int frames=1000) {
     return out;
 }
 int main() {
+    for(bool width:{false,true})for(bool height:{false,true})
+    for(bool classic:{false,true})for(auto id:{"","00000000-0000-0000-0000-000000000000","cape-id"}) {
+        auto actual=m::capeSource(width,height,id,classic);
+        auto expected=width && height?m::CapeSource::Embedded:
+            classic || std::string_view(id)=="cape-id"?m::CapeSource::Client:m::CapeSource::None;
+        assert(actual==expected);
+    }
     for(double rate:{240.,60.,30.,20.,17.,15.,12.,8.,5.}) {
         auto const before=steady(true,rate),after=steady(false,rate);
         std::printf("%3.0f frames/s: double draws in %d frames, before %d, after %d\n",rate,after.frames,before.both,after.both);
@@ -106,6 +113,9 @@ int main() {
     }
     assert(m::placeholderCape("textures/entity/cape_invisible"));
     assert(m::placeholderCape("resource_packs/vanilla/textures/entity/cape_invisible.png"));
+    assert(m::placeholderCape(R"(resource_packs\vanilla\textures\entity\cape_invisible.PNG)"));
+    assert(m::placeholderCape("Textures/Entity/Cape_Invisible"));
+    assert(!m::placeholderCape("textures/entity/cape_invisible.png.bak"));
     for(auto path:{"","textures/entity/steve","textures/entity/cape","cape_invisible",
                    "textures/entity/cape_invisible_2","skins/cape_invisible/cape"})
         assert(!m::placeholderCape(path));

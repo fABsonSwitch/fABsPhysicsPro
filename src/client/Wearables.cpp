@@ -95,11 +95,12 @@ a::Book book;
 a::Catalog catalog;
 Visibility settings;
 bool smooth{};
-bool hasCape(Player const& player) {
+masking::CapeSource capeSource(Player const& player) {
     auto const& skin=player.mSkin.get();
-    if(!skin || !skin->mSkinImpl.get())return false;
+    if(!skin || !skin->mSkinImpl.get())return masking::CapeSource::None;
     auto const& data=skin->mSkinImpl.get()->mObject;
-    return data.mCapeImage->mWidth && data.mCapeImage->mHeight;
+    return masking::capeSource(data.mCapeImage->mWidth!=0,data.mCapeImage->mHeight!=0,
+                               *data.mCapeId,data.mIsPersonaCapeOnClassicSkin);
 }
 std::atomic_bool enabled{};
 uintptr_t world{};
@@ -111,7 +112,7 @@ debris::native::Terrain terrain;
 struct Stats {
     uint64_t ticks{},rigs{},steps{},touches{},terrain{},wind{},hidden{},missing{},frames{},failed{};
     uint64_t fallback{},part{},unsupported{},unresolved{},pending{},badTexture{},wingSteps{},skinSteps{};
-    uint64_t capes{},capeless{},noModel{},placeholder{};
+    uint64_t capes{},capeless{},noModel{},placeholder{},clientCapes{},clientReady{};
 } stats;
 void clear(){localId.clear();visible=0;world=0;dimensionKey=nullptr;states.clear();}
 
@@ -609,7 +610,9 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             if(uuid)target.uuid=uuid.asString();
             if(!self)target.playerName=player.getRealName();
         }
-        bool const equippedCape=hasCape(player);
+        auto const sourceCape=capeSource(player);
+        bool const equippedCape=sourceCape!=masking::CapeSource::None;
+        if(sourceCape==masking::CapeSource::Client)++stats.clientCapes;
         ++(equippedCape?stats.capes:stats.capeless);
         if(!equippedCape && !book.resolve(target))return true;
         auto pos=player.getFeetPos();
@@ -705,6 +708,16 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             }
             if(tex->mClientTexture->mIsMissingTexture!=IsMissingTexture::No) {
                 ++stats.badTexture;++stats.missing;continue;
+            }
+            if(layer.name.empty() && sourceCape==masking::CapeSource::Client) {
+                // A skin can be changing while the render definition is
+                // available. Never substitute a body atlas for the cape.
+                auto const& map=*model->mTextureMap;
+                auto body=map.find("default");
+                if(body!=map.end() && body->second.mTexturePtrs->mColorTexture.get().mClientTexture.get()==tex->mClientTexture.get()) {
+                    ++stats.placeholder;continue;
+                }
+                ++stats.clientReady;
             }
             auto& slot=state.slots[{layer.part,layer.name}];
             if(slot.seen)continue;
@@ -943,8 +956,8 @@ bool stop() {
         "Wearable fallback {} part {} unsupported {} unresolved {} pending {} invalid {} wings {} skin capes {}",
         stats.fallback,stats.part,stats.unsupported,stats.unresolved,stats.pending,stats.badTexture,stats.wingSteps,stats.skinSteps);
     if(log) ll::mod::NativeMod::current()->getLogger().info(
-        "Skin cape ticks with cape {} without {} no model {} placeholder {}",
-        stats.capes,stats.capeless,stats.noModel,stats.placeholder);
+        "Skin cape ticks with cape {} without {} no model {} placeholder {} client lookup {} ready {}",
+        stats.capes,stats.capeless,stats.noModel,stats.placeholder,stats.clientCapes,stats.clientReady);
     if(log) ll::mod::NativeMod::current()->getLogger().info(
         "Cloth ticks {} rigs {} steps {} body {} terrain {} wind {} hidden {} missing {} draws {} failures {}",
         stats.ticks,stats.rigs,stats.steps,stats.touches,stats.terrain,stats.wind,stats.hidden,stats.missing,stats.frames,stats.failed);

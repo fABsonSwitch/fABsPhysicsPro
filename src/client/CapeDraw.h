@@ -4,6 +4,15 @@
 
 // Ownership of an ordinary skin cape between the native model and the cloth.
 namespace physics_pro::wearables::masking {
+// A Persona cape may be resolved by the client without embedding its pixels
+// in the serialized skin. Metadata permits a lookup, never a native mask.
+enum class CapeSource { None, Embedded, Client };
+inline CapeSource capeSource(bool width,bool height,std::string_view id,bool onClassic) noexcept {
+    if(width && height)return CapeSource::Embedded;
+    if(onClassic || (!id.empty() && id!="00000000-0000-0000-0000-000000000000"))
+        return CapeSource::Client;
+    return CapeSource::None;
+}
 // The player model is built before the cloth is drawn. Decide from unanswered
 // builds instead of ticks: several ticks can pass between two frames, and a
 // new cape has no earlier draw at all. Without a draw the native cape returns.
@@ -38,7 +47,19 @@ public:
 // The stock player definition binds this empty picture to its cape. It loads
 // like any other texture, so drawing it would only hide the real cape.
 inline bool placeholderCape(std::string_view path) {
-    return path.ends_with("textures/entity/cape_invisible") ||
-           path.ends_with("textures/entity/cape_invisible.png");
+    constexpr std::string_view empty="textures/entity/cape_invisible";
+    auto ends=[&](std::string_view suffix){
+        if(path.size()<suffix.size())return false;
+        auto tail=path.substr(path.size()-suffix.size());
+        for(size_t i=0;i<tail.size();++i){
+            char c=tail[i];
+            if(c=='\\')c='/';
+            if(c>='A' && c<='Z')c=char(c-'A'+'a');
+            if(c!=suffix[i])return false;
+        }
+        return true;
+    };
+    if(ends(".png"))path.remove_suffix(4);
+    return ends(empty);
 }
 }
