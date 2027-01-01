@@ -53,6 +53,54 @@ inline bool fits(size_t before,size_t added,size_t limit) {
     return before<=available && added<=available-before;
 }
 
+// A transition keeps the exact outer sample set of the source topology.
+// Two triangles that meet on a quad's 0-2 diagonal share its four vertices.
+// The last vertex is encoded twice for an unpaired triangle. Levels 1 to 4
+// place every sample on a twelfth, so a point fits one byte as 16*u+v.
+struct Transition {
+    std::array<std::array<uint8_t,4>,32> points{};
+    size_t count{};
+
+    static int turn(uint8_t a,uint8_t b,uint8_t c) {
+        return (b/16-a/16)*(c%16-b%16)-(b%16-a%16)*(c/16-b/16);
+    }
+    void build(ts::Levels const& l) {
+        ts::Topology grid;
+        if(!grid.build(l) || grid.indexCount>3*32) return;
+        auto point=[&](int i) {
+            auto const p=grid.uv[grid.indices[i]];
+            return uint8_t(16*int(p.u*12.f+.5f)+int(p.v*12.f+.5f));
+        };
+        int const total=grid.indexCount/3;
+        uint32_t used=0;
+        for(int i=0;i<total;++i) {
+            if(used>>i&1u) continue;
+            auto& quad=points[count++];
+            quad={point(3*i),point(3*i+1),point(3*i+2),point(3*i+2)};
+            for(int n=(i+1)*9;n<total*9;++n) {
+                int const j=n/9,k=n/3%3,m=n%3;
+                if(used>>j&1u) continue;
+                auto const a=point(3*i+k),b=point(3*i+(k+1)%3),c=point(3*i+(k+2)%3);
+                auto const d=point(3*j+(m+2)%3);
+                if(point(3*j+m)!=a || point(3*j+(m+1)%3)!=c) continue;
+                // Strict turns keep the quad valid on either diagonal.
+                if(turn(a,b,c)<=0 || turn(b,c,d)<=0 || turn(c,d,a)<=0 || turn(d,a,b)<=0) continue;
+                quad={a,b,c,d};
+                used|=1u<<j;
+                break;
+            }
+        }
+    }
+};
+inline Transition const& transition(ts::Levels const& l) {
+    static auto const table=[] {
+        std::array<Transition,256> out{};
+        for(int i=0;i<256;++i) out[size_t(i)].build({{i/64+1,i/16%4+1,i/4%4+1,i%4+1}});
+        return out;
+    }();
+    return table[size_t(64*(l.outer[0]-1)+16*(l.outer[1]-1)+4*(l.outer[2]-1)+l.outer[3]-1)];
+}
+
 struct Patch {
     std::array<Coords,32> quads{};
     size_t count{};
@@ -69,15 +117,12 @@ struct Patch {
             }
             return true;
         }
-        // Preserve the exact outer sample set on transitions. Encode the last
-        // vertex twice for an unpaired triangle in a quad-list stream.
-        ts::Topology grid;
-        if(!grid.build(l)) return false;
-        for(int i=0;i<grid.indexCount;i+=3) {
-            if(count>=quads.size()) return false;
-            auto a=grid.uv[grid.indices[i]],b=grid.uv[grid.indices[i+1]],c=grid.uv[grid.indices[i+2]];
-            quads[count++]={{a,b,c,c}};
+        auto const& cached=transition(l);
+        for(size_t i=0;i<cached.count;++i) for(size_t j=0;j<4;++j) {
+            auto const p=cached.points[i][j];
+            quads[i][j]={float(p/16)/12.f,float(p%16)/12.f};
         }
+        count=cached.count;
         return count!=0;
     }
 };
