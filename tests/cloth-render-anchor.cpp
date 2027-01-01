@@ -240,7 +240,7 @@ static void chestplate() {
         live.origin=body.apply({0.,0.,.06});
         for(double partial:{0.,.25,.5,.75,1.}) {
             Mesh mesh;
-            CHECK(c::drawArmoredCape(sim,*cape,live,partial,
+            CHECK(c::drawSkinCape(sim,*cape,live,true,partial,
                 [&](m::Triangle const& face,Vec,float){mesh.push_back(face);},true));
             CHECK(mesh.size()==320);
             visit(mesh,[&](auto at,size_t index,auto const& vertex) {

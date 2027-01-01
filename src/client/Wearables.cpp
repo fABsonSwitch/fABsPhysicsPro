@@ -887,7 +887,7 @@ void render(Level& level,BaseActorRenderContext& view,Vec camera,double partial,
                 };
                 bool ok;
                 if(!slot.dynamic)ok=drawStatic(*piece.cloth,capeAnchor(pose,slot.chestplate),emit);
-                else if(slot.chestplate)ok=drawArmoredCape(slot.sim,*piece.cloth,pose,partial,emit,smooth);
+                else if(batch.capeGrid)ok=drawSkinCape(slot.sim,*piece.cloth,pose,slot.chestplate,partial,emit,smooth);
                 else ok=slot.sim.draw(partial,emit,smooth,0,&pose);
                 std::optional<Batch> skin;
                 if(ok && piece.player) {

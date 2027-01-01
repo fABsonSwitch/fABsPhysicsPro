@@ -11,30 +11,36 @@ inline Pose capeAnchor(Pose body,bool chestplate) {
     return body;
 }
 
-// Physics runs on ticks. Recheck the interpolated sheet against the current
-// animated chest at draw time without feeding corrections back as velocity.
-inline Vec clearChest(Vec point,Pose const& body) {
-    auto local=body.local(point);
-    constexpr double back=.125+chestCapeGap;
-    if(local.z>=back || std::abs(local.x)>.375 || local.y<-.0625 || local.y>.875)
-        return point;
-    local.z=back;
-    return body.apply(local);
-}
+// The shoulders can turn before the next cloth tick. Keep the collar pinned
+// and limit stretch along each one-pixel strip in the animated body's space.
+// Corrections stay in this frame and never become simulation velocity.
 template<class Emit>
-bool drawArmoredCape(Simulation const& sim,Pattern const& pattern,Pose const& body,
-                     double partial,Emit&& emit,bool smooth) {
+bool drawSkinCape(Simulation const& sim,Pattern const& pattern,Pose const& body,
+                  bool armored,double partial,Emit&& emit,bool smooth) {
     std::array<Vec,187> sheet;
-    if(pattern.nodes().size()!=sheet.size())return false;
-    auto const pin=capeAnchor(body,true);
+    std::array<Vec,11> previous;
+    if(pattern.nodes().size()!=sheet.size() || !body.valid())return false;
+    double const gap=armored?chestCapeGap:0.;
+    double const back=.125+gap;
+    constexpr double limit=1.5/16.;
     for(size_t i=0;i<sheet.size();++i) {
-        auto const& node=pattern.nodes()[i];
-        if(node.locked())sheet[i]=pin.apply(node.position);
-        else {
+        auto& above=previous[i%11];
+        if(i<11) {
+            above=pattern.nodes()[i].position;
+            above.z+=gap;
+        } else {
             auto point=sim.position(i,partial);
             if(!point)return false;
-            sheet[i]=clearChest(*point,body);
+            auto local=body.local(*point);
+            auto const delta=local-above;
+            double const length2=delta.sq();
+            if(length2>limit*limit)
+                local=above+delta*(limit/std::sqrt(length2));
+            if(local.z<back && std::abs(local.x)<=.375 && local.y>=-.0625 && local.y<=.875)
+                local.z=back;
+            above=local;
         }
+        sheet[i]=body.apply(above);
     }
     return sim.draw(partial,emit,smooth,0,nullptr,sheet);
 }

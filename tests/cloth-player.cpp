@@ -145,7 +145,7 @@ static void armour() {
         for(size_t i=0;i<cape->nodes().size();++i) if(cape->nodes()[i].locked())
             CHECK(!detail::inside(body.local(*sim.position(i)),shell));
         for(double alpha:{0.,.25,.5,.75,1.}) {
-            CHECK(drawArmoredCape(sim,*cape,body,alpha,[&](auto const& face,Vec,float) {
+            CHECK(drawSkinCape(sim,*cape,body,true,alpha,[&](auto const& face,Vec,float) {
                 for(auto const& v:face.vertices) {
                     ++vertices;
                     overlap+=detail::inside(body.local(v.position),shell);
@@ -224,7 +224,66 @@ static void jointedArms() {
         CHECK((armAttachment(pose,"body",{6.*side,-1.70317,-.01514}).origin-pose.origin).sq()==0.);
     }
 }
+// Follow a sprint through straight runs and corners. The torso animator can
+// finish a pose before the matching simulation tick reaches the renderer.
+static void sprint() {
+    auto const cape=skinCapePattern();
+    for(bool armored:{false,true}) {
+        Vec feet{-.25,69.,-20.5};
+        auto body=playerBody(feet,0.);
+        Simulation sim;
+        CHECK(sim.initialize(cape,capeAnchor(body,armored)));
+        unsigned frames=0,pins=0,inside=0,over=0;
+        double worst=0.,drift=0.;
+        double yaw=0.;
+        for(unsigned tick=0;tick<240;++tick) {
+            auto const turnRate=tick%60>=54?15.:0.;
+            yaw+=turnRate;
+            double const radians=yaw*std::numbers::pi/180.;
+            feet=feet+Vec{-std::sin(radians),0,std::cos(radians)}*.28;
+            auto next=playerBody(feet,yaw);
+            next.origin.y+=.035*std::sin(.85*tick);
+            next.rotation=then(next.rotation,turn(0,12.+3.*std::cos(.85*tick)));
+            auto parts=rig(body,next,45.*std::sin(.65*tick),java);
+            CHECK(step(sim,capeAnchor(next,armored),parts));
+            for(double alpha:{0.,.25,.5,.75,1.}) {
+                Pose live=interpolate(body,next,alpha);
+                live.rotation=next.rotation;
+                live.origin.y=next.origin.y;
+                auto const expected=capeAnchor(live,armored);
+                std::array<Vec,187> grid{};
+                unsigned tris=0;
+                auto emit=[&](mesh::Triangle const& face,Vec,float){
+                    auto const& corners=cape->faces()[face.source].corners;
+                    for(unsigned j=0;j<3;++j)
+                        grid[corners[j && tris%2 ? j+1:j].point]=face.vertices[j].position;
+                    ++tris;
+                };
+                CHECK(drawSkinCape(sim,*cape,live,armored,alpha,emit,true));
+                CHECK(tris==320);
+                for(unsigned i=0;i<grid.size();++i) {
+                    if(i<11){
+                        ++pins;
+                        drift=std::max(drift,(grid[i]-expected.apply(cape->nodes()[i].position)).sq());
+                        double const length=std::sqrt((grid[i]-grid[i+11]).sq())*16./live.scale.y;
+                        worst=std::max(worst,length);
+                        over+=length>2.;
+                    }
+                    Vec p=live.local(grid[i]);
+                    inside+=std::abs(p.x)<.25 && p.y>.00001 && p.y<.75 &&
+                            std::abs(p.z)<(armored?.1875:.125)-.00001;
+                }
+                ++frames;
+            }
+            body=next;
+        }
+        std::printf("Sprint armour %d: %u frames, %u pins, drift %.7f, inside %u, collar max %.3f px, >2px %u\n",
+                    armored,frames,pins,std::sqrt(drift),inside,worst,over);
+        CHECK(frames==1200 && pins==13200 && drift<1.e-16 && !inside && !over);
+    }
+}
 int main() {
+    sprint();
     jointedArms();
     crosswind();
     boxes();

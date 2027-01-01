@@ -2,38 +2,35 @@
 
 A physics mod for Minecraft Bedrock on Windows. Break a block into tumbling fragments, leave tracks in snow and watch mobs fall on impact. The dedicated server supports opt-in block collapse and exposes boat registration, wave sampling and wind data to other mods.
 
-**Latest stable release v1.0.1** · LeviLamina 26.60.14 · Windows x64
 
-[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/fABsPhysicsPro-1.0.1-beta.3-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/fABsPhysicsPro-1.0.1-beta.3-server-windows-x64.zip) · [Release notes and checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/latest)
+**Latest release v1.0.3** · LeviLamina 26.60.14 · Windows x64
 
-**Newest preview v1.0.2-beta.2** · LeviLamina 26.60.14 · Windows x64
+[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/fABsPhysicsPro-1.0.3-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/fABsPhysicsPro-1.0.3-server-windows-x64.zip) · [Release notes](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v1.0.3) · [Checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/SHA256SUMS-Physics-Pro.txt)
 
-[Client ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.2-beta.2/fABsPhysicsPro-1.0.2-beta.2-client-windows-x64.zip) · [Dedicated server ZIP](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.2-beta.2/fABsPhysicsPro-1.0.2-beta.2-server-windows-x64.zip) · [Preview notes](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/tag/v1.0.2-beta.2) · [Checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.2-beta.2/SHA256SUMS-Physics-Pro.txt)
-
-The preview keeps precipitation near the replay camera after a paused seek and restores the wave timing when you rewind. Rain now skips offscreen geometry and reuses unchanged particle rotations. It also includes the previous preview’s cape attachment, lighting and cloth performance fixes.
+Capes now follow the animated shoulders more closely through sprint turns, with clearance for chest armour. Rain skips offscreen geometry and reuses unchanged particle rotations. Paused replay seeks refresh precipitation around the camera and restore the wave timing.
 
 Both DLLs are unsigned and may be blocked by Windows policy. Back up worlds before testing. Two-player synchronisation, PvP and replay exports still need verification. Performance varies with resolution, shaders and scene complexity.
 
 ## Shader downloads
 
-**Upgrading?** The preview uses the same eight shader ZIPs as v1.0.1. Keep your existing v1.0.1 shaders and configuration files. If you built a private water library, rebuild it from the matching [preview source](https://github.com/fABsonSwitch/fABsPhysicsPro/tree/v1.0.2-beta.2). In ModMenuBE, use **Ocean → Rain splash limit** to adjust the default of 10 impacts per tick.
+**Upgrading?** This release uses the same eight shader ZIPs as v1.0.1. Keep your existing v1.0.1 shaders and configuration files. If you built a private water library, rebuild it from the matching [release source](https://github.com/fABsonSwitch/fABsPhysicsPro/tree/v1.0.3). In ModMenuBE, use **Ocean → Rain splash limit** to adjust the default of 10 impacts per tick.
 
 Choose one ZIP for **3LR distant terrain and Physics Pro Advanced water**.
 
-| Shader | Stable and preview |
+| Shader | v1.0.3 |
 | --- | --- |
-| Bliss 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Bliss_3LR_Physics_Pro.zip) |
-| Complementary Reimagined 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Complementary_Reimagined_3LR_Physics_Pro.zip) |
-| Complementary Unbound 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Complementary_Unbound_3LR_Physics_Pro.zip) |
-| Spooklementary 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Spooklementary_3LR_Physics_Pro.zip) |
-| Solas 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Solas_3LR_Physics_Pro.zip) |
-| Photon 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Photon_3LR_Physics_Pro.zip) |
-| Derivative 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/Derivative_3LR_Physics_Pro.zip) |
-| MakeUp Ultrafast 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/MakeUp_Ultrafast_3LR_Physics_Pro.zip) |
+| Bliss 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/Bliss_3LR_Physics_Pro.zip) |
+| Complementary Reimagined 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/Complementary_Reimagined_3LR_Physics_Pro.zip) |
+| Complementary Unbound 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/Complementary_Unbound_3LR_Physics_Pro.zip) |
+| Spooklementary 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/Spooklementary_3LR_Physics_Pro.zip) |
+| Solas 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/Solas_3LR_Physics_Pro.zip) |
+| Photon 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/Photon_3LR_Physics_Pro.zip) |
+| Derivative 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/Derivative_3LR_Physics_Pro.zip) |
+| MakeUp Ultrafast 3LR | [Download](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/MakeUp_Ultrafast_3LR_Physics_Pro.zip) |
 
 Keep the ZIP intact in `mods/arke/shaderpacks/`. Select it in Arke, enable Ocean Physics and restart Minecraft. These are client downloads. The test setup used Arke 0.1.9 and LLLayerRidge 0.1.3-beta.1.
 
-[SHA-256 checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.1-beta.3/SHA256SUMS-Physics-Pro.txt)
+[SHA-256 checksums](https://github.com/fABsonSwitch/fABsPhysicsPro/releases/download/v1.0.3/SHA256SUMS-Physics-Pro.txt)
 
 All eight packs were checked in clear weather and rain in an Overworld ocean scene on an RTX 2080 Ti. Bliss has the most testing and remains the recommended choice for the extra liquid and debris rendering passes. The other seven packs focus on waves, foam, ripples and distant terrain. Foam visibility, rain, underwater lighting and boat interiors can vary. Spooklementary has dense fog in rain. Derivative uses Physics Pro’s water simulation in place of its own. Other dimensions, graphics presets and hardware still need testing.
 
@@ -48,7 +45,7 @@ All eight packs were checked in clear weather and rain in an Overworld ocean sce
 For the eight ready-to-use downloads, follow the instructions above. To prepare your own supported shader packs instead, follow these steps.
 
 1. Install Arke, select a supported original shader ZIP and close Minecraft.
-2. Download and extract the [matching source archive](https://github.com/fABsonSwitch/fABsPhysicsPro/archive/refs/tags/v1.0.1-beta.3.zip). In PowerShell, open the extracted folder containing `common.lua`. Set the path below to your instance's `mods` folder. Move any existing `water-library` to a backup location first.
+2. Download and extract the [matching source archive](https://github.com/fABsonSwitch/fABsPhysicsPro/archive/refs/tags/v1.0.3.zip). In PowerShell, open the extracted folder containing `common.lua`. Set the path below to your instance's `mods` folder. Move any existing `water-library` to a backup location first.
 3. Run the following with Python 3.13. The tool scans your originals and writes a new library.
 
 ```powershell
