@@ -1,6 +1,7 @@
 #include "Wearables.h"
 #include "PhysicsJobs.h"
 #include "WearableMask.h"
+#include "CapeDraw.h"
 #include "client/WearableSelection.h"
 #include "SkinCape.h"
 #include "ClothPlayer.h"
@@ -28,6 +29,7 @@
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/client/renderer/actor/ActorTextureInfo.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
+#include "mc/deps/minecraft_renderer/resources/OffscreenCaptureDescription.h"
 #include "mc/deps/shared_types/legacy/actor/ArmorSlot.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/platform/UUID.h"
@@ -59,6 +61,8 @@ using Batch=ragdoll::native::Batch;
 struct Piece {a::Wearable mesh;std::string path;};
 struct Slot {
     std::shared_ptr<std::atomic_uint64_t> drawn=std::make_shared<std::atomic_uint64_t>(0);
+    // Read and changed under the guard.
+    std::shared_ptr<masking::CapeLease> cape=std::make_shared<masking::CapeLease>();
     Simulation sim;
     Pose last,now;
     Vec lastFeet{},nowFeet{};
@@ -107,6 +111,7 @@ debris::native::Terrain terrain;
 struct Stats {
     uint64_t ticks{},rigs{},steps{},touches{},terrain{},wind{},hidden{},missing{},frames{},failed{};
     uint64_t fallback{},part{},unsupported{},unresolved{},pending{},badTexture{},wingSteps{},skinSteps{};
+    uint64_t capes{},capeless{},noModel{},placeholder{};
 } stats;
 void clear(){localId.clear();visible=0;world=0;dimensionKey=nullptr;states.clear();}
 
@@ -124,7 +129,7 @@ bool frameHook{},armorHook{},geometryHook{},modelHook{};
 std::atomic_uint64_t restEdits{},restRestored{},restRebuilt{},restDrawn{},legsKept{},individualFrames{};
 std::atomic_uint64_t geometryCalls{},lateEdits{};
 std::atomic_uint64_t legEdits{},localEdits{},localRestored{},scaledMatrices{},freshMatrices{};
-Mask maskFor(Actor& actor) {
+Mask maskFor(Actor& actor,bool pose=true) {
     Mask mask;
     if(!actor.isPlayer() || !actor.hasRuntimeID() || actor.isInvisible())return mask;
     std::lock_guard lock(guard);
@@ -134,6 +139,12 @@ Mask maskFor(Actor& actor) {
     if(found->second.customBack)a::include(mask.bones,"cape");
     static constexpr char const* armorNames[]={"head","chest","legs","feet"};
     for(auto const& [tag,slot]:found->second.slots) {
+        if(tag.second.empty()) {
+            if(pose && actor.mAnimationComponent &&
+               slot.cape->hides(actor.mAnimationComponent->mLastUpdateFrame,stats.ticks))
+                a::include(mask.bones,"cape");
+            continue;
+        }
         auto stamp=slot.drawn->load();
         if(!stamp || stamp+1<stats.ticks)continue;
         auto const& rules=pieces.at(tag.second).mesh.rules;
@@ -388,9 +399,18 @@ void PoseScope::capture() {
     }
 }
 struct Busy {Busy(){++busy;}~Busy(){--busy;}};
+// Cloth is never drawn in these views. Leave their native cape alone, and do
+// not take a menu or map pose as the attachment of the cape in the world.
+bool otherView(BaseActorRenderContext const* context) {
+    auto const& view=*context;
+    auto const& screen=view.mScreenContext;
+    return view.mIsRenderingOnMap || screen.isDrawingUI || screen.isDrawingPersistentUIElement ||
+           screen.isCapturingPanorama ||
+           (view.mImpl && view.mImpl->mOffscreenCaptureDescription->index()!=0);
+}
 LL_TYPE_INSTANCE_HOOK(ClothFrame,ll::memory::HookPriority::Normal,DataDrivenRendererV2,
     &DataDrivenRendererV2::generateFrame,uint,GameplayRelatedRenderData const& data) {
-    if(!enabled || !visible || !data.mContext)return origin(data);
+    if(!enabled || !visible || !data.mContext || otherView(data.mContext))return origin(data);
     Busy inUse;
     PoseScope pose;
     for(auto const& entry:*mRequestedActors) {
@@ -445,7 +465,7 @@ LL_TYPE_INSTANCE_HOOK(ClothArmor,ll::memory::HookPriority::Normal,DataDrivenMode
     AttachableSlotIndex const& slot,RenderParams& params,Actor& actor) {
     if(enabled && visible && unsigned(slot)<4 && actor.isPlayer()) {
         Busy inUse;
-        auto mask=maskFor(actor);
+        auto mask=maskFor(actor,false);
         // A torso item can change between the simulation and render ticks.
         // Never suppress a newly equipped chestplate with a stale wing draw.
         bool const elytra=slot==AttachableSlotIndex::Torso && item.getTypeName()=="minecraft:elytra";
@@ -589,6 +609,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             if(!self)target.playerName=player.getRealName();
         }
         bool const equippedCape=hasCape(player);
+        ++(equippedCape?stats.capes:stats.capeless);
         if(!equippedCape && !book.resolve(target))return true;
         auto pos=player.getFeetPos();
         Vec feet{pos.x,pos.y,pos.z};
@@ -626,7 +647,7 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
         }
         ++stats.rigs;
         auto model=debris::particles::definition(player);
-        if(!model)return true;
+        if(!model){++stats.noModel;return true;}
         // One loaded-cell lookup per wearer on the simulation thread.
         // Feed both channels to the light map. Pre-darkening vertex colours
         // here would double the shading applied by a shader pack.
@@ -674,6 +695,9 @@ void tick(Level& level,Dimension* dimension,WeatherConfig const& weather,WindDom
             } else if(group) {
                 auto handle=group->getTexture(::ResourceLocation{Core::PathView(piece.path.c_str())},false,std::nullopt,cg::TextureSetLayerType::Color);
                 tex=std::make_shared<mce::TexturePtr>(handle);
+            }
+            if(layer.name.empty() && tex && masking::placeholderCape(tex->mResourceLocationPtr->mPath->value)) {
+                ++stats.placeholder;continue;
             }
             if(!tex || !tex->mClientTexture) {++stats.unresolved;++stats.missing;continue;}
             if(!(unsigned(tex->mClientTexture->mTextureLoadState)&unsigned(TextureLoadState::LoadedBit))) {
@@ -763,13 +787,20 @@ void render(Level& level,BaseActorRenderContext& view,Vec camera,double partial,
     auto const hideLocal=viewer && viewer->hasRuntimeID() && masking::hideDraw(
         true,view.mClientInstance.getOptions().getPlayerViewPerspective(),
         uint32_t(view.mScreenContext.subClientId),uint64_t(viewer->getRuntimeID().rawID),int32_t(viewer->mTickCount),hiddenByMoves);
-    struct Submission {Batch batch;std::optional<Batch> skin;std::shared_ptr<std::atomic_uint64_t> stamp;uint64_t tick;};
+    struct Submission {Batch batch;std::optional<Batch> skin;std::shared_ptr<std::atomic_uint64_t> stamp;
+                       std::shared_ptr<masking::CapeLease> cape;uint64_t tick;};
     std::vector<Submission> batches;
     {
         std::lock_guard lock(guard);
         if(visible!=key)return;
         for(auto const& [id,state]:states) {
-            if(state.slots.empty() || (hideLocal && state.owner==viewer))continue;
+            if(hideLocal && state.owner==viewer) {
+                // The whole avatar is hidden. Own its cape again on the
+                // first frame that shows it.
+                for(auto const& [tag,slot]:state.slots)slot.cape->answered();
+                continue;
+            }
+            if(state.slots.empty())continue;
             auto* actor=level.getRuntimePlayer(ActorRuntimeID{id});
             if(!actor || actor!=state.owner || actor->isInvisible() || !actor->isAlive())continue;
             auto point=actor->getInterpolatedPosition(float(partial));
@@ -782,7 +813,8 @@ void render(Level& level,BaseActorRenderContext& view,Vec camera,double partial,
                 // Rebase the whole sheet, including locked points, to its current
                 // render origin without adding a velocity to the simulation.
                 auto offset=feet-(slot.lastFeet+(slot.nowFeet-slot.lastFeet)*partial);
-                if(offset.sq()>64.) {slot.drawn->store(0);continue;}
+                if(offset.sq()>64.) {slot.drawn->store(0);slot.cape->failed();continue;}
+                if(tag.second.empty() && !slot.cape->beginDraw())continue;
                 Batch batch;
                 batch.sky=state.sky;batch.blockLight=state.blockLight;
                 batch.definition=slot.model;batch.texture=slot.texture;batch.triangulated=true;
@@ -817,16 +849,17 @@ void render(Level& level,BaseActorRenderContext& view,Vec camera,double partial,
                     textureSource=a::TextureSource::PlayerSkin;
                     ok=drawStatic(*piece.player,pose,emit);
                 }
-                if(ok)batches.push_back({std::move(batch),std::move(skin),slot.drawn,stats.ticks});
-                else {slot.drawn->store(0);++stats.failed;}
+                if(ok)batches.push_back({std::move(batch),std::move(skin),slot.drawn,slot.cape,stats.ticks});
+                else {slot.drawn->store(0);slot.cape->failed();++stats.failed;}
             }
         }
     }
-    for(auto const& [batch,skin,stamp,tick]:batches) {
+    for(auto const& [batch,skin,stamp,cape,tick]:batches) {
         bool ok=draw(context,batch) && (!skin || draw(context,*skin));
         stamp->store(ok?tick:0);
         std::lock_guard lock(guard);
-        if(ok)++stats.frames;else ++stats.failed;
+        if(ok) {cape->answered();++stats.frames;}
+        else {cape->failed();++stats.failed;}
     }
 }
 bool start() {
@@ -907,6 +940,9 @@ bool stop() {
     if(log) ll::mod::NativeMod::current()->getLogger().info(
         "Wearable fallback {} part {} unsupported {} unresolved {} pending {} invalid {} wings {} skin capes {}",
         stats.fallback,stats.part,stats.unsupported,stats.unresolved,stats.pending,stats.badTexture,stats.wingSteps,stats.skinSteps);
+    if(log) ll::mod::NativeMod::current()->getLogger().info(
+        "Skin cape ticks with cape {} without {} no model {} placeholder {}",
+        stats.capes,stats.capeless,stats.noModel,stats.placeholder);
     if(log) ll::mod::NativeMod::current()->getLogger().info(
         "Cloth ticks {} rigs {} steps {} body {} terrain {} wind {} hidden {} missing {} draws {} failures {}",
         stats.ticks,stats.rigs,stats.steps,stats.touches,stats.terrain,stats.wind,stats.hidden,stats.missing,stats.frames,stats.failed);
